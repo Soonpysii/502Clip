@@ -1,0 +1,134 @@
+<UserControl x:Class="AgyClip.Views.Controls.HorizontalStripView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:AgyClip.ViewModels">
+    <Grid Margin="6,5,5,5"
+          Background="Transparent"
+          MouseLeftButtonDown="Root_MouseLeftButtonDown">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Control Group: Generous Drag Grip + App Icon + Add -->
+        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+            <Border Width="22" Height="32"
+                    Background="{StaticResource BgGripPillBrush}"
+                    CornerRadius="7"
+                    Margin="0,0,5,0"
+                    Cursor="SizeAll"
+                    ToolTip="按住拖动到屏幕任意位置">
+                <TextBlock Text="⋮⋮"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           FontSize="12"
+                           FontWeight="Bold"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+            </Border>
+
+            <Button Width="26" Height="26"
+                    Style="{StaticResource IconButtonStyle}"
+                    Click="AppSelector_Click"
+                    ToolTip="{Binding ActiveAppDisplayName}">
+                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ActiveAppIconTemplate}" />
+            </Button>
+
+            <Button Content="＋"
+                    Width="26" Height="26"
+                    Margin="2,0,6,0"
+                    Background="{StaticResource AccentBrush}"
+                    Foreground="#FFFFFF"
+                    FontSize="13"
+                    FontWeight="Bold"
+                    Padding="0"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    ToolTip="存入当前剪贴板内容 (Alt+S)"
+                    Click="Capture_Click" />
+        </StackPanel>
+
+        <!-- Center Colorful Chips (Max 4 chars) -->
+        <Grid Grid.Column="1" VerticalAlignment="Center" Background="Transparent">
+            <ScrollViewer HorizontalScrollBarVisibility="Hidden"
+                          VerticalScrollBarVisibility="Disabled"
+                          PreviewMouseWheel="ScrollViewer_PreviewMouseWheel">
+                <ItemsControl ItemsSource="{Binding Items}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:ClipItemViewModel}">
+                            <Border x:Name="HChip"
+                                    Background="{Binding ChipBackgroundBrush}"
+                                    BorderBrush="{Binding ChipBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Height="32"
+                                    MinWidth="46"
+                                    MaxWidth="76"
+                                    Padding="8,0"
+                                    Margin="0,0,5,0"
+                                    Cursor="Hand"
+                                    ToolTip="{Binding TooltipSummary}"
+                                    ToolTipService.InitialShowDelay="350"
+                                    MouseLeftButtonUp="Chip_MouseLeftButtonUp"
+                                    MouseRightButtonUp="Chip_MouseRightButtonUp">
+                                <TextBlock x:Name="HChipText"
+                                           Text="{Binding CompactHorizontalLabel}"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           FontSize="12"
+                                           FontWeight="Medium"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Center" />
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <Trigger SourceName="HChip" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="HChip" Property="Background" Value="{Binding ChipHoverBrush}" />
+                                    <Setter TargetName="HChip" Property="BorderBrush" Value="{StaticResource TextMutedBrush}" />
+                                </Trigger>
+                                <DataTrigger Binding="{Binding JustCopied}" Value="True">
+                                    <Setter TargetName="HChip" Property="Background" Value="{StaticResource SuccessChipBgBrush}" />
+                                    <Setter TargetName="HChip" Property="BorderBrush" Value="{StaticResource SuccessBrush}" />
+                                    <Setter TargetName="HChipText" Property="Text" Value="已复制" />
+                                    <Setter TargetName="HChipText" Property="Foreground" Value="{StaticResource SuccessChipInkBrush}" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <TextBlock Text="点 ＋ 存入剪贴板，单击色块即复制"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       FontSize="11.5"
+                       VerticalAlignment="Center"
+                       Margin="4,0"
+                       IsHitTestVisible="False"
+                       Visibility="{Binding IsEmptyState, Converter={StaticResource BoolToVis}}" />
+        </Grid>
+
+        <!-- Right Mode Controls + Resize Thumb -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
+            <Border Width="1" Height="18" Background="{StaticResource BorderDividerBrush}" Margin="2,0,4,0" />
+            <Button Content="▯" Width="24" Height="24" Style="{StaticResource IconButtonStyle}" FontSize="12.5"
+                    ToolTip="切换为纵向极简条（2字宽）" Click="SwitchToVertical_Click" />
+            <Button Content="⤢" Width="24" Height="24" Style="{StaticResource IconButtonStyle}" FontSize="12"
+                    ToolTip="展开为完整面板" Click="SwitchToStandard_Click" />
+            <Button Content="✕" Width="22" Height="24" Style="{StaticResource IconButtonStyle}" FontSize="10"
+                    ToolTip="隐藏到系统托盘" Click="Hide_Click" />
+            <Thumb Width="8" Height="28" Cursor="SizeWE"
+                   DragDelta="Resize_DragDelta" DragCompleted="Resize_DragCompleted"
+                   ToolTip="左右拖动调整长条宽度">
+                <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb">
+                        <Border Background="Transparent">
+                            <Border Width="2.5" Height="14" CornerRadius="1.5" Background="{StaticResource GripThumbBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Thumb.Template>
+            </Thumb>
+        </StackPanel>
+    </Grid>
+</UserControl>

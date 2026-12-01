@@ -17,19 +17,6 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
     private static readonly SolidColorBrush GlobalPinBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(29, 29, 31));
     private static readonly SolidColorBrush TransparentBrush = FreezeBrush(Colors.Transparent);
 
-    // 8 distinct curated Apple-inspired soft warm/natural tones (zero blue-purple)
-    private static readonly (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Hover)[] StripPalette =
-    {
-        (FreezeBrush(System.Windows.Media.Color.FromRgb(246, 239, 230)), FreezeBrush(System.Windows.Media.Color.FromRgb(226, 211, 192)), FreezeBrush(System.Windows.Media.Color.FromRgb(239, 228, 214))), // Warm Sand
-        (FreezeBrush(System.Windows.Media.Color.FromRgb(230, 244, 236)), FreezeBrush(System.Windows.Media.Color.FromRgb(196, 225, 207)), FreezeBrush(System.Windows.Media.Color.FromRgb(217, 238, 226))), // Sage Mint
-        (FreezeBrush(System.Windows.Media.Color.FromRgb(252, 236, 232)), FreezeBrush(System.Windows.Media.Color.FromRgb(239, 205, 196)), FreezeBrush(System.Windows.Media.Color.FromRgb(248, 224, 218))), // Soft Coral
-        (FreezeBrush(System.Windows.Media.Color.FromRgb(250, 242, 215)), FreezeBrush(System.Windows.Media.Color.FromRgb(230, 213, 161)), FreezeBrush(System.Windows.Media.Color.FromRgb(245, 233, 195))), // Butter Cream
-        (FreezeBrush(System.Windows.Media.Color.FromRgb(253, 238, 224)), FreezeBrush(System.Windows.Media.Color.FromRgb(237, 208, 179)), FreezeBrush(System.Windows.Media.Color.FromRgb(249, 226, 204))), // Warm Apricot
-        (FreezeBrush(System.Windows.Media.Color.FromRgb(238, 243, 225)), FreezeBrush(System.Windows.Media.Color.FromRgb(209, 221, 184)), FreezeBrush(System.Windows.Media.Color.FromRgb(227, 235, 208))), // Olive Mist
-        (FreezeBrush(System.Windows.Media.Color.FromRgb(248, 233, 238)), FreezeBrush(System.Windows.Media.Color.FromRgb(230, 200, 210)), FreezeBrush(System.Windows.Media.Color.FromRgb(242, 219, 227))), // Dusty Rose
-        (FreezeBrush(System.Windows.Media.Color.FromRgb(236, 236, 232)), FreezeBrush(System.Windows.Media.Color.FromRgb(211, 211, 204)), FreezeBrush(System.Windows.Media.Color.FromRgb(226, 226, 220))), // Warm Stone
-    };
-
     private bool _justCopied;
 
     public ClipItem Model { get; }
@@ -127,9 +114,8 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
         CompactHorizontalLabel = BuildCompactLabel(model, maxChars: 4);
         CompactVerticalLabel = BuildCompactLabel(model, maxChars: 2);
 
-        int safeIdx = ((colorIndex % StripPalette.Length) + StripPalette.Length) % StripPalette.Length;
-        var swatch = StripPalette[safeIdx];
-        ChipBackgroundBrush = swatch.Bg;
+        var swatch = StripColorPalette.GetSwatch(colorIndex);
+        ChipBackgroundBrush = swatch.Background;
         ChipBorderBrush = swatch.Border;
         ChipHoverBrush = swatch.Hover;
     }

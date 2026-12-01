@@ -1,0 +1,130 @@
+using System.Windows;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using AgyClip.Models;
+using AgyClip.ViewModels;
+using AgyClip.Views.Controllers;
+using UserControl = System.Windows.Controls.UserControl;
+
+namespace AgyClip.Views.Controls;
+
+public partial class StandardPanelView : UserControl
+{
+    public event EventHandler<MouseButtonEventArgs>? DragSurfaceMouseDown;
+    public event EventHandler<UIElement>? AppSelectorClicked;
+    public event EventHandler<WindowDisplayMode>? SwitchModeRequested;
+    public event EventHandler? ToggleAutoFollowClicked;
+    public event EventHandler? ToggleLockExpandClicked;
+    public event EventHandler? SettingsClicked;
+    public event EventHandler? HideClicked;
+    public event EventHandler? CaptureClipboardClicked;
+    public event EventHandler? NewSnippetClicked;
+    public event EventHandler<bool>? SearchFocusChanged;
+    public event EventHandler<ClipContentType?>? TypeFilterChanged;
+    public event EventHandler<ClipItemViewModel>? ItemClicked;
+    public event EventHandler<(FrameworkElement Target, ClipItemViewModel Item)>? ItemContextMenuRequested;
+    public event EventHandler<ClipItemViewModel>? ItemPinClicked;
+    public event EventHandler<ClipItemViewModel>? ItemEditClicked;
+    public event EventHandler<ClipItemViewModel>? ItemDeleteClicked;
+    public event EventHandler<(double Dx, double Dy)>? ResizeDelta;
+    public event EventHandler? ResizeCompleted;
+
+    public bool IsMouseOverSearchBox => SearchTextBox.IsMouseOver;
+
+    public StandardPanelView()
+    {
+        InitializeComponent();
+    }
+
+    public void FocusSearchInput() => SearchTextBox.Focus();
+
+    private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => DragSurfaceMouseDown?.Invoke(this, e);
+    private void AppSelector_Click(object sender, RoutedEventArgs e) => AppSelectorClicked?.Invoke(this, AppSelectorButton);
+    private void SwitchToHorizontal_Click(object sender, RoutedEventArgs e) => SwitchModeRequested?.Invoke(this, WindowDisplayMode.CompactHorizontal);
+    private void SwitchToVertical_Click(object sender, RoutedEventArgs e) => SwitchModeRequested?.Invoke(this, WindowDisplayMode.CompactVertical);
+    private void ToggleAutoFollow_Click(object sender, RoutedEventArgs e) => ToggleAutoFollowClicked?.Invoke(this, EventArgs.Empty);
+    private void ToggleLockExpand_Click(object sender, RoutedEventArgs e) => ToggleLockExpandClicked?.Invoke(this, EventArgs.Empty);
+    private void Settings_Click(object sender, RoutedEventArgs e) => SettingsClicked?.Invoke(this, EventArgs.Empty);
+    private void Hide_Click(object sender, RoutedEventArgs e) => HideClicked?.Invoke(this, EventArgs.Empty);
+    private void Capture_Click(object sender, RoutedEventArgs e) => CaptureClipboardClicked?.Invoke(this, EventArgs.Empty);
+    private void NewSnippet_Click(object sender, RoutedEventArgs e) => NewSnippetClicked?.Invoke(this, EventArgs.Empty);
+    private void Resize_DragDelta(object sender, DragDeltaEventArgs e) => ResizeDelta?.Invoke(this, (e.HorizontalChange, e.VerticalChange));
+    private void Resize_DragCompleted(object sender, DragCompletedEventArgs e) => ResizeCompleted?.Invoke(this, EventArgs.Empty);
+
+    private void SearchTextBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) => SearchFocusChanged?.Invoke(this, true);
+    private void SearchTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => SearchFocusChanged?.Invoke(this, false);
+
+    private void SearchTextBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+
+        if (!string.IsNullOrEmpty(SearchTextBox.Text))
+        {
+            if (DataContext is MainViewModel vm) vm.SearchKeyword = string.Empty;
+        }
+        else
+        {
+            Keyboard.ClearFocus();
+            SearchFocusChanged?.Invoke(this, false);
+        }
+        e.Handled = true;
+    }
+
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.SearchKeyword = string.Empty;
+    }
+
+    private void TypeChip_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.RadioButton rb) return;
+        ClipContentType? filter = (rb.Tag as string) switch
+        {
+            "Text" => ClipContentType.Text,
+            "Image" => ClipContentType.Image,
+            "Files" => ClipContentType.Files,
+            "Other" => ClipContentType.Custom,
+            _ => null
+        };
+        TypeFilterChanged?.Invoke(this, filter);
+    }
+
+    private void Card_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (WindowDragController.IsAncestorOfType<System.Windows.Controls.Button>(e.OriginalSource as DependencyObject))
+            return;
+
+        if (sender is FrameworkElement { DataContext: ClipItemViewModel vm })
+            ItemClicked?.Invoke(this, vm);
+    }
+
+    private void Card_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ClipItemViewModel vm } fe)
+        {
+            ItemContextMenuRequested?.Invoke(this, (fe, vm));
+            e.Handled = true;
+        }
+    }
+
+    private void CardPin_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ClipItemViewModel vm })
+            ItemPinClicked?.Invoke(this, vm);
+    }
+
+    private void CardEdit_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ClipItemViewModel vm })
+            ItemEditClicked?.Invoke(this, vm);
+    }
+
+    private void CardDelete_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ClipItemViewModel vm })
+            ItemDeleteClicked?.Invoke(this, vm);
+    }
+}

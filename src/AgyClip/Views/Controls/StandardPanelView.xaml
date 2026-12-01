@@ -1,0 +1,311 @@
+<UserControl x:Class="AgyClip.Views.Controls.StandardPanelView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:AgyClip.ViewModels">
+    <Grid Margin="12,10,12,10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Minimalist Apple Header Bar (Draggable) -->
+        <Grid Grid.Row="0" Background="Transparent" Cursor="SizeAll" MouseLeftButtonDown="Header_MouseLeftButtonDown" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button x:Name="AppSelectorButton"
+                    Grid.Column="0"
+                    HorizontalAlignment="Left"
+                    Background="{StaticResource BgCardBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    Padding="8,4"
+                    Cursor="Hand"
+                    Click="AppSelector_Click"
+                    ToolTip="当前跟随软件（点击可切换查看其他软件的剪贴板）">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgCardHoverBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource GripThumbBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Image Source="{Binding ActiveAppIcon}"
+                           Width="15"
+                           Height="15"
+                           Margin="0,0,6,0"
+                           Visibility="{Binding HasActiveAppIcon, Converter={StaticResource BoolToVis}}" />
+                    <TextBlock Text="{Binding ActiveAppDisplayName}"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               FontWeight="SemiBold"
+                               FontSize="12.5"
+                               MaxWidth="112"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text=" ▾" Foreground="{StaticResource TextMutedBrush}" FontSize="10" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="▭" Style="{StaticResource IconButtonStyle}" FontSize="13"
+                        ToolTip="切换到极简横向长条模式（最多4字彩色块，单击直拷）" Click="SwitchToHorizontal_Click" />
+                <Button Content="▯" Style="{StaticResource IconButtonStyle}" FontSize="13"
+                        ToolTip="切换到极简纵向长条模式（2字宽彩色块，单击直拷）" Click="SwitchToVertical_Click" />
+                <Button Content="{Binding AutoFollowIcon}" Style="{StaticResource IconButtonStyle}" FontSize="12.5"
+                        ToolTip="{Binding AutoFollowTooltip}" Click="ToggleAutoFollow_Click" />
+                <Button Content="{Binding LockExpandIcon}" Style="{StaticResource IconButtonStyle}" FontSize="11"
+                        ToolTip="{Binding LockExpandTooltip}" Click="ToggleLockExpand_Click" />
+                <Button Content="⚙" Style="{StaticResource IconButtonStyle}" FontSize="12.5"
+                        ToolTip="偏好设置 / 单文件备份" Click="Settings_Click" />
+                <Button Content="✕" Style="{StaticResource IconButtonStyle}" FontSize="10"
+                        ToolTip="隐藏到系统托盘（按 Alt+V 或点托盘恢复）" Click="Hide_Click" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Row 1: Manual-First Action Bar -->
+        <Grid Grid.Row="1" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="7" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button Grid.Column="0"
+                    Content="{Binding SaveButtonLabel}"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    Height="33"
+                    ToolTip="将当前系统剪贴板里的内容（文字/代码/图片/文件/任意格式）手动存入此列表（快捷键 Alt+S）"
+                    Click="Capture_Click" />
+
+            <Button Grid.Column="2"
+                    Content="✎"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    Width="34"
+                    Height="33"
+                    Padding="0"
+                    FontSize="13"
+                    ToolTip="手动编写并新建一条文本/代码片段"
+                    Click="NewSnippet_Click" />
+        </Grid>
+
+        <!-- Row 2: macOS Segmented Control -->
+        <Border Grid.Row="2" Background="{StaticResource BgSegmentedTrackBrush}" CornerRadius="9" Padding="2.5" Margin="0,0,0,9">
+            <UniformGrid Columns="3">
+                <RadioButton Content="当前软件" GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsCurrentAppTab}" />
+                <RadioButton Content="全局通用" GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsGlobalTab}" />
+                <RadioButton Content="全部记录" GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsAllTab}" />
+            </UniformGrid>
+        </Border>
+
+        <!-- Row 3: Search Box + Minimalist Filter Pills -->
+        <StackPanel Grid.Row="3" Margin="0,0,0,9">
+            <Grid Margin="0,0,0,7">
+                <TextBox x:Name="SearchTextBox"
+                         Style="{StaticResource AppleTextBoxStyle}"
+                         Text="{Binding SearchKeyword, UpdateSourceTrigger=PropertyChanged}"
+                         Padding="10,6,26,6"
+                         PreviewMouseLeftButtonDown="SearchTextBox_PreviewMouseLeftButtonDown"
+                         LostKeyboardFocus="SearchTextBox_LostKeyboardFocus"
+                         KeyDown="SearchTextBox_KeyDown" />
+                <TextBlock Text="搜索标题、代码、备注或软件名"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           FontSize="12"
+                           IsHitTestVisible="False"
+                           VerticalAlignment="Center"
+                           Margin="11,0,0,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Text, ElementName=SearchTextBox}" Value="">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <Button Content="×"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Margin="0,0,4,0"
+                        Width="20"
+                        Height="20"
+                        Style="{StaticResource IconButtonStyle}"
+                        Click="ClearSearch_Click">
+                    <Button.Visibility>
+                        <Binding Path="Text.Length" ElementName="SearchTextBox" Converter="{StaticResource BoolToVis}" />
+                    </Button.Visibility>
+                </Button>
+            </Grid>
+
+            <StackPanel Orientation="Horizontal">
+                <RadioButton Content="全部" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" IsChecked="True" Tag="All" Checked="TypeChip_Checked" />
+                <RadioButton Content="文本/代码" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Text" Checked="TypeChip_Checked" />
+                <RadioButton Content="图片" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Image" Checked="TypeChip_Checked" />
+                <RadioButton Content="文件" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Files" Checked="TypeChip_Checked" />
+                <RadioButton Content="其他" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Other" Checked="TypeChip_Checked" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Row 4: Clean White Elevated Cards List -->
+        <Grid Grid.Row="4">
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          PanningMode="VerticalOnly">
+                <ItemsControl ItemsSource="{Binding Items}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:ClipItemViewModel}">
+                            <Border x:Name="CardBorder"
+                                    Background="{StaticResource BgCardBrush}"
+                                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Margin="0,0,2,7"
+                                    Cursor="Hand"
+                                    ToolTip="{Binding TooltipSummary}"
+                                    ToolTipService.InitialShowDelay="500"
+                                    MouseLeftButtonUp="Card_MouseLeftButtonUp"
+                                    MouseRightButtonUp="Card_MouseRightButtonUp">
+                                <Grid Margin="11,9,10,9">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <Grid Grid.Row="0" Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Ellipse Width="6" Height="6" Fill="{Binding PinStripeBrush}" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                     Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}" />
+                                            <Border Background="{Binding TypeBadgeBrush}" CornerRadius="5" Padding="6,1.5" Margin="0,0,6,0">
+                                                <TextBlock Text="{Binding TypeBadgeText}" FontSize="10" Foreground="{Binding TypeBadgeForeground}" FontWeight="Medium" />
+                                            </Border>
+                                            <Border Background="{StaticResource BgPrimaryBrush}" CornerRadius="5" Padding="6,1.5" Margin="0,0,6,0"
+                                                    Visibility="{Binding ShowAppBadge, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="{Binding AppBadgeText}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" MaxWidth="86" TextTrimming="CharacterEllipsis" />
+                                            </Border>
+                                            <TextBlock Text="{Binding Title}"
+                                                       Visibility="{Binding HasTitle, Converter={StaticResource BoolToVis}}"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       FontWeight="SemiBold" FontSize="12.5" MaxWidth="145" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="{Binding PinIcon}" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="10.5"
+                                                    ToolTip="{Binding PinTooltip}" Click="CardPin_Click" />
+                                            <Button x:Name="EditBtn" Content="✎" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="11"
+                                                    ToolTip="编辑标题/内容/范围" Visibility="Collapsed" Click="CardEdit_Click" />
+                                            <Button x:Name="DelBtn" Content="✕" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="10"
+                                                    ToolTip="删除此条目" Visibility="Collapsed" Click="CardDelete_Click" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Border Grid.Row="1"
+                                            Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVis}}"
+                                            Background="{StaticResource BgPrimaryBrush}"
+                                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                                            BorderThickness="1" CornerRadius="6" Padding="3" Margin="0,2,0,6" HorizontalAlignment="Left">
+                                        <Image Source="{Binding ThumbnailImage}" MaxHeight="112" MaxWidth="270" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </Border>
+
+                                    <TextBlock Grid.Row="2" Text="{Binding PreviewText}" Foreground="{StaticResource TextPrimaryBrush}"
+                                               TextWrapping="Wrap" MaxHeight="68" TextTrimming="CharacterEllipsis" LineHeight="18">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontSize" Value="12.5" />
+                                                <Setter Property="FontFamily" Value="Segoe UI Variable Text, Microsoft YaHei UI" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsCode}" Value="True">
+                                                        <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Microsoft YaHei UI" />
+                                                        <Setter Property="FontSize" Value="11.5" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+
+                                    <DockPanel Grid.Row="3" Margin="0,6,0,0">
+                                        <TextBlock Text="{Binding MetaSummary}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" />
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTimeText}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" />
+                                    </DockPanel>
+                                </Grid>
+                            </Border>
+
+                            <DataTemplate.Triggers>
+                                <Trigger SourceName="CardBorder" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="CardBorder" Property="Background" Value="{StaticResource BgCardHoverBrush}" />
+                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
+                                    <Setter TargetName="EditBtn" Property="Visibility" Value="Visible" />
+                                    <Setter TargetName="DelBtn" Property="Visibility" Value="Visible" />
+                                </Trigger>
+                                <DataTrigger Binding="{Binding JustCopied}" Value="True">
+                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource SuccessBrush}" />
+                                    <Setter TargetName="CardBorder" Property="Background" Value="{StaticResource SuccessBgBrush}" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24"
+                        Visibility="{Binding IsEmptyState, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="暂无已保存内容" Foreground="{StaticResource TextPrimaryBrush}" FontWeight="SemiBold" FontSize="13.5" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                <TextBlock Text="复制任意文字、代码、图片或文件后，点击「＋ 存入当前剪贴板」（或按 Alt+S）即可收录。"
+                           Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" LineHeight="18" TextAlignment="Center" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,10"
+                    Background="{StaticResource AccentBrush}" CornerRadius="16" Padding="14,6" IsHitTestVisible="False"
+                    Visibility="{Binding IsToastVisible, Converter={StaticResource BoolToVis}}">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.18" Color="Black" />
+                </Border.Effect>
+                <TextBlock Text="{Binding ToastText}" Foreground="#FFFFFF" FontSize="12" FontWeight="Medium" />
+            </Border>
+        </Grid>
+
+        <!-- Row 5: Footer + Resize Thumb -->
+        <Grid Grid.Row="5" Margin="2,7,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{Binding FooterSummary}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <Thumb Grid.Column="1" Width="14" Height="14" Cursor="SizeNWSE"
+                   DragDelta="Resize_DragDelta" DragCompleted="Resize_DragCompleted" ToolTip="拖动调整浮窗大小">
+                <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb">
+                        <Grid Background="Transparent">
+                            <TextBlock Text="◢" FontSize="9" Foreground="{StaticResource GripThumbBrush}" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
+                        </Grid>
+                    </ControlTemplate>
+                </Thumb.Template>
+            </Thumb>
+        </Grid>
+    </Grid>
+</UserControl>

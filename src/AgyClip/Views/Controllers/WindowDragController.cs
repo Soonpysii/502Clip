@@ -36,7 +36,7 @@ public sealed class WindowDragController
             return false;
 
         var origin = e.OriginalSource as DependencyObject;
-        if (IsAncestorOfType<System.Windows.Controls.Button>(origin) ||
+        if (IsAncestorOfType<System.Windows.Controls.Primitives.ButtonBase>(origin) ||
             IsAncestorOfType<System.Windows.Controls.TextBox>(origin) ||
             IsAncestorOfType<Thumb>(origin) ||
             IsInsideClipItemElement(origin))

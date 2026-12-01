@@ -38,7 +38,7 @@
 
             <Button Content="＋"
                     Width="40" Height="26"
-                    Margin="0,0,0,6"
+                    Margin="0,0,0,4"
                     Background="{StaticResource AccentBrush}"
                     Foreground="#FFFFFF"
                     FontSize="13"
@@ -47,6 +47,14 @@
                     Style="{StaticResource PrimaryButtonStyle}"
                     ToolTip="存入当前剪贴板内容 (Alt+S)"
                     Click="Capture_Click" />
+
+            <ToggleButton Content="直贴"
+                          Width="40" Height="22"
+                          Margin="0,0,0,6"
+                          Padding="0"
+                          IsChecked="{Binding IsAutoPasteEnabled, Mode=TwoWay}"
+                          Style="{StaticResource CompactTogglePillStyle}"
+                          ToolTip="开启后：单击色块自动发送 Ctrl+V 直接粘贴；关闭则仅复制到剪贴板" />
         </StackPanel>
 
         <!-- Vertical Colorful Tiles (2 Chinese chars wide) -->

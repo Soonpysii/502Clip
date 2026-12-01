@@ -20,6 +20,7 @@ public sealed class AppSettings
     public double? CompactVerticalLeft { get; set; }
     public double? CompactVerticalTop { get; set; }
     public bool AutoCaptureClipboard { get; set; }
+    public bool AutoPasteOnClick { get; set; }
     public bool AutoFollowForegroundApp { get; set; } = true;
     public int MaxHistoryPerApp { get; set; } = 150;
     public int MaxGlobalHistory { get; set; } = 1500;

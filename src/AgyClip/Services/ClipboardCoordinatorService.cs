@@ -138,6 +138,24 @@ public sealed class ClipboardCoordinatorService
         return item;
     }
 
+    public async Task<(bool Succeeded, bool AutoPasted)> WriteAndOptionallyPasteAsync(
+        long itemId,
+        bool plainTextOnly,
+        IntPtr ownHwnd)
+    {
+        bool ok = WriteItemToClipboard(itemId, plainTextOnly);
+        if (!ok)
+            return (false, false);
+
+        if (_settingsStore.Current.AutoPasteOnClick)
+        {
+            await Win32InputSimulator.SendCtrlVAsync(ownHwnd, _foregroundTracker.LastForegroundHwnd).ConfigureAwait(false);
+            return (true, true);
+        }
+
+        return (true, false);
+    }
+
     public bool WriteItemToClipboard(long itemId, bool plainTextOnly = false)
     {
         var item = _library.GetItemById(itemId);

@@ -14,6 +14,7 @@ public sealed class ForegroundTrackerService : IDisposable
     private Win32WindowHook.WinEventDelegate? _hookDelegate;
 
     public AppProfile? CurrentApp { get; private set; }
+    public IntPtr LastForegroundHwnd { get; private set; }
     public event EventHandler<AppProfile>? ActiveAppChanged;
 
     public ForegroundTrackerService(IClipLibraryService library, IAppSettingsStore settingsStore)
@@ -75,6 +76,7 @@ public sealed class ForegroundTrackerService : IDisposable
         if (resolved is null)
             return;
 
+        LastForegroundHwnd = hwnd;
         resolved.ProfileKey = _settingsStore.Current.ResolveProfileKey(resolved.AppKey);
 
         bool changed = CurrentApp is null ||

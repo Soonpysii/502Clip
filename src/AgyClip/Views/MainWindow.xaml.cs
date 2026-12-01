@@ -88,6 +88,7 @@ public partial class MainWindow : Window
         _foregroundTracker.ActiveAppChanged += (_, app) => Dispatcher.BeginInvoke(() => _viewModel.SetActiveApp(app, forceSwitch: false));
         _clipboardCoordinator.ItemCaptured += (_, _) => Dispatcher.BeginInvoke(() => { _viewModel.RefreshApps(); _viewModel.RefreshItems(); });
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => Dispatcher.Invoke(() => _viewModel.IsAutoCaptureEnabled = enabled);
+        _settingsStore.SettingsChanged += (_, s) => Dispatcher.BeginInvoke(() => _viewModel.SyncAutoPasteFromSettings(s.AutoPasteOnClick));
     }
 
     private void WireChildViews()
@@ -294,11 +295,13 @@ public partial class MainWindow : Window
     private async Task CopyItemToClipboardAsync(ClipItemViewModel vm, bool plainTextOnly)
     {
         if (_dragController.IsDragging) return;
-        bool ok = _clipboardCoordinator.WriteItemToClipboard(vm.Id, plainTextOnly);
+        var (ok, autoPasted) = await _clipboardCoordinator.WriteAndOptionallyPasteAsync(vm.Id, plainTextOnly, _hwnd);
         if (ok)
         {
             vm.JustCopied = true;
-            ShowToast(plainTextOnly ? "已写入纯文本到剪贴板 ✓" : "已写入剪贴板 ✓");
+            ShowToast(autoPasted
+                ? (plainTextOnly ? "已纯文本粘贴 ✓" : "已直接粘贴 ✓")
+                : (plainTextOnly ? "已写入纯文本到剪贴板 ✓" : "已写入剪贴板 ✓"));
             await Task.Delay(550);
             vm.JustCopied = false;
         }

@@ -28,6 +28,7 @@ public partial class SettingsWindow : Window
     private void LoadUiFromSettings()
     {
         var settings = _settingsStore.Current;
+        AutoPasteCheckBox.IsChecked = settings.AutoPasteOnClick;
         AutoCaptureCheckBox.IsChecked = settings.AutoCaptureClipboard;
         SelectComboByTag(DisplayModeComboBox, settings.DisplayMode.ToString());
         SelectComboByTag(DockEdgeComboBox, settings.DefaultDockEdge.ToString());
@@ -105,6 +106,7 @@ public partial class SettingsWindow : Window
             if (Enum.TryParse<DockEdge>(edgeTag, out var parsedEdge))
                 s.DefaultDockEdge = parsedEdge;
 
+            s.AutoPasteOnClick = AutoPasteCheckBox.IsChecked == true;
             s.AutoCaptureClipboard = AutoCaptureCheckBox.IsChecked == true;
             s.AutoHideWhenDocked = AutoHideCheckBox.IsChecked == true;
             s.AutoFollowForegroundApp = AutoFollowCheckBox.IsChecked == true;

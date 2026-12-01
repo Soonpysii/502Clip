@@ -53,6 +53,7 @@ public partial class App : System.Windows.Application
 
         _trayController = new TrayIconController(
             initialAutoCapture: _settingsStore.Current.AutoCaptureClipboard,
+            initialAutoPaste: _settingsStore.Current.AutoPasteOnClick,
             getDatabasePath: () => _libraryService.DatabasePath,
             onShowOrExpand: () => Dispatcher.BeginInvoke(() => _mainWindow.ShowAndExpand()),
             onToggleShow: () => Dispatcher.BeginInvoke(() => _mainWindow.ToggleShowOrExpand()),
@@ -63,10 +64,12 @@ public partial class App : System.Windows.Application
                 _mainWindow.SetDisplayMode(mode);
             }),
             onToggleAutoCapture: enabled => _clipboardCoordinator.IsAutoCaptureEnabled = enabled,
+            onToggleAutoPaste: enabled => _settingsStore.Update(s => s.AutoPasteOnClick = enabled),
             onOpenSettings: () => Dispatcher.BeginInvoke(() => _mainWindow.OpenSettingsDialog()),
             onExit: () => Dispatcher.BeginInvoke(ExitApplication));
 
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => _trayController.SyncAutoCaptureChecked(enabled);
+        _settingsStore.SettingsChanged += (_, s) => _trayController.SyncAutoPasteChecked(s.AutoPasteOnClick);
         _mainWindow.Show();
     }
 

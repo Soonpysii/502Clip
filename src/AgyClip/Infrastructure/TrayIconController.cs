@@ -20,15 +20,18 @@ public sealed class TrayIconController : IDisposable
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly Icon _trayIcon;
     private readonly Forms.ToolStripMenuItem _autoCaptureItem;
+    private readonly Forms.ToolStripMenuItem _autoPasteItem;
 
     public TrayIconController(
         bool initialAutoCapture,
+        bool initialAutoPaste,
         Func<string> getDatabasePath,
         Action onShowOrExpand,
         Action onToggleShow,
         Action onQuickSave,
         Action<WindowDisplayMode> onSwitchDisplayMode,
         Action<bool> onToggleAutoCapture,
+        Action<bool> onToggleAutoPaste,
         Action onOpenSettings,
         Action onExit)
     {
@@ -54,6 +57,14 @@ public sealed class TrayIconController : IDisposable
         modeMenu.DropDownItems.Add(hMode);
         modeMenu.DropDownItems.Add(vMode);
         menu.Items.Add(modeMenu);
+
+        _autoPasteItem = new Forms.ToolStripMenuItem("点击直接粘贴 (自动 Ctrl+V)")
+        {
+            CheckOnClick = true,
+            Checked = initialAutoPaste
+        };
+        _autoPasteItem.Click += (_, _) => onToggleAutoPaste(_autoPasteItem.Checked);
+        menu.Items.Add(_autoPasteItem);
 
         _autoCaptureItem = new Forms.ToolStripMenuItem("自动记录每次 Ctrl+C")
         {
@@ -105,10 +116,8 @@ public sealed class TrayIconController : IDisposable
         };
     }
 
-    public void SyncAutoCaptureChecked(bool enabled)
-    {
-        _autoCaptureItem.Checked = enabled;
-    }
+    public void SyncAutoCaptureChecked(bool enabled) => _autoCaptureItem.Checked = enabled;
+    public void SyncAutoPasteChecked(bool enabled) => _autoPasteItem.Checked = enabled;
 
     private static Icon CreateAppleMonochromeIcon()
     {

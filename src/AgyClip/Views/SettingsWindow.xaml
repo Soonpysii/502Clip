@@ -26,6 +26,11 @@
                     <StackPanel>
                         <TextBlock Text="收录方式" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{StaticResource TextPrimaryBrush}" />
 
+                        <CheckBox x:Name="AutoPasteCheckBox"
+                                  Content="单击条目后自动发送 Ctrl+V 直接粘贴到当前软件（关闭则仅写入剪贴板）"
+                                  Foreground="{StaticResource TextPrimaryBrush}"
+                                  Margin="0,0,0,10" />
+
                         <CheckBox x:Name="AutoCaptureCheckBox"
                                   Content="自动记录每次 Ctrl+C 复制内容（关闭时仅在你手动点「存入」或按 Alt+S 时添加）"
                                   Foreground="{StaticResource TextPrimaryBrush}"

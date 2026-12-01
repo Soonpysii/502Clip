@@ -36,7 +36,7 @@
 
             <Button Content="＋"
                     Width="26" Height="26"
-                    Margin="2,0,6,0"
+                    Margin="2,0,4,0"
                     Background="{StaticResource AccentBrush}"
                     Foreground="#FFFFFF"
                     FontSize="13"
@@ -45,6 +45,13 @@
                     Style="{StaticResource PrimaryButtonStyle}"
                     ToolTip="存入当前剪贴板内容 (Alt+S)"
                     Click="Capture_Click" />
+
+            <ToggleButton Content="直贴"
+                          Height="26"
+                          Margin="0,0,6,0"
+                          IsChecked="{Binding IsAutoPasteEnabled, Mode=TwoWay}"
+                          Style="{StaticResource CompactTogglePillStyle}"
+                          ToolTip="开启后：单击色块自动发送 Ctrl+V 直接粘贴；关闭则仅复制到剪贴板" />
         </StackPanel>
 
         <!-- Center Colorful Chips (Max 4 chars) -->

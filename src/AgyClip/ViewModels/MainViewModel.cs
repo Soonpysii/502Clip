@@ -17,6 +17,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _searchKeyword = string.Empty;
     private bool _isAutoFollowEnabled = true;
     private bool _isAutoCaptureEnabled;
+    private bool _isAutoPasteEnabled;
     private bool _isLockedExpanded;
     private string _activeAppKey = AppProfile.GlobalKey;
     private string _activeProfileKey = AppProfile.GlobalKey;
@@ -154,6 +155,31 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public string AutoCaptureIndicator => _isAutoCaptureEnabled ? "自动记录" : "手动存入";
 
+    public bool IsAutoPasteEnabled
+    {
+        get => _isAutoPasteEnabled;
+        set
+        {
+            if (_isAutoPasteEnabled != value)
+            {
+                _isAutoPasteEnabled = value;
+                _settingsStore.Update(s => s.AutoPasteOnClick = value);
+                OnPropertyChanged();
+                RefreshFooter();
+            }
+        }
+    }
+
+    public void SyncAutoPasteFromSettings(bool enabled)
+    {
+        if (_isAutoPasteEnabled != enabled)
+        {
+            _isAutoPasteEnabled = enabled;
+            OnPropertyChanged(nameof(IsAutoPasteEnabled));
+            RefreshFooter();
+        }
+    }
+
     public bool IsLockedExpanded
     {
         get => _isLockedExpanded;
@@ -231,6 +257,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _displayMode = settings.DisplayMode;
         _isAutoFollowEnabled = settings.AutoFollowForegroundApp;
         _isAutoCaptureEnabled = settings.AutoCaptureClipboard;
+        _isAutoPasteEnabled = settings.AutoPasteOnClick;
         _isLockedExpanded = !settings.AutoHideWhenDocked;
     }
 
@@ -326,11 +353,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void RefreshFooter()
     {
+        var clickMode = _isAutoPasteEnabled ? "单击直贴" : "单击复制";
         FooterSummary = _scopeMode switch
         {
-            ViewScopeMode.CurrentApp => $"{ActiveAppDisplayName} · {Items.Count} 条 · {AutoCaptureIndicator}",
-            ViewScopeMode.GlobalSnippets => $"全局通用 · {Items.Count} 条 · {AutoCaptureIndicator}",
-            _ => $"全部软件 · {Items.Count} 条 · {AutoCaptureIndicator}"
+            ViewScopeMode.CurrentApp => $"{ActiveAppDisplayName} · {Items.Count} 条 · {clickMode}",
+            ViewScopeMode.GlobalSnippets => $"全局通用 · {Items.Count} 条 · {clickMode}",
+            _ => $"全部软件 · {Items.Count} 条 · {clickMode}"
         };
     }
 

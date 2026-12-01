@@ -156,13 +156,24 @@
                 </Button>
             </Grid>
 
-            <StackPanel Orientation="Horizontal">
-                <RadioButton Content="全部" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" IsChecked="True" Tag="All" Checked="TypeChip_Checked" />
-                <RadioButton Content="文本/代码" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Text" Checked="TypeChip_Checked" />
-                <RadioButton Content="图片" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Image" Checked="TypeChip_Checked" />
-                <RadioButton Content="文件" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Files" Checked="TypeChip_Checked" />
-                <RadioButton Content="其他" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Other" Checked="TypeChip_Checked" />
-            </StackPanel>
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <RadioButton Content="全部" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" IsChecked="True" Tag="All" Checked="TypeChip_Checked" />
+                    <RadioButton Content="文本" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Text" Checked="TypeChip_Checked" />
+                    <RadioButton Content="图片" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Image" Checked="TypeChip_Checked" />
+                    <RadioButton Content="文件" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Files" Checked="TypeChip_Checked" />
+                    <RadioButton Content="其他" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Other" Checked="TypeChip_Checked" />
+                </StackPanel>
+
+                <CheckBox DockPanel.Dock="Right"
+                          Content="点击直贴"
+                          IsChecked="{Binding IsAutoPasteEnabled, Mode=TwoWay}"
+                          VerticalAlignment="Center"
+                          FontSize="11"
+                          Foreground="{StaticResource TextSecondaryBrush}"
+                          Cursor="Hand"
+                          ToolTip="勾选后：单击条目将写入剪贴板并自动发送 Ctrl+V 直接粘贴到当前光标；取消则仅复制到剪贴板" />
+            </DockPanel>
         </StackPanel>
 
         <!-- Row 4: Clean White Elevated Cards List -->

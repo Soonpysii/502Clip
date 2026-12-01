@@ -1,0 +1,156 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using AgyClip.Models;
+
+namespace AgyClip.Services;
+
+public static partial class ClipContentHelper
+{
+    public const uint CF_UNICODETEXT = 13;
+    public const uint CF_HDROP = 15;
+    public const uint CF_DIB = 8;
+    public const uint CF_DIBV5 = 17;
+
+    public static string ComputeTextHash(string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        return Convert.ToHexString(SHA256.HashData(bytes));
+    }
+
+    public static string ComputeFormatsHash(IReadOnlyList<ClipFormatData> formats)
+    {
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var fmt in formats.OrderBy(f => f.IsCustom ? $"C:{f.FormatName}" : $"S:{f.FormatId:D8}", StringComparer.Ordinal))
+        {
+            var header = Encoding.UTF8.GetBytes($"{(fmt.IsCustom ? "C" : "S")}|{fmt.FormatId}|{fmt.FormatName}|{fmt.RawData.Length}|");
+            hasher.AppendData(header);
+            hasher.AppendData(fmt.RawData);
+        }
+
+        return Convert.ToHexString(hasher.GetHashAndReset());
+    }
+
+    public static bool LooksLikeCode(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        if (!text.Contains('\n') && text.Length < 24)
+            return false;
+
+        int score = 0;
+        if (text.Contains("=>") || text.Contains("->") || text.Contains("::")) score += 2;
+        if (text.Contains(";\n") || text.Contains(";\r\n") || text.TrimEnd().EndsWith(';')) score += 1;
+        if (text.Contains('{') && text.Contains('}')) score += 2;
+        if (CodeKeywordRegex().IsMatch(text)) score += 2;
+        if (text.Contains("    ") || text.Contains('\t')) score += 1;
+        return score >= 3;
+    }
+
+    public static string BuildTextPreview(string text, int maxLines = 4, int maxChars = 220)
+    {
+        if (string.IsNullOrEmpty(text))
+            return string.Empty;
+
+        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        var lines = normalized.Split('\n');
+        var sb = new StringBuilder();
+        int taken = 0;
+        foreach (var line in lines)
+        {
+            if (taken >= maxLines)
+            {
+                sb.Append(" …");
+                break;
+            }
+            if (taken > 0) sb.Append('\n');
+            sb.Append(line.TrimEnd());
+            taken++;
+            if (sb.Length >= maxChars)
+                break;
+        }
+
+        var result = sb.ToString();
+        if (result.Length > maxChars)
+            result = result[..maxChars] + "…";
+
+        return result;
+    }
+
+    public static byte[] EncodeUnicodeClipboardBytes(string text)
+    {
+        // CF_UNICODETEXT requires UTF-16LE with null terminator (\0)
+        return Encoding.Unicode.GetBytes(text + "\0");
+    }
+
+    public static string DecodeUnicodeClipboardBytes(byte[] bytes)
+    {
+        if (bytes.Length == 0)
+            return string.Empty;
+
+        var raw = Encoding.Unicode.GetString(bytes);
+        var nullIdx = raw.IndexOf('\0');
+        return nullIdx >= 0 ? raw[..nullIdx] : raw;
+    }
+
+    public static ClipItem BuildManualTextItem(
+        string text,
+        string? title,
+        string? note,
+        string appKey,
+        string profileKey,
+        PinScope pinScope,
+        out List<ClipFormatData> formats)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var unicodeBytes = EncodeUnicodeClipboardBytes(text);
+        formats = new List<ClipFormatData>
+        {
+            new()
+            {
+                FormatId = CF_UNICODETEXT,
+                FormatName = "CF_UNICODETEXT",
+                IsCustom = false,
+                RawData = unicodeBytes
+            }
+        };
+
+        var lines = text.Replace("\r\n", "\n").Split('\n').Length;
+        var meta = new ClipMetadata
+        {
+            CharCount = text.Length,
+            LineCount = lines,
+            FormatNames = new List<string> { "CF_UNICODETEXT" }
+        };
+
+        return new ClipItem
+        {
+            AppKey = appKey,
+            ProfileKey = profileKey,
+            ContentType = LooksLikeCode(text) ? ClipContentType.Code : ClipContentType.Text,
+            Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
+            Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
+            PreviewText = BuildTextPreview(text),
+            PlainText = text,
+            MetaJson = JsonSerializer.Serialize(meta),
+            ContentHash = ComputeTextHash(text),
+            PinScope = pinScope,
+            TotalBytes = unicodeBytes.Length,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
+            UseCount = 0
+        };
+    }
+
+    public static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
+        return $"{bytes / (1024.0 * 1024.0):F2} MB";
+    }
+
+    [GeneratedRegex(@"\b(function|class|public|private|protected|import|export|const|let|var|return|async|await|def|SELECT|INSERT|UPDATE|DELETE|namespace|using|struct|interface|template|std::)\b")]
+    private static partial Regex CodeKeywordRegex();
+}

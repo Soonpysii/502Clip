@@ -1,0 +1,318 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Media.Imaging;
+using AgyClip.Models;
+using AgyClip.Storage;
+
+namespace AgyClip.ViewModels;
+
+public sealed class MainViewModel : INotifyPropertyChanged
+{
+    private readonly SqliteClipRepository _repository;
+
+    private ViewScopeMode _scopeMode = ViewScopeMode.CurrentApp;
+    private WindowDisplayMode _displayMode = WindowDisplayMode.Standard;
+    private ClipContentType? _typeFilter;
+    private string _searchKeyword = string.Empty;
+    private bool _isAutoFollowEnabled = true;
+    private bool _isAutoCaptureEnabled;
+    private bool _isLockedExpanded;
+    private string _activeAppKey = AppProfile.GlobalKey;
+    private string _activeProfileKey = AppProfile.GlobalKey;
+    private string _activeAppDisplayName = "全局通用";
+    private BitmapImage? _activeAppIcon;
+    private string _toastText = string.Empty;
+    private bool _isToastVisible;
+    private string _footerSummary = "单击条目写入剪贴板";
+
+    public ObservableCollection<ClipItemViewModel> Items { get; } = new();
+    public ObservableCollection<AppProfile> KnownApps { get; } = new();
+
+    public ViewScopeMode ScopeMode
+    {
+        get => _scopeMode;
+        set
+        {
+            if (_scopeMode != value)
+            {
+                _scopeMode = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsCurrentAppTab));
+                OnPropertyChanged(nameof(IsGlobalTab));
+                OnPropertyChanged(nameof(IsAllTab));
+                OnPropertyChanged(nameof(SaveButtonLabel));
+                RefreshItems();
+            }
+        }
+    }
+
+    public bool IsCurrentAppTab
+    {
+        get => _scopeMode == ViewScopeMode.CurrentApp;
+        set { if (value) ScopeMode = ViewScopeMode.CurrentApp; }
+    }
+
+    public bool IsGlobalTab
+    {
+        get => _scopeMode == ViewScopeMode.GlobalSnippets;
+        set { if (value) ScopeMode = ViewScopeMode.GlobalSnippets; }
+    }
+
+    public bool IsAllTab
+    {
+        get => _scopeMode == ViewScopeMode.AllHistory;
+        set { if (value) ScopeMode = ViewScopeMode.AllHistory; }
+    }
+
+    public WindowDisplayMode DisplayMode
+    {
+        get => _displayMode;
+        set
+        {
+            if (_displayMode != value)
+            {
+                _displayMode = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsStandardMode));
+                OnPropertyChanged(nameof(IsCompactHorizontalMode));
+                OnPropertyChanged(nameof(IsCompactVerticalMode));
+            }
+        }
+    }
+
+    public bool IsStandardMode => _displayMode == WindowDisplayMode.Standard;
+    public bool IsCompactHorizontalMode => _displayMode == WindowDisplayMode.CompactHorizontal;
+    public bool IsCompactVerticalMode => _displayMode == WindowDisplayMode.CompactVertical;
+
+    public string SaveButtonLabel => _scopeMode == ViewScopeMode.GlobalSnippets
+        ? "＋ 存入当前剪贴板到全局"
+        : "＋ 存入当前剪贴板";
+
+    public ClipContentType? TypeFilter
+    {
+        get => _typeFilter;
+        set
+        {
+            if (_typeFilter != value)
+            {
+                _typeFilter = value;
+                OnPropertyChanged();
+                RefreshItems();
+            }
+        }
+    }
+
+    public string SearchKeyword
+    {
+        get => _searchKeyword;
+        set
+        {
+            if (_searchKeyword != value)
+            {
+                _searchKeyword = value;
+                OnPropertyChanged();
+                RefreshItems();
+            }
+        }
+    }
+
+    public bool IsAutoFollowEnabled
+    {
+        get => _isAutoFollowEnabled;
+        set
+        {
+            if (_isAutoFollowEnabled != value)
+            {
+                _isAutoFollowEnabled = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(AutoFollowIcon));
+                OnPropertyChanged(nameof(AutoFollowTooltip));
+            }
+        }
+    }
+
+    public string AutoFollowIcon => _isAutoFollowEnabled ? "⇄" : "⊘";
+    public string AutoFollowTooltip => _isAutoFollowEnabled
+        ? "正在自动跟随前台软件（点击锁定当前软件视图）"
+        : "已锁定当前软件视图（点击恢复随软件自动切换）";
+
+    public bool IsAutoCaptureEnabled
+    {
+        get => _isAutoCaptureEnabled;
+        set
+        {
+            if (_isAutoCaptureEnabled != value)
+            {
+                _isAutoCaptureEnabled = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(AutoCaptureIndicator));
+                RefreshFooter();
+            }
+        }
+    }
+
+    public string AutoCaptureIndicator => _isAutoCaptureEnabled ? "自动记录" : "手动存入";
+
+    public bool IsLockedExpanded
+    {
+        get => _isLockedExpanded;
+        set
+        {
+            if (_isLockedExpanded != value)
+            {
+                _isLockedExpanded = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(LockExpandIcon));
+                OnPropertyChanged(nameof(LockExpandTooltip));
+            }
+        }
+    }
+
+    public string LockExpandIcon => _isLockedExpanded ? "■" : "◧";
+    public string LockExpandTooltip => _isLockedExpanded
+        ? "已锁定常驻展开（点击恢复贴边自动收缩）"
+        : "贴边自动收缩中（点击锁定保持展开）";
+
+    public string ActiveAppKey => _activeAppKey;
+    public string ActiveProfileKey => _activeProfileKey;
+
+    public string ActiveAppDisplayName
+    {
+        get => _activeAppDisplayName;
+        private set
+        {
+            if (_activeAppDisplayName != value)
+            {
+                _activeAppDisplayName = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public BitmapImage? ActiveAppIcon
+    {
+        get => _activeAppIcon;
+        private set
+        {
+            _activeAppIcon = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasActiveAppIcon));
+        }
+    }
+
+    public bool HasActiveAppIcon => _activeAppIcon is not null;
+
+    public string ToastText
+    {
+        get => _toastText;
+        private set { _toastText = value; OnPropertyChanged(); }
+    }
+
+    public bool IsToastVisible
+    {
+        get => _isToastVisible;
+        private set { _isToastVisible = value; OnPropertyChanged(); }
+    }
+
+    public string FooterSummary
+    {
+        get => _footerSummary;
+        private set { _footerSummary = value; OnPropertyChanged(); }
+    }
+
+    public bool IsEmptyState => Items.Count == 0;
+
+    public MainViewModel(SqliteClipRepository repository, AppSettings settings)
+    {
+        _repository = repository;
+        _displayMode = settings.DisplayMode;
+        _isAutoFollowEnabled = settings.AutoFollowForegroundApp;
+        _isAutoCaptureEnabled = settings.AutoCaptureClipboard;
+        _isLockedExpanded = !settings.AutoHideWhenDocked;
+    }
+
+    public void SetActiveApp(AppProfile app, bool forceSwitch = false)
+    {
+        if (!forceSwitch && !_isAutoFollowEnabled)
+            return;
+
+        bool changed = !string.Equals(_activeProfileKey, app.ProfileKey, StringComparison.OrdinalIgnoreCase) ||
+                       !string.Equals(_activeAppKey, app.AppKey, StringComparison.OrdinalIgnoreCase);
+
+        _activeAppKey = app.AppKey;
+        _activeProfileKey = app.ProfileKey;
+
+        var label = string.Equals(app.ProfileKey, app.AppKey, StringComparison.OrdinalIgnoreCase)
+            ? app.DisplayName
+            : $"{app.DisplayName} · {app.ProfileKey}";
+
+        ActiveAppDisplayName = label;
+        ActiveAppIcon = ImageHelper.FromPngBytes(app.IconPng);
+
+        if (changed)
+        {
+            RefreshApps();
+            RefreshItems();
+        }
+    }
+
+    public void RefreshApps()
+    {
+        var apps = _repository.GetAllApps();
+        KnownApps.Clear();
+        foreach (var a in apps)
+            KnownApps.Add(a);
+    }
+
+    public void RefreshItems()
+    {
+        var appLookup = _repository.GetAllApps()
+            .ToDictionary(a => a.AppKey, a => a.DisplayName, StringComparer.OrdinalIgnoreCase);
+
+        var rows = _repository.QueryItems(
+            _scopeMode,
+            _activeProfileKey,
+            _searchKeyword,
+            _typeFilter);
+
+        bool showAppBadge = _scopeMode == ViewScopeMode.AllHistory ||
+                            (_scopeMode == ViewScopeMode.CurrentApp && !string.Equals(_activeProfileKey, _activeAppKey, StringComparison.OrdinalIgnoreCase));
+
+        Items.Clear();
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            appLookup.TryGetValue(row.AppKey, out var appName);
+            Items.Add(new ClipItemViewModel(row, appName, showAppBadge, colorIndex: i));
+        }
+
+        OnPropertyChanged(nameof(IsEmptyState));
+        RefreshFooter();
+    }
+
+    private void RefreshFooter()
+    {
+        FooterSummary = _scopeMode switch
+        {
+            ViewScopeMode.CurrentApp => $"{ActiveAppDisplayName} · {Items.Count} 条 · {AutoCaptureIndicator}",
+            ViewScopeMode.GlobalSnippets => $"全局通用 · {Items.Count} 条 · {AutoCaptureIndicator}",
+            _ => $"全部软件 · {Items.Count} 条 · {AutoCaptureIndicator}"
+        };
+    }
+
+    public void ShowToast(string message)
+    {
+        ToastText = message;
+        IsToastVisible = true;
+    }
+
+    public void HideToast()
+    {
+        IsToastVisible = false;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}

@@ -1,0 +1,19 @@
+# Build & publish outputs
+bin/
+obj/
+publish/
+
+# Local runtime databases & logs
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.log
+
+# IDE & OS artifacts
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+.DS_Store

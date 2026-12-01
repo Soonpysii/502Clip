@@ -1,0 +1,62 @@
+namespace AgyClip.Models;
+
+public sealed class AppSettings
+{
+    public DockEdge DefaultDockEdge { get; set; } = DockEdge.Right;
+    public WindowDisplayMode DisplayMode { get; set; } = WindowDisplayMode.Standard;
+    public bool AutoHideWhenDocked { get; set; } = true;
+    public int CollapseDelayMs { get; set; } = 350;
+    public int ExpandDelayMs { get; set; } = 80;
+    public int EdgeStripThickness { get; set; } = 14;
+    public double WindowOpacity { get; set; } = 0.96;
+    public double WindowWidth { get; set; } = 344;
+    public double WindowHeight { get; set; } = 590;
+    public double CompactHorizontalWidth { get; set; } = 520;
+    public double CompactVerticalHeight { get; set; } = 440;
+    public double? LastLeft { get; set; }
+    public double? LastTop { get; set; }
+    public double? CompactHorizontalLeft { get; set; }
+    public double? CompactHorizontalTop { get; set; }
+    public double? CompactVerticalLeft { get; set; }
+    public double? CompactVerticalTop { get; set; }
+    public bool AutoCaptureClipboard { get; set; } = false;
+    public bool AutoFollowForegroundApp { get; set; } = true;
+    public int MaxHistoryPerApp { get; set; } = 150;
+    public int MaxGlobalHistory { get; set; } = 1500;
+    public int MaxItemSizeMb { get; set; } = 50;
+    public bool RunAtStartup { get; set; } = false;
+    public uint HotkeyModifiers { get; set; } = 0x0001; // MOD_ALT
+    public uint HotkeyVirtualKey { get; set; } = 0x56;  // 'V'
+    public uint QuickSaveHotkeyModifiers { get; set; } = 0x0001; // MOD_ALT
+    public uint QuickSaveHotkeyVirtualKey { get; set; } = 0x53;  // 'S'
+    public List<string> IgnoredProcesses { get; set; } = new()
+    {
+        "keepass.exe",
+        "keepassxc.exe",
+        "1password.exe",
+        "bitwarden.exe",
+        "lastpass.exe"
+    };
+    public Dictionary<string, string> AppGroupMappings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public string ResolveProfileKey(string appKey)
+    {
+        if (string.IsNullOrWhiteSpace(appKey))
+            return AppProfile.GlobalKey;
+
+        var normalized = appKey.Trim().ToLowerInvariant();
+        if (AppGroupMappings.TryGetValue(normalized, out var mapped) && !string.IsNullOrWhiteSpace(mapped))
+            return mapped.Trim().ToLowerInvariant();
+
+        return normalized;
+    }
+
+    public bool IsProcessIgnored(string? appKey)
+    {
+        if (string.IsNullOrWhiteSpace(appKey))
+            return false;
+
+        var normalized = appKey.Trim().ToLowerInvariant();
+        return IgnoredProcesses.Any(p => string.Equals(p.Trim(), normalized, StringComparison.OrdinalIgnoreCase));
+    }
+}

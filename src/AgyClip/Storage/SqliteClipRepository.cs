@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 
 namespace AgyClip.Storage;
 
-public sealed class SqliteClipRepository : IDisposable
+public sealed class SqliteClipRepository : IClipRepository
 {
     private static readonly JsonSerializerOptions SettingsJsonOptions = new()
     {
@@ -628,19 +628,13 @@ public sealed class SqliteClipRepository : IDisposable
 
             if (textModified && newPlainText is not null)
             {
+                var payload = ClipContentHelper.BuildTextPayload(newPlainText);
                 plainText = newPlainText;
-                previewText = ClipContentHelper.BuildTextPreview(newPlainText);
-                contentHash = ClipContentHelper.ComputeTextHash(newPlainText);
-                contentType = ClipContentHelper.LooksLikeCode(newPlainText) ? ClipContentType.Code : ClipContentType.Text;
-                var utf16 = ClipContentHelper.EncodeUnicodeClipboardBytes(newPlainText);
-                totalBytes = utf16.Length;
-                var meta = new ClipMetadata
-                {
-                    CharCount = newPlainText.Length,
-                    LineCount = newPlainText.Replace("\r\n", "\n").Split('\n').Length,
-                    FormatNames = new List<string> { "CF_UNICODETEXT" }
-                };
-                metaJson = JsonSerializer.Serialize(meta);
+                previewText = payload.PreviewText;
+                contentHash = payload.ContentHash;
+                contentType = payload.ContentType;
+                totalBytes = payload.TotalBytes;
+                metaJson = payload.MetaJson;
 
                 using var delFmt = conn.CreateCommand();
                 delFmt.Transaction = tx;
@@ -648,16 +642,7 @@ public sealed class SqliteClipRepository : IDisposable
                 delFmt.Parameters.AddWithValue("$id", id);
                 delFmt.ExecuteNonQuery();
 
-                InsertFormats(conn, tx, id, new List<ClipFormatData>
-                {
-                    new()
-                    {
-                        FormatId = ClipContentHelper.CF_UNICODETEXT,
-                        FormatName = "CF_UNICODETEXT",
-                        IsCustom = false,
-                        RawData = utf16
-                    }
-                });
+                InsertFormats(conn, tx, id, payload.Formats);
             }
 
             using (var cmd = conn.CreateCommand())

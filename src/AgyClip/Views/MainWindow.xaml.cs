@@ -9,7 +9,6 @@ using System.Windows.Threading;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
-using AgyClip.Storage;
 using AgyClip.ViewModels;
 using ContextMenu = System.Windows.Controls.ContextMenu;
 using MenuItem = System.Windows.Controls.MenuItem;
@@ -24,11 +23,12 @@ public partial class MainWindow : Window
     private const double CompactHorizontalHeight = 58.0;
     private const double CompactVerticalWidth = 66.0;
 
-    private readonly SqliteClipRepository _repository;
+    private readonly IClipLibraryService _library;
+    private readonly IAppSettingsStore _settingsStore;
     private readonly ForegroundTrackerService _foregroundTracker;
     private readonly ClipboardCoordinatorService _clipboardCoordinator;
-    private readonly AppSettings _settings;
     private readonly MainViewModel _viewModel;
+    private AppSettings Settings => _settingsStore.Current;
 
     private HwndSource? _hwndSource;
     private IntPtr _hwnd;
@@ -57,25 +57,25 @@ public partial class MainWindow : Window
     private bool IsEdgeDockingAllowed => _viewModel.DisplayMode == WindowDisplayMode.Standard && _currentDockEdge != DockEdge.None;
 
     public MainWindow(
-        SqliteClipRepository repository,
+        IClipLibraryService library,
+        IAppSettingsStore settingsStore,
         ForegroundTrackerService foregroundTracker,
-        ClipboardCoordinatorService clipboardCoordinator,
-        AppSettings settings)
+        ClipboardCoordinatorService clipboardCoordinator)
     {
         InitializeComponent();
 
-        _repository = repository;
+        _library = library;
+        _settingsStore = settingsStore;
         _foregroundTracker = foregroundTracker;
         _clipboardCoordinator = clipboardCoordinator;
-        _settings = settings;
-        _viewModel = new MainViewModel(repository, settings);
+        _viewModel = new MainViewModel(library, settingsStore);
         DataContext = _viewModel;
 
-        Opacity = Math.Clamp(_settings.WindowOpacity, 0.55, 1.0);
-        _currentDockEdge = _settings.DefaultDockEdge;
-        ApplyWindowDimensionsForMode(_settings.DisplayMode);
+        Opacity = Math.Clamp(Settings.WindowOpacity, 0.55, 1.0);
+        _currentDockEdge = Settings.DefaultDockEdge;
+        ApplyWindowDimensionsForMode(Settings.DisplayMode);
 
-        _expandTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Math.Max(30, _settings.ExpandDelayMs)) };
+        _expandTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Math.Max(30, Settings.ExpandDelayMs)) };
         _expandTimer.Tick += (_, _) =>
         {
             _expandTimer.Stop();
@@ -157,18 +157,18 @@ public partial class MainWindow : Window
         switch (mode)
         {
             case WindowDisplayMode.CompactHorizontal:
-                Width = Math.Clamp(_settings.CompactHorizontalWidth, 240, 1200);
+                Width = Math.Clamp(Settings.CompactHorizontalWidth, 240, 1200);
                 Height = CompactHorizontalHeight;
                 break;
 
             case WindowDisplayMode.CompactVertical:
                 Width = CompactVerticalWidth;
-                Height = Math.Clamp(_settings.CompactVerticalHeight, 200, 960);
+                Height = Math.Clamp(Settings.CompactVerticalHeight, 200, 960);
                 break;
 
             default:
-                Width = Math.Clamp(_settings.WindowWidth, 290, 700);
-                Height = Math.Clamp(_settings.WindowHeight, 360, 1000);
+                Width = Math.Clamp(Settings.WindowWidth, 290, 700);
+                Height = Math.Clamp(Settings.WindowHeight, 360, 1000);
                 break;
         }
     }
@@ -179,8 +179,8 @@ public partial class MainWindow : Window
 
         if (_viewModel.DisplayMode == WindowDisplayMode.CompactHorizontal)
         {
-            var savedX = SanitizeCoord(_settings.CompactHorizontalLeft);
-            var savedY = SanitizeCoord(_settings.CompactHorizontalTop);
+            var savedX = AppSettingsStore.SanitizeCoord(Settings.CompactHorizontalLeft);
+            var savedY = AppSettingsStore.SanitizeCoord(Settings.CompactHorizontalTop);
             var probe = savedX.HasValue && savedY.HasValue
                 ? new System.Windows.Point(savedX.Value + 40, savedY.Value + 20)
                 : new System.Windows.Point(100, 100);
@@ -196,8 +196,8 @@ public partial class MainWindow : Window
 
         if (_viewModel.DisplayMode == WindowDisplayMode.CompactVertical)
         {
-            var savedX = SanitizeCoord(_settings.CompactVerticalLeft);
-            var savedY = SanitizeCoord(_settings.CompactVerticalTop);
+            var savedX = AppSettingsStore.SanitizeCoord(Settings.CompactVerticalLeft);
+            var savedY = AppSettingsStore.SanitizeCoord(Settings.CompactVerticalTop);
             var probe = savedX.HasValue && savedY.HasValue
                 ? new System.Windows.Point(savedX.Value + 20, savedY.Value + 40)
                 : new System.Windows.Point(100, 100);
@@ -212,8 +212,8 @@ public partial class MainWindow : Window
         }
 
         // Standard mode: respects edge docking
-        var stdSavedX = SanitizeCoord(_settings.LastLeft);
-        var stdSavedY = SanitizeCoord(_settings.LastTop);
+        var stdSavedX = AppSettingsStore.SanitizeCoord(Settings.LastLeft);
+        var stdSavedY = AppSettingsStore.SanitizeCoord(Settings.LastTop);
         var stdProbe = stdSavedX.HasValue && stdSavedY.HasValue
             ? new System.Windows.Point(stdSavedX.Value + 40, stdSavedY.Value + 40)
             : new System.Windows.Point(100, 100);
@@ -228,7 +228,7 @@ public partial class MainWindow : Window
             new System.Windows.Size(Width, Height),
             startLeft,
             startTop,
-            Math.Max(14, _settings.EdgeStripThickness),
+            Math.Max(14, Settings.EdgeStripThickness),
             collapsed: false,
             outerShadowMargin: OuterShadowMargin);
 
@@ -237,22 +237,19 @@ public partial class MainWindow : Window
         _isCollapsed = false;
     }
 
-    private static double? SanitizeCoord(double? value) =>
-        value.HasValue && !double.IsNaN(value.Value) && !double.IsInfinity(value.Value) ? value : null;
-
     public void SetDisplayMode(WindowDisplayMode newMode)
     {
         if (_viewModel.DisplayMode == newMode && !_isCollapsed)
             return;
 
         // Persist outgoing mode's exact position and size first
-        SaveCurrentModeGeometryToSettings();
+        SaveWindowGeometry();
 
         BeginAnimation(LeftProperty, null);
         BeginAnimation(TopProperty, null);
 
         _viewModel.DisplayMode = newMode;
-        _settings.DisplayMode = newMode;
+        _settingsStore.Update(s => s.DisplayMode = newMode);
         ApplyWindowDimensionsForMode(newMode);
         PositionWindowForCurrentMode();
 
@@ -268,8 +265,6 @@ public partial class MainWindow : Window
         {
             _hoverPollTimer.Stop();
         }
-
-        _repository.SaveSettings(_settings);
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -315,14 +310,14 @@ public partial class MainWindow : Window
         Win32WindowStyles.RegisterHotKey(
             _hwnd,
             ShowHotkeyId,
-            _settings.HotkeyModifiers | Win32WindowStyles.MOD_NOREPEAT,
-            _settings.HotkeyVirtualKey);
+            Settings.HotkeyModifiers | Win32WindowStyles.MOD_NOREPEAT,
+            Settings.HotkeyVirtualKey);
 
         Win32WindowStyles.RegisterHotKey(
             _hwnd,
             QuickSaveHotkeyId,
-            _settings.QuickSaveHotkeyModifiers | Win32WindowStyles.MOD_NOREPEAT,
-            _settings.QuickSaveHotkeyVirtualKey);
+            Settings.QuickSaveHotkeyModifiers | Win32WindowStyles.MOD_NOREPEAT,
+            Settings.QuickSaveHotkeyVirtualKey);
     }
 
     private void ForegroundTracker_ActiveAppChanged(object? sender, AppProfile app)
@@ -488,13 +483,13 @@ public partial class MainWindow : Window
             var bounds = new Rect(Left, Top, Width, Height);
 
             _currentDockEdge = EdgeDockController.DetectSnapEdge(bounds, wa);
-            _settings.DefaultDockEdge = _currentDockEdge;
+            _settingsStore.Update(s => s.DefaultDockEdge = _currentDockEdge);
 
             if (_currentDockEdge != DockEdge.None)
             {
                 var snapped = EdgeDockController.ComputeTargetPosition(
                     _currentDockEdge, wa, new System.Windows.Size(Width, Height), Left, Top,
-                    Math.Max(14, _settings.EdgeStripThickness), collapsed: false, outerShadowMargin: OuterShadowMargin);
+                    Math.Max(14, Settings.EdgeStripThickness), collapsed: false, outerShadowMargin: OuterShadowMargin);
                 Left = snapped.X;
                 Top = snapped.Y;
                 _isCollapsed = false;
@@ -529,7 +524,7 @@ public partial class MainWindow : Window
         _cursorLeftSinceTick = 0;
         if (_isCollapsed && IsEdgeDockingAllowed)
         {
-            _expandTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(30, _settings.ExpandDelayMs));
+            _expandTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(30, Settings.ExpandDelayMs));
             _expandTimer.Stop();
             _expandTimer.Start();
         }
@@ -562,7 +557,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (now - _cursorLeftSinceTick >= Math.Max(100, _settings.CollapseDelayMs))
+        if (now - _cursorLeftSinceTick >= Math.Max(100, Settings.CollapseDelayMs))
         {
             _cursorLeftSinceTick = 0;
             CollapseToEdge(animate: true);
@@ -600,7 +595,7 @@ public partial class MainWindow : Window
         var wa = EdgeDockController.GetWorkAreaDipForPoint(new System.Windows.Point(Left + Width / 2, Top + Height / 2), dpi.DpiScaleX, dpi.DpiScaleY);
         var target = EdgeDockController.ComputeTargetPosition(
             _currentDockEdge, wa, new System.Windows.Size(Width, Height), Left, Top,
-            Math.Max(14, _settings.EdgeStripThickness), collapsed: false, outerShadowMargin: OuterShadowMargin);
+            Math.Max(14, Settings.EdgeStripThickness), collapsed: false, outerShadowMargin: OuterShadowMargin);
 
         _isCollapsed = false;
         UpdateCollapsedHandleVisuals();
@@ -619,7 +614,7 @@ public partial class MainWindow : Window
         var wa = EdgeDockController.GetWorkAreaDipForPoint(new System.Windows.Point(Left + Width / 2, Top + Height / 2), dpi.DpiScaleX, dpi.DpiScaleY);
         var target = EdgeDockController.ComputeTargetPosition(
             _currentDockEdge, wa, new System.Windows.Size(Width, Height), Left, Top,
-            Math.Max(14, _settings.EdgeStripThickness), collapsed: true, outerShadowMargin: OuterShadowMargin);
+            Math.Max(14, Settings.EdgeStripThickness), collapsed: true, outerShadowMargin: OuterShadowMargin);
 
         _isCollapsed = true;
         UpdateCollapsedHandleVisuals();
@@ -749,38 +744,42 @@ public partial class MainWindow : Window
         SaveWindowGeometry();
     }
 
-    private void SaveCurrentModeGeometryToSettings()
-    {
-        switch (_viewModel.DisplayMode)
-        {
-            case WindowDisplayMode.CompactHorizontal:
-                _settings.CompactHorizontalWidth = Width;
-                _settings.CompactHorizontalLeft = SanitizeCoord(Left);
-                _settings.CompactHorizontalTop = SanitizeCoord(Top);
-                break;
-
-            case WindowDisplayMode.CompactVertical:
-                _settings.CompactVerticalHeight = Height;
-                _settings.CompactVerticalLeft = SanitizeCoord(Left);
-                _settings.CompactVerticalTop = SanitizeCoord(Top);
-                break;
-
-            default:
-                _settings.WindowWidth = Width;
-                _settings.WindowHeight = Height;
-                if (!_isCollapsed)
-                {
-                    _settings.LastLeft = SanitizeCoord(Left);
-                    _settings.LastTop = SanitizeCoord(Top);
-                }
-                break;
-        }
-    }
-
     private void SaveWindowGeometry()
     {
-        SaveCurrentModeGeometryToSettings();
-        _repository.SaveSettings(_settings);
+        var mode = _viewModel.DisplayMode;
+        var w = Width;
+        var h = Height;
+        var l = Left;
+        var t = Top;
+        var collapsed = _isCollapsed;
+
+        _settingsStore.Update(s =>
+        {
+            switch (mode)
+            {
+                case WindowDisplayMode.CompactHorizontal:
+                    s.CompactHorizontalWidth = w;
+                    s.CompactHorizontalLeft = l;
+                    s.CompactHorizontalTop = t;
+                    break;
+
+                case WindowDisplayMode.CompactVertical:
+                    s.CompactVerticalHeight = h;
+                    s.CompactVerticalLeft = l;
+                    s.CompactVerticalTop = t;
+                    break;
+
+                default:
+                    s.WindowWidth = w;
+                    s.WindowHeight = h;
+                    if (!collapsed)
+                    {
+                        s.LastLeft = l;
+                        s.LastTop = t;
+                    }
+                    break;
+            }
+        });
     }
 
     // =========================================================================
@@ -801,8 +800,7 @@ public partial class MainWindow : Window
         autoItem.Click += (_, _) =>
         {
             _viewModel.IsAutoFollowEnabled = true;
-            _settings.AutoFollowForegroundApp = true;
-            _repository.SaveSettings(_settings);
+            _settingsStore.Update(s => s.AutoFollowForegroundApp = true);
             if (_foregroundTracker.CurrentApp is not null)
                 _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true);
         };
@@ -861,7 +859,7 @@ public partial class MainWindow : Window
                 var targetApp = dlg.ResultPinScope == PinScope.GlobalPinned ? AppProfile.GlobalKey : _viewModel.ActiveAppKey;
                 var targetProfile = dlg.ResultPinScope == PinScope.GlobalPinned ? AppProfile.GlobalKey : _viewModel.ActiveProfileKey;
 
-                _repository.CreateManualSnippet(
+                _library.CreateManualSnippet(
                     dlg.ResultContent,
                     dlg.ResultTitle,
                     dlg.ResultNote,
@@ -882,8 +880,8 @@ public partial class MainWindow : Window
     private void ToggleAutoFollowButton_Click(object sender, RoutedEventArgs e)
     {
         _viewModel.IsAutoFollowEnabled = !_viewModel.IsAutoFollowEnabled;
-        _settings.AutoFollowForegroundApp = _viewModel.IsAutoFollowEnabled;
-        _repository.SaveSettings(_settings);
+        bool autoFollow = _viewModel.IsAutoFollowEnabled;
+        _settingsStore.Update(s => s.AutoFollowForegroundApp = autoFollow);
 
         if (_viewModel.IsAutoFollowEnabled && _foregroundTracker.CurrentApp is not null)
         {
@@ -899,8 +897,8 @@ public partial class MainWindow : Window
     private void ToggleLockExpandButton_Click(object sender, RoutedEventArgs e)
     {
         _viewModel.IsLockedExpanded = !_viewModel.IsLockedExpanded;
-        _settings.AutoHideWhenDocked = !_viewModel.IsLockedExpanded;
-        _repository.SaveSettings(_settings);
+        bool autoHide = !_viewModel.IsLockedExpanded;
+        _settingsStore.Update(s => s.AutoHideWhenDocked = autoHide);
 
         if (_viewModel.IsLockedExpanded)
         {
@@ -920,7 +918,7 @@ public partial class MainWindow : Window
         _isDialogOpen = true;
         try
         {
-            var dlg = new SettingsWindow(_repository, _settings);
+            var dlg = new SettingsWindow(_library, _settingsStore);
             if (dlg.ShowDialog() == true || dlg.DataWasModified)
             {
                 ApplyUpdatedSettings();
@@ -936,17 +934,15 @@ public partial class MainWindow : Window
 
     private void ApplyUpdatedSettings()
     {
-        _clipboardCoordinator.UpdateSettings(_settings);
-        _foregroundTracker.UpdateSettings(_settings);
-        Opacity = Math.Clamp(_settings.WindowOpacity, 0.55, 1.0);
-        _currentDockEdge = _settings.DefaultDockEdge;
-        _viewModel.IsLockedExpanded = !_settings.AutoHideWhenDocked;
-        _viewModel.IsAutoFollowEnabled = _settings.AutoFollowForegroundApp;
-        _viewModel.IsAutoCaptureEnabled = _settings.AutoCaptureClipboard;
+        Opacity = Math.Clamp(Settings.WindowOpacity, 0.55, 1.0);
+        _currentDockEdge = Settings.DefaultDockEdge;
+        _viewModel.IsLockedExpanded = !Settings.AutoHideWhenDocked;
+        _viewModel.IsAutoFollowEnabled = Settings.AutoFollowForegroundApp;
+        _viewModel.IsAutoCaptureEnabled = Settings.AutoCaptureClipboard;
 
-        if (_viewModel.DisplayMode != _settings.DisplayMode)
+        if (_viewModel.DisplayMode != Settings.DisplayMode)
         {
-            SetDisplayMode(_settings.DisplayMode);
+            SetDisplayMode(Settings.DisplayMode);
         }
 
         RegisterGlobalHotkeys();
@@ -1095,7 +1091,7 @@ public partial class MainWindow : Window
         var pinApp = new MenuItem { Header = vm.PinScope == PinScope.AppPinned ? "取消当前软件置顶" : "置顶到当前软件" };
         pinApp.Click += (_, _) =>
         {
-            _repository.SetPinScope(vm.Id, vm.PinScope == PinScope.AppPinned ? PinScope.None : PinScope.AppPinned);
+            _library.SetPinScope(vm.Id, vm.PinScope == PinScope.AppPinned ? PinScope.None : PinScope.AppPinned);
             _viewModel.RefreshItems();
         };
         menu.Items.Add(pinApp);
@@ -1103,7 +1099,7 @@ public partial class MainWindow : Window
         var pinGlobal = new MenuItem { Header = vm.PinScope == PinScope.GlobalPinned ? "取消全局通用置顶" : "存入全局通用片段" };
         pinGlobal.Click += (_, _) =>
         {
-            _repository.SetPinScope(vm.Id, vm.PinScope == PinScope.GlobalPinned ? PinScope.None : PinScope.GlobalPinned);
+            _library.SetPinScope(vm.Id, vm.PinScope == PinScope.GlobalPinned ? PinScope.None : PinScope.GlobalPinned);
             _viewModel.RefreshItems();
         };
         menu.Items.Add(pinGlobal);
@@ -1126,7 +1122,7 @@ public partial class MainWindow : Window
                 var sub = new MenuItem { Header = $"{target.DisplayName} ({target.AppKey})" };
                 sub.Click += (_, _) =>
                 {
-                    _repository.DuplicateItemToProfile(vm.Id, target.AppKey, target.ProfileKey, PinScope.AppPinned);
+                    _library.DuplicateItemToProfile(vm.Id, target.AppKey, target.ProfileKey, PinScope.AppPinned);
                     ShowToast($"已复制到「{target.DisplayName}」");
                 };
                 copyToMenu.Items.Add(sub);
@@ -1139,7 +1135,7 @@ public partial class MainWindow : Window
         var delItem = new MenuItem { Header = "删除此条目" };
         delItem.Click += (_, _) =>
         {
-            _repository.DeleteItem(vm.Id);
+            _library.DeleteItem(vm.Id);
             _viewModel.RefreshItems();
         };
         menu.Items.Add(delItem);
@@ -1158,7 +1154,7 @@ public partial class MainWindow : Window
             ? (_viewModel.ScopeMode == ViewScopeMode.GlobalSnippets ? PinScope.GlobalPinned : PinScope.AppPinned)
             : PinScope.None;
 
-        _repository.SetPinScope(vm.Id, nextScope);
+        _library.SetPinScope(vm.Id, nextScope);
         _viewModel.RefreshItems();
     }
 
@@ -1173,13 +1169,13 @@ public partial class MainWindow : Window
     {
         e.Handled = true;
         if (sender is not FrameworkElement { DataContext: ClipItemViewModel vm }) return;
-        _repository.DeleteItem(vm.Id);
+        _library.DeleteItem(vm.Id);
         _viewModel.RefreshItems();
     }
 
     private void OpenEditDialog(ClipItemViewModel vm)
     {
-        var fullItem = _repository.GetItemById(vm.Id);
+        var fullItem = _library.GetItemById(vm.Id);
         if (fullItem is null) return;
 
         _isDialogOpen = true;
@@ -1192,7 +1188,7 @@ public partial class MainWindow : Window
                     ? AppProfile.GlobalKey
                     : fullItem.ProfileKey;
 
-                _repository.UpdateItem(
+                _library.UpdateItem(
                     fullItem.Id,
                     dlg.ResultTitle,
                     dlg.ResultNote,

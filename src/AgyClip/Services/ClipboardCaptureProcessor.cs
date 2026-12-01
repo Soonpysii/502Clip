@@ -32,12 +32,12 @@ public static class ClipboardCaptureProcessor
             TruncatedOversizedFormats = truncatedOversized
         };
 
-        var unicodeFmt = formats.FirstOrDefault(f => f.FormatId == Win32Clipboard.CF_UNICODETEXT && !f.IsCustom);
-        var ansiFmt = formats.FirstOrDefault(f => f.FormatId == Win32Clipboard.CF_TEXT && !f.IsCustom);
-        var dropFmt = formats.FirstOrDefault(f => f.FormatId == Win32Clipboard.CF_HDROP && !f.IsCustom);
+        var unicodeFmt = formats.FirstOrDefault(f => f.FormatId == ClipboardFormatIds.UnicodeText && !f.IsCustom);
+        var ansiFmt = formats.FirstOrDefault(f => f.FormatId == ClipboardFormatIds.Text && !f.IsCustom);
+        var dropFmt = formats.FirstOrDefault(f => f.FormatId == ClipboardFormatIds.HDrop && !f.IsCustom);
         var pngFmt = formats.FirstOrDefault(f => string.Equals(f.FormatName, "PNG", StringComparison.OrdinalIgnoreCase));
-        var dibV5Fmt = formats.FirstOrDefault(f => f.FormatId == Win32Clipboard.CF_DIBV5 && !f.IsCustom);
-        var dibFmt = formats.FirstOrDefault(f => f.FormatId == Win32Clipboard.CF_DIB && !f.IsCustom);
+        var dibV5Fmt = formats.FirstOrDefault(f => f.FormatId == ClipboardFormatIds.DibV5 && !f.IsCustom);
+        var dibFmt = formats.FirstOrDefault(f => f.FormatId == ClipboardFormatIds.Dib && !f.IsCustom);
         var htmlFmt = formats.FirstOrDefault(f => string.Equals(f.FormatName, "HTML Format", StringComparison.OrdinalIgnoreCase));
         var rtfFmt = formats.FirstOrDefault(f => string.Equals(f.FormatName, "Rich Text Format", StringComparison.OrdinalIgnoreCase));
 

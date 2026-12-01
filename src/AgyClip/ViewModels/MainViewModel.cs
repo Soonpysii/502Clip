@@ -3,13 +3,12 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Media.Imaging;
 using AgyClip.Models;
-using AgyClip.Storage;
 
 namespace AgyClip.ViewModels;
 
 public sealed class MainViewModel : INotifyPropertyChanged
 {
-    private readonly SqliteClipRepository _repository;
+    private readonly IClipLibraryService _library;
 
     private ViewScopeMode _scopeMode = ViewScopeMode.CurrentApp;
     private WindowDisplayMode _displayMode = WindowDisplayMode.Standard;
@@ -223,9 +222,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool IsEmptyState => Items.Count == 0;
 
-    public MainViewModel(SqliteClipRepository repository, AppSettings settings)
+    public MainViewModel(IClipLibraryService library, IAppSettingsStore settingsStore)
     {
-        _repository = repository;
+        _library = library;
+        var settings = settingsStore.Current;
         _displayMode = settings.DisplayMode;
         _isAutoFollowEnabled = settings.AutoFollowForegroundApp;
         _isAutoCaptureEnabled = settings.AutoCaptureClipboard;
@@ -259,7 +259,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public void RefreshApps()
     {
-        var apps = _repository.GetAllApps();
+        var apps = _library.GetAllApps();
         KnownApps.Clear();
         foreach (var a in apps)
             KnownApps.Add(a);
@@ -267,10 +267,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public void RefreshItems()
     {
-        var appLookup = _repository.GetAllApps()
+        var appLookup = _library.GetAllApps()
             .ToDictionary(a => a.AppKey, a => a.DisplayName, StringComparer.OrdinalIgnoreCase);
 
-        var rows = _repository.QueryItems(
+        var rows = _library.QueryItems(
             _scopeMode,
             _activeProfileKey,
             _searchKeyword,

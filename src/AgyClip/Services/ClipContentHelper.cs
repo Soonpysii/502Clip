@@ -8,10 +8,13 @@ namespace AgyClip.Services;
 
 public static partial class ClipContentHelper
 {
-    public const uint CF_UNICODETEXT = 13;
-    public const uint CF_HDROP = 15;
-    public const uint CF_DIB = 8;
-    public const uint CF_DIBV5 = 17;
+    public readonly record struct TextPayloadResult(
+        ClipContentType ContentType,
+        string PreviewText,
+        string ContentHash,
+        long TotalBytes,
+        string MetaJson,
+        List<ClipFormatData> Formats);
 
     public static string ComputeTextHash(string text)
     {
@@ -81,7 +84,7 @@ public static partial class ClipContentHelper
 
     public static byte[] EncodeUnicodeClipboardBytes(string text)
     {
-        // CF_UNICODETEXT requires UTF-16LE with null terminator (\0)
+        // CF_UNICODETEXT requires UTF-16LE with trailing null terminator
         return Encoding.Unicode.GetBytes(text + "\0");
     }
 
@@ -95,23 +98,18 @@ public static partial class ClipContentHelper
         return nullIdx >= 0 ? raw[..nullIdx] : raw;
     }
 
-    public static ClipItem BuildManualTextItem(
-        string text,
-        string? title,
-        string? note,
-        string appKey,
-        string profileKey,
-        PinScope pinScope,
-        out List<ClipFormatData> formats)
+    /// <summary>
+    /// Canonical builder for plain/code text payloads used by both snippet creation and text editing.
+    /// </summary>
+    public static TextPayloadResult BuildTextPayload(string text)
     {
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var unicodeBytes = EncodeUnicodeClipboardBytes(text);
-        formats = new List<ClipFormatData>
+        var formats = new List<ClipFormatData>
         {
             new()
             {
-                FormatId = CF_UNICODETEXT,
-                FormatName = "CF_UNICODETEXT",
+                FormatId = ClipboardFormatIds.UnicodeText,
+                FormatName = ClipboardFormatIds.ResolveStandardName(ClipboardFormatIds.UnicodeText),
                 IsCustom = false,
                 RawData = unicodeBytes
             }
@@ -122,22 +120,44 @@ public static partial class ClipContentHelper
         {
             CharCount = text.Length,
             LineCount = lines,
-            FormatNames = new List<string> { "CF_UNICODETEXT" }
+            FormatNames = new List<string> { formats[0].FormatName }
         };
+
+        return new TextPayloadResult(
+            ContentType: LooksLikeCode(text) ? ClipContentType.Code : ClipContentType.Text,
+            PreviewText: BuildTextPreview(text),
+            ContentHash: ComputeTextHash(text),
+            TotalBytes: unicodeBytes.Length,
+            MetaJson: JsonSerializer.Serialize(meta),
+            Formats: formats);
+    }
+
+    public static ClipItem BuildManualTextItem(
+        string text,
+        string? title,
+        string? note,
+        string appKey,
+        string profileKey,
+        PinScope pinScope,
+        out List<ClipFormatData> formats)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var payload = BuildTextPayload(text);
+        formats = payload.Formats;
 
         return new ClipItem
         {
             AppKey = appKey,
             ProfileKey = profileKey,
-            ContentType = LooksLikeCode(text) ? ClipContentType.Code : ClipContentType.Text,
+            ContentType = payload.ContentType,
             Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
             Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
-            PreviewText = BuildTextPreview(text),
+            PreviewText = payload.PreviewText,
             PlainText = text,
-            MetaJson = JsonSerializer.Serialize(meta),
-            ContentHash = ComputeTextHash(text),
+            MetaJson = payload.MetaJson,
+            ContentHash = payload.ContentHash,
             PinScope = pinScope,
-            TotalBytes = unicodeBytes.Length,
+            TotalBytes = payload.TotalBytes,
             CreatedAtUtc = now,
             UpdatedAtUtc = now,
             UseCount = 0

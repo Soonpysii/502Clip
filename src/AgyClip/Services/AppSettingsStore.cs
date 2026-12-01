@@ -1,0 +1,79 @@
+using AgyClip.Models;
+
+namespace AgyClip.Services;
+
+/// <summary>
+/// Single Source of Truth for application settings. All mutations flow through Update(),
+/// guaranteeing floating-point sanitization, atomic persistence, and change broadcasting.
+/// </summary>
+public sealed class AppSettingsStore : IAppSettingsStore
+{
+    private readonly IClipRepository _repository;
+    private readonly object _sync = new();
+    private AppSettings _current;
+
+    public AppSettings Current
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _current;
+            }
+        }
+    }
+
+    public event EventHandler<AppSettings>? SettingsChanged;
+
+    public AppSettingsStore(IClipRepository repository)
+    {
+        _repository = repository;
+        _current = Sanitize(_repository.LoadSettings());
+    }
+
+    public void Update(Action<AppSettings> mutator)
+    {
+        ArgumentNullException.ThrowIfNull(mutator);
+
+        AppSettings snapshot;
+        lock (_sync)
+        {
+            mutator(_current);
+            Sanitize(_current);
+            _repository.SaveSettings(_current);
+            snapshot = _current;
+        }
+
+        SettingsChanged?.Invoke(this, snapshot);
+    }
+
+    public void Reload()
+    {
+        AppSettings snapshot;
+        lock (_sync)
+        {
+            _current = Sanitize(_repository.LoadSettings());
+            snapshot = _current;
+        }
+
+        SettingsChanged?.Invoke(this, snapshot);
+    }
+
+    public static double? SanitizeCoord(double? value) =>
+        value.HasValue && !double.IsNaN(value.Value) && !double.IsInfinity(value.Value)
+            ? value
+            : null;
+
+    private static AppSettings Sanitize(AppSettings settings)
+    {
+        settings.LastLeft = SanitizeCoord(settings.LastLeft);
+        settings.LastTop = SanitizeCoord(settings.LastTop);
+        settings.CompactHorizontalLeft = SanitizeCoord(settings.CompactHorizontalLeft);
+        settings.CompactHorizontalTop = SanitizeCoord(settings.CompactHorizontalTop);
+        settings.CompactVerticalLeft = SanitizeCoord(settings.CompactVerticalLeft);
+        settings.CompactVerticalTop = SanitizeCoord(settings.CompactVerticalTop);
+        settings.WindowOpacity = Math.Clamp(double.IsNaN(settings.WindowOpacity) ? 0.96 : settings.WindowOpacity, 0.55, 1.0);
+        settings.EdgeStripThickness = Math.Clamp(settings.EdgeStripThickness, 10, 28);
+        return settings;
+    }
+}

@@ -26,7 +26,7 @@ public sealed class ClipboardPipelineTests
         {
             new()
             {
-                FormatId = Win32Clipboard.CF_UNICODETEXT,
+                FormatId = ClipboardFormatIds.UnicodeText,
                 FormatName = "CF_UNICODETEXT",
                 IsCustom = false,
                 RawData = ClipContentHelper.EncodeUnicodeClipboardBytes(code)
@@ -42,7 +42,7 @@ public sealed class ClipboardPipelineTests
         {
             new()
             {
-                FormatId = Win32Clipboard.CF_UNICODETEXT,
+                FormatId = ClipboardFormatIds.UnicodeText,
                 FormatName = "CF_UNICODETEXT",
                 IsCustom = false,
                 RawData = ClipContentHelper.EncodeUnicodeClipboardBytes("明天下午三点开会")
@@ -100,7 +100,7 @@ public sealed class ClipboardPipelineTests
         {
             new()
             {
-                FormatId = Win32Clipboard.CF_HDROP,
+                FormatId = ClipboardFormatIds.HDrop,
                 FormatName = "CF_HDROP",
                 IsCustom = false,
                 RawData = rawDrop

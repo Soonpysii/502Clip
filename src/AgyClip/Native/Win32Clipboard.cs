@@ -12,45 +12,21 @@ public static class Win32Clipboard
 {
     public const int WM_CLIPBOARDUPDATE = 0x031D;
 
-    public const uint CF_TEXT = 1;
-    public const uint CF_BITMAP = 2;
-    public const uint CF_METAFILEPICT = 3;
-    public const uint CF_SYLK = 4;
-    public const uint CF_DIF = 5;
-    public const uint CF_TIFF = 6;
-    public const uint CF_OEMTEXT = 7;
-    public const uint CF_DIB = 8;
-    public const uint CF_PALETTE = 9;
-    public const uint CF_PENDATA = 10;
-    public const uint CF_RIFF = 11;
-    public const uint CF_WAVE = 12;
-    public const uint CF_UNICODETEXT = 13;
-    public const uint CF_ENHMETAFILE = 14;
-    public const uint CF_HDROP = 15;
-    public const uint CF_LOCALE = 16;
-    public const uint CF_DIBV5 = 17;
-
-    private const uint CF_OWNERDISPLAY = 0x0080;
-    private const uint CF_DSPTEXT = 0x0081;
-    private const uint CF_DSPBITMAP = 0x0082;
-    private const uint CF_DSPMETAFILEPICT = 0x0083;
-    private const uint CF_DSPENHMETAFILE = 0x008E;
-
     private const uint GMEM_MOVEABLE = 0x0002;
     private const uint GMEM_INVALID_HANDLE = 0x8000;
 
     private static readonly HashSet<uint> NonHGlobalOrVolatileFormats = new()
     {
-        CF_BITMAP,
-        CF_METAFILEPICT,
-        CF_PALETTE,
-        CF_ENHMETAFILE,
-        CF_LOCALE,
-        CF_OWNERDISPLAY,
-        CF_DSPTEXT,
-        CF_DSPBITMAP,
-        CF_DSPMETAFILEPICT,
-        CF_DSPENHMETAFILE
+        ClipboardFormatIds.Bitmap,
+        ClipboardFormatIds.MetaFilePict,
+        ClipboardFormatIds.Palette,
+        ClipboardFormatIds.EnhMetaFile,
+        ClipboardFormatIds.Locale,
+        ClipboardFormatIds.OwnerDisplay,
+        ClipboardFormatIds.DspText,
+        ClipboardFormatIds.DspBitmap,
+        ClipboardFormatIds.DspMetaFilePict,
+        ClipboardFormatIds.DspEnhMetaFile
     };
 
     private static readonly HashSet<string> PrivacyMarkerFormats = new(StringComparer.OrdinalIgnoreCase)
@@ -180,8 +156,8 @@ public static class Win32Clipboard
                 }
             }
 
-            bool hasUnicode = formatIds.Contains(CF_UNICODETEXT);
-            bool hasDib = formatIds.Contains(CF_DIB) || formatIds.Contains(CF_DIBV5);
+            bool hasUnicode = formatIds.Contains(ClipboardFormatIds.UnicodeText);
+            bool hasDib = formatIds.Contains(ClipboardFormatIds.Dib) || formatIds.Contains(ClipboardFormatIds.DibV5);
             bool hasPng = formatNames.Values.Any(n => string.Equals(n, "PNG", StringComparison.OrdinalIgnoreCase));
 
             var captured = new List<ClipFormatData>();
@@ -192,13 +168,13 @@ public static class Win32Clipboard
             var orderedIds = formatIds
                 .OrderBy(id => id switch
                 {
-                    CF_UNICODETEXT => 0,
-                    CF_HDROP => 1,
+                    ClipboardFormatIds.UnicodeText => 0,
+                    ClipboardFormatIds.HDrop => 1,
                     _ when string.Equals(formatNames[id], "PNG", StringComparison.OrdinalIgnoreCase) => 2,
                     _ when string.Equals(formatNames[id], "HTML Format", StringComparison.OrdinalIgnoreCase) => 3,
                     _ when string.Equals(formatNames[id], "Rich Text Format", StringComparison.OrdinalIgnoreCase) => 4,
-                    CF_DIBV5 => 5,
-                    CF_DIB => 6,
+                    ClipboardFormatIds.DibV5 => 5,
+                    ClipboardFormatIds.Dib => 6,
                     _ => 10
                 })
                 .ToList();
@@ -209,7 +185,7 @@ public static class Win32Clipboard
                     continue;
 
                 // Windows auto-synthesizes CF_TEXT & CF_OEMTEXT from CF_UNICODETEXT
-                if (hasUnicode && (fid == CF_TEXT || fid == CF_OEMTEXT))
+                if (hasUnicode && (fid == ClipboardFormatIds.Text || fid == ClipboardFormatIds.OemText))
                     continue;
 
                 var fname = formatNames[fid];
@@ -248,7 +224,7 @@ public static class Win32Clipboard
                     {
                         FormatId = fid,
                         FormatName = fname,
-                        IsCustom = fid >= 0xC000,
+                        IsCustom = fid >= ClipboardFormatIds.RegisteredFormatFloor,
                         RawData = buffer
                     });
                     accumulatedBytes += buffer.Length;
@@ -260,9 +236,9 @@ public static class Win32Clipboard
             }
 
             // Fallback: if clipboard only has GDI HBITMAP (CF_BITMAP) and no PNG/DIB, convert it to PNG
-            if (!hasPng && !hasDib && IsClipboardFormatAvailable(CF_BITMAP))
+            if (!hasPng && !hasDib && IsClipboardFormatAvailable(ClipboardFormatIds.Bitmap))
             {
-                IntPtr hBmp = GetClipboardData(CF_BITMAP);
+                IntPtr hBmp = GetClipboardData(ClipboardFormatIds.Bitmap);
                 if (hBmp != IntPtr.Zero)
                 {
                     var pngBytes = TryConvertHBitmapToPng(hBmp);
@@ -310,7 +286,7 @@ public static class Win32Clipboard
                 if (fmt.RawData.Length == 0)
                     continue;
 
-                uint targetFormatId = fmt.IsCustom || fmt.FormatId >= 0xC000
+                uint targetFormatId = fmt.IsCustom || fmt.FormatId >= ClipboardFormatIds.RegisteredFormatFloor
                     ? RegisterClipboardFormat(fmt.FormatName)
                     : fmt.FormatId;
 
@@ -320,7 +296,7 @@ public static class Win32Clipboard
                 if (WriteHGlobalFormat(targetFormatId, fmt.RawData))
                 {
                     writtenCount++;
-                    if (targetFormatId == CF_DIB || targetFormatId == CF_DIBV5)
+                    if (targetFormatId == ClipboardFormatIds.Dib || targetFormatId == ClipboardFormatIds.DibV5)
                         wroteDib = true;
                     if (string.Equals(fmt.FormatName, "PNG", StringComparison.OrdinalIgnoreCase))
                         pngBytesForFallback = fmt.RawData;
@@ -333,7 +309,7 @@ public static class Win32Clipboard
                 var dibBytes = TryConvertPngToDib(pngBytesForFallback);
                 if (dibBytes is not null)
                 {
-                    WriteHGlobalFormat(CF_DIB, dibBytes);
+                    WriteHGlobalFormat(ClipboardFormatIds.Dib, dibBytes);
                 }
             }
 
@@ -415,29 +391,9 @@ public static class Win32Clipboard
 
     public static string ResolveFormatName(uint formatId)
     {
-        if (formatId < 0xC000)
+        if (formatId < ClipboardFormatIds.RegisteredFormatFloor)
         {
-            return formatId switch
-            {
-                CF_TEXT => "CF_TEXT",
-                CF_BITMAP => "CF_BITMAP",
-                CF_METAFILEPICT => "CF_METAFILEPICT",
-                CF_SYLK => "CF_SYLK",
-                CF_DIF => "CF_DIF",
-                CF_TIFF => "CF_TIFF",
-                CF_OEMTEXT => "CF_OEMTEXT",
-                CF_DIB => "CF_DIB",
-                CF_PALETTE => "CF_PALETTE",
-                CF_PENDATA => "CF_PENDATA",
-                CF_RIFF => "CF_RIFF",
-                CF_WAVE => "CF_WAVE",
-                CF_UNICODETEXT => "CF_UNICODETEXT",
-                CF_ENHMETAFILE => "CF_ENHMETAFILE",
-                CF_HDROP => "CF_HDROP",
-                CF_LOCALE => "CF_LOCALE",
-                CF_DIBV5 => "CF_DIBV5",
-                _ => $"CF_{formatId}"
-            };
+            return ClipboardFormatIds.ResolveStandardName(formatId);
         }
 
         var sb = new StringBuilder(256);

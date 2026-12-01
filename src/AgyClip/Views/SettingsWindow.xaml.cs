@@ -5,37 +5,36 @@ using System.Windows;
 using System.Windows.Controls;
 using AgyClip.Models;
 using AgyClip.Services;
-using AgyClip.Storage;
-using Microsoft.Win32;
 
 namespace AgyClip.Views;
 
 public partial class SettingsWindow : Window
 {
-    private readonly SqliteClipRepository _repository;
-    private readonly AppSettings _settings;
+    private readonly IClipLibraryService _library;
+    private readonly IAppSettingsStore _settingsStore;
     private readonly ObservableCollection<AppMappingRow> _appMappings = new();
 
     public bool DataWasModified { get; private set; }
 
-    public SettingsWindow(SqliteClipRepository repository, AppSettings settings)
+    public SettingsWindow(IClipLibraryService library, IAppSettingsStore settingsStore)
     {
         InitializeComponent();
-        _repository = repository;
-        _settings = settings;
+        _library = library;
+        _settingsStore = settingsStore;
 
         LoadUiFromSettings();
     }
 
     private void LoadUiFromSettings()
     {
-        AutoCaptureCheckBox.IsChecked = _settings.AutoCaptureClipboard;
-        SelectComboByTag(DisplayModeComboBox, _settings.DisplayMode.ToString());
-        SelectComboByTag(DockEdgeComboBox, _settings.DefaultDockEdge.ToString());
-        AutoHideCheckBox.IsChecked = _settings.AutoHideWhenDocked;
-        AutoFollowCheckBox.IsChecked = _settings.AutoFollowForegroundApp;
-        CollapseDelayBox.Text = _settings.CollapseDelayMs.ToString();
-        OpacitySlider.Value = Math.Clamp(_settings.WindowOpacity, 0.60, 1.0);
+        var settings = _settingsStore.Current;
+        AutoCaptureCheckBox.IsChecked = settings.AutoCaptureClipboard;
+        SelectComboByTag(DisplayModeComboBox, settings.DisplayMode.ToString());
+        SelectComboByTag(DockEdgeComboBox, settings.DefaultDockEdge.ToString());
+        AutoHideCheckBox.IsChecked = settings.AutoHideWhenDocked;
+        AutoFollowCheckBox.IsChecked = settings.AutoFollowForegroundApp;
+        CollapseDelayBox.Text = settings.CollapseDelayMs.ToString();
+        OpacitySlider.Value = Math.Clamp(settings.WindowOpacity, 0.60, 1.0);
         OpacityValueText.Text = $"{(int)Math.Round(OpacitySlider.Value * 100)}%";
         OpacitySlider.ValueChanged += (_, _) =>
         {
@@ -43,12 +42,11 @@ public partial class SettingsWindow : Window
         };
 
         StartupCheckBox.IsChecked = StartupService.IsStartupEnabled();
-        SelectComboByTag(HotkeyModComboBox, _settings.HotkeyModifiers.ToString());
-        SelectComboByTag(HotkeyKeyComboBox, _settings.HotkeyVirtualKey.ToString());
+        SelectComboByTag(HotkeyModComboBox, settings.HotkeyModifiers.ToString());
+        SelectComboByTag(HotkeyKeyComboBox, settings.HotkeyVirtualKey.ToString());
 
-        // App mappings
         _appMappings.Clear();
-        foreach (var app in _repository.GetAllApps())
+        foreach (var app in _library.GetAllApps())
         {
             if (string.Equals(app.AppKey, AppProfile.GlobalKey, StringComparison.OrdinalIgnoreCase))
                 continue;
@@ -57,24 +55,24 @@ public partial class SettingsWindow : Window
             {
                 AppKey = app.AppKey,
                 DisplayName = app.DisplayName,
-                ProfileKey = _settings.ResolveProfileKey(app.AppKey)
+                ProfileKey = settings.ResolveProfileKey(app.AppKey)
             });
         }
         AppMappingGrid.ItemsSource = _appMappings;
 
-        IgnoredProcessesBox.Text = string.Join(Environment.NewLine, _settings.IgnoredProcesses);
+        IgnoredProcessesBox.Text = string.Join(Environment.NewLine, settings.IgnoredProcesses);
 
-        MaxPerAppBox.Text = _settings.MaxHistoryPerApp.ToString();
-        MaxGlobalBox.Text = _settings.MaxGlobalHistory.ToString();
-        MaxItemMbBox.Text = _settings.MaxItemSizeMb.ToString();
+        MaxPerAppBox.Text = settings.MaxHistoryPerApp.ToString();
+        MaxGlobalBox.Text = settings.MaxGlobalHistory.ToString();
+        MaxItemMbBox.Text = settings.MaxItemSizeMb.ToString();
 
         RefreshDbStats();
     }
 
     private void RefreshDbStats()
     {
-        DbPathText.Text = _repository.DatabasePath;
-        var (total, pinned, bytes) = _repository.GetStats();
+        DbPathText.Text = _library.DatabasePath;
+        var (total, pinned, bytes) = _library.GetStats();
         DbStatsText.Text = $"总计 {total} 条记录（其中固定片段 {pinned} 条） · 当前单文件大小 {ClipContentHelper.FormatBytes(bytes)}";
     }
 
@@ -94,60 +92,53 @@ public partial class SettingsWindow : Window
 
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
-        var modeTag = (DisplayModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
-        if (Enum.TryParse<WindowDisplayMode>(modeTag, out var parsedMode))
-            _settings.DisplayMode = parsedMode;
-
-        var edgeTag = (DockEdgeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
-        if (Enum.TryParse<DockEdge>(edgeTag, out var parsedEdge))
-            _settings.DefaultDockEdge = parsedEdge;
-
-        _settings.AutoCaptureClipboard = AutoCaptureCheckBox.IsChecked == true;
-        _settings.AutoHideWhenDocked = AutoHideCheckBox.IsChecked == true;
-        _settings.AutoFollowForegroundApp = AutoFollowCheckBox.IsChecked == true;
-
-        if (int.TryParse(CollapseDelayBox.Text.Trim(), out int delay) && delay >= 80 && delay <= 5000)
-            _settings.CollapseDelayMs = delay;
-
-        _settings.WindowOpacity = Math.Clamp(OpacitySlider.Value, 0.55, 1.0);
-
         bool runStartup = StartupCheckBox.IsChecked == true;
-        _settings.RunAtStartup = runStartup;
         StartupService.SetStartupEnabled(runStartup);
 
-        if (uint.TryParse((HotkeyModComboBox.SelectedItem as ComboBoxItem)?.Tag as string, out uint mods))
-            _settings.HotkeyModifiers = mods;
-        if (uint.TryParse((HotkeyKeyComboBox.SelectedItem as ComboBoxItem)?.Tag as string, out uint vk))
-            _settings.HotkeyVirtualKey = vk;
-
-        if (int.TryParse(MaxPerAppBox.Text.Trim(), out int maxApp) && maxApp >= 10)
-            _settings.MaxHistoryPerApp = maxApp;
-        if (int.TryParse(MaxGlobalBox.Text.Trim(), out int maxGlobal) && maxGlobal >= 50)
-            _settings.MaxGlobalHistory = maxGlobal;
-        if (int.TryParse(MaxItemMbBox.Text.Trim(), out int maxMb) && maxMb >= 0)
-            _settings.MaxItemSizeMb = maxMb;
-
-        _settings.IgnoredProcesses = IgnoredProcessesBox.Text
-            .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        // Persist updated app group mappings
-        _settings.AppGroupMappings.Clear();
-        foreach (var row in _appMappings)
+        _settingsStore.Update(s =>
         {
-            var targetProfile = string.IsNullOrWhiteSpace(row.ProfileKey)
-                ? row.AppKey
-                : row.ProfileKey.Trim().ToLowerInvariant();
+            var modeTag = (DisplayModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+            if (Enum.TryParse<WindowDisplayMode>(modeTag, out var parsedMode))
+                s.DisplayMode = parsedMode;
 
-            if (!string.Equals(targetProfile, row.AppKey, StringComparison.OrdinalIgnoreCase))
-            {
-                _settings.AppGroupMappings[row.AppKey] = targetProfile;
-            }
-            _repository.SetAppProfileMapping(row.AppKey, targetProfile);
-        }
+            var edgeTag = (DockEdgeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+            if (Enum.TryParse<DockEdge>(edgeTag, out var parsedEdge))
+                s.DefaultDockEdge = parsedEdge;
 
-        _repository.SaveSettings(_settings);
+            s.AutoCaptureClipboard = AutoCaptureCheckBox.IsChecked == true;
+            s.AutoHideWhenDocked = AutoHideCheckBox.IsChecked == true;
+            s.AutoFollowForegroundApp = AutoFollowCheckBox.IsChecked == true;
+
+            if (int.TryParse(CollapseDelayBox.Text.Trim(), out int delay) && delay >= 80 && delay <= 5000)
+                s.CollapseDelayMs = delay;
+
+            s.WindowOpacity = Math.Clamp(OpacitySlider.Value, 0.60, 1.0);
+            s.RunAtStartup = runStartup;
+
+            if (uint.TryParse((HotkeyModComboBox.SelectedItem as ComboBoxItem)?.Tag as string, out uint mods))
+                s.HotkeyModifiers = mods;
+            if (uint.TryParse((HotkeyKeyComboBox.SelectedItem as ComboBoxItem)?.Tag as string, out uint vk))
+                s.HotkeyVirtualKey = vk;
+
+            if (int.TryParse(MaxPerAppBox.Text.Trim(), out int maxApp) && maxApp >= 10)
+                s.MaxHistoryPerApp = maxApp;
+            if (int.TryParse(MaxGlobalBox.Text.Trim(), out int maxGlobal) && maxGlobal >= 50)
+                s.MaxGlobalHistory = maxGlobal;
+            if (int.TryParse(MaxItemMbBox.Text.Trim(), out int maxMb) && maxMb >= 0)
+                s.MaxItemSizeMb = maxMb;
+
+            s.IgnoredProcesses = IgnoredProcessesBox.Text
+                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        });
+
+        var mappings = _appMappings.ToDictionary(
+            r => r.AppKey,
+            r => string.IsNullOrWhiteSpace(r.ProfileKey) ? r.AppKey : r.ProfileKey.Trim().ToLowerInvariant(),
+            StringComparer.OrdinalIgnoreCase);
+        _library.ApplyAppGroupMappings(mappings);
+
         DataWasModified = true;
         DialogResult = true;
         Close();
@@ -161,13 +152,13 @@ public partial class SettingsWindow : Window
 
     private void OpenDbFolder_Click(object sender, RoutedEventArgs e)
     {
-        var dir = Path.GetDirectoryName(_repository.DatabasePath);
+        var dir = Path.GetDirectoryName(_library.DatabasePath);
         if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
         {
             Process.Start(new ProcessStartInfo
             {
                 FileName = "explorer.exe",
-                Arguments = $"/select,\"{_repository.DatabasePath}\"",
+                Arguments = $"/select,\"{_library.DatabasePath}\"",
                 UseShellExecute = true
             });
         }
@@ -186,7 +177,7 @@ public partial class SettingsWindow : Window
         {
             try
             {
-                _repository.ExportSingleFileBackup(dialog.FileName);
+                _library.ExportSingleFileBackup(dialog.FileName);
                 System.Windows.MessageBox.Show(this, $"已成功导出单份备份：\n{dialog.FileName}", "导出成功", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
@@ -208,7 +199,7 @@ public partial class SettingsWindow : Window
         {
             try
             {
-                int added = _repository.ImportBackup(dialog.FileName, merge: true);
+                int added = _library.ImportBackup(dialog.FileName, merge: true);
                 DataWasModified = true;
                 RefreshDbStats();
                 System.Windows.MessageBox.Show(this, $"合并导入完成，新增 {added} 条不重复记录。", "导入成功", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -240,7 +231,7 @@ public partial class SettingsWindow : Window
         {
             try
             {
-                int total = _repository.ImportBackup(dialog.FileName, merge: false);
+                int total = _library.ImportBackup(dialog.FileName, merge: false);
                 DataWasModified = true;
                 RefreshDbStats();
                 System.Windows.MessageBox.Show(this, $"已恢复备份，当前共 {total} 条记录。", "恢复成功", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -262,7 +253,7 @@ public partial class SettingsWindow : Window
             MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes) return;
 
-        int deleted = _repository.ClearUnpinnedHistory();
+        int deleted = _library.ClearUnpinnedHistory();
         DataWasModified = true;
         RefreshDbStats();
         System.Windows.MessageBox.Show(this, $"已清理 {deleted} 条未固定历史记录。", "清理完成", MessageBoxButton.OK, MessageBoxImage.Information);

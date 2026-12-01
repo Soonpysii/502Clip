@@ -19,12 +19,12 @@ public sealed class AppSettings
     public double? CompactHorizontalTop { get; set; }
     public double? CompactVerticalLeft { get; set; }
     public double? CompactVerticalTop { get; set; }
-    public bool AutoCaptureClipboard { get; set; } = false;
+    public bool AutoCaptureClipboard { get; set; }
     public bool AutoFollowForegroundApp { get; set; } = true;
     public int MaxHistoryPerApp { get; set; } = 150;
     public int MaxGlobalHistory { get; set; } = 1500;
     public int MaxItemSizeMb { get; set; } = 50;
-    public bool RunAtStartup { get; set; } = false;
+    public bool RunAtStartup { get; set; }
     public uint HotkeyModifiers { get; set; } = 0x0001; // MOD_ALT
     public uint HotkeyVirtualKey { get; set; } = 0x56;  // 'V'
     public uint QuickSaveHotkeyModifiers { get; set; } = 0x0001; // MOD_ALT

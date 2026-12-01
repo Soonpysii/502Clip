@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media;
 using System.Windows.Threading;
 using AgyClip.Models;
 using AgyClip.Native;
@@ -12,14 +11,11 @@ using AgyClip.Views.Controllers;
 namespace AgyClip.Views;
 
 /// <summary>
-/// Lean Floating Window Shell: coordinates deep controllers (Drag, EdgeDock, Hotkeys, ContextMenus)
-/// and hosts the 3 modular display mode UserControls without mixing storage or Win32 state machines.
+/// Thin Floating Window Shell coordinating WindowDragController, WindowLayoutController,
+/// EdgeDockBehavior, WindowHotkeyController, and the 3 modular display-mode UserControls.
 /// </summary>
 public partial class MainWindow : Window
 {
-    private const double CompactHorizontalHeight = 58.0;
-    private const double CompactVerticalWidth = 66.0;
-
     private readonly IClipLibraryService _library;
     private readonly IAppSettingsStore _settingsStore;
     private readonly ForegroundTrackerService _foregroundTracker;
@@ -27,13 +23,13 @@ public partial class MainWindow : Window
     private readonly MainViewModel _viewModel;
 
     private readonly WindowDragController _dragController;
+    private readonly WindowLayoutController _layoutController;
     private readonly EdgeDockBehavior _edgeDock;
     private readonly WindowHotkeyController _hotkeys;
     private readonly DispatcherTimer _toastTimer;
 
     private HwndSource? _hwndSource;
     private IntPtr _hwnd;
-    private bool _isResizing;
     private bool _isDialogOpen;
     private bool _isContextMenuOpen;
     private bool _isSearchFocused;
@@ -57,28 +53,30 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
 
         Opacity = Math.Clamp(Settings.WindowOpacity, 0.55, 1.0);
-        ApplyWindowDimensionsForMode(Settings.DisplayMode);
+
+        _layoutController = new WindowLayoutController(this, _settingsStore);
+        _layoutController.ApplyDimensions(Settings.DisplayMode);
 
         _dragController = new WindowDragController(this);
-        _dragController.DragCompleted += OnDragCompleted;
-
         _edgeDock = new EdgeDockBehavior(
             this,
             _settingsStore,
             canDockAndAutoHide: () => _viewModel.DisplayMode == WindowDisplayMode.Standard,
-            isInteractionBusy: () => _dragController.IsDragging || _isResizing || _isDialogOpen || _isContextMenuOpen || _isSearchFocused);
+            isInteractionBusy: () => _dragController.IsDragging || _layoutController.IsResizing || _isDialogOpen || _isContextMenuOpen || _isSearchFocused);
         _edgeDock.StateChanged += (_, state) => CollapsedHandleControl.SetState(state.IsCollapsed, state.Edge);
+
+        _dragController.DragCompleted += (_, _) =>
+        {
+            _edgeDock.SnapAfterDrag();
+            _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
+        };
 
         _hotkeys = new WindowHotkeyController();
         _hotkeys.ShowOrToggleRequested += (_, _) => ToggleShowOrExpand();
         _hotkeys.QuickSaveRequested += (_, _) => CaptureCurrentClipboardIntoActiveView();
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
-        _toastTimer.Tick += (_, _) =>
-        {
-            _toastTimer.Stop();
-            _viewModel.HideToast();
-        };
+        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _viewModel.HideToast(); };
 
         WireChildViews();
 
@@ -94,7 +92,6 @@ public partial class MainWindow : Window
 
     private void WireChildViews()
     {
-        // Standard full panel view
         StandardView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         StandardView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
         StandardView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);
@@ -108,13 +105,12 @@ public partial class MainWindow : Window
         StandardView.TypeFilterChanged += (_, filter) => _viewModel.TypeFilter = filter;
         StandardView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         StandardView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
-        StandardView.ItemPinClicked += (_, vm) => TogglePinItem(vm);
+        StandardView.ItemPinClicked += (_, vm) => _viewModel.TogglePinItem(vm);
         StandardView.ItemEditClicked += (_, vm) => OpenEditDialog(vm);
-        StandardView.ItemDeleteClicked += (_, vm) => DeleteItem(vm);
-        StandardView.ResizeDelta += (_, delta) => ResizeStandardWindow(delta.Dx, delta.Dy);
-        StandardView.ResizeCompleted += (_, _) => CompleteResize();
+        StandardView.ItemDeleteClicked += (_, vm) => _viewModel.DeleteItem(vm);
+        StandardView.ResizeDelta += (_, d) => _layoutController.ResizeStandard(d.Dx, d.Dy, _edgeDock.CurrentEdge);
+        StandardView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
 
-        // Compact horizontal strip (max 4 chars)
         HorizontalView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         HorizontalView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
         HorizontalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
@@ -122,10 +118,9 @@ public partial class MainWindow : Window
         HorizontalView.HideClicked += (_, _) => Hide();
         HorizontalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         HorizontalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
-        HorizontalView.ResizeWidthDelta += (_, dx) => { _isResizing = true; Width = Math.Clamp(Width + dx, 240, 1200); };
-        HorizontalView.ResizeCompleted += (_, _) => CompleteResize();
+        HorizontalView.ResizeWidthDelta += (_, dx) => _layoutController.ResizeHorizontalWidth(dx);
+        HorizontalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
 
-        // Compact vertical strip (2 chars wide)
         VerticalView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         VerticalView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
         VerticalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
@@ -133,8 +128,8 @@ public partial class MainWindow : Window
         VerticalView.HideClicked += (_, _) => Hide();
         VerticalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         VerticalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
-        VerticalView.ResizeHeightDelta += (_, dy) => { _isResizing = true; Height = Math.Clamp(Height + dy, 200, 960); };
-        VerticalView.ResizeCompleted += (_, _) => CompleteResize();
+        VerticalView.ResizeHeightDelta += (_, dy) => _layoutController.ResizeVerticalHeight(dy);
+        VerticalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -151,7 +146,7 @@ public partial class MainWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        PositionWindowForCurrentMode();
+        _layoutController.PositionForMode(_viewModel.DisplayMode, _edgeDock.CurrentEdge);
         _edgeDock.SyncPolling();
 
         _viewModel.RefreshApps();
@@ -164,20 +159,13 @@ public partial class MainWindow : Window
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == Win32Clipboard.WM_CLIPBOARDUPDATE)
-        {
             _clipboardCoordinator.OnClipboardUpdateMessage();
-        }
         else if (_hotkeys.TryHandleMessage(msg, wParam))
+            handled = true;
+        else if (msg == Win32WindowStyles.WM_MOUSEACTIVATE && !_isSearchFocused && !StandardView.IsMouseOverSearchBox)
         {
             handled = true;
-        }
-        else if (msg == Win32WindowStyles.WM_MOUSEACTIVATE)
-        {
-            if (!_isSearchFocused && !StandardView.IsMouseOverSearchBox)
-            {
-                handled = true;
-                return new IntPtr(Win32WindowStyles.MA_NOACTIVATE);
-            }
+            return new IntPtr(Win32WindowStyles.MA_NOACTIVATE);
         }
 
         return IntPtr.Zero;
@@ -193,25 +181,19 @@ public partial class MainWindow : Window
         _dragController.TryBeginDrag(e);
     }
 
-    private void OnDragCompleted(object? sender, EventArgs e)
-    {
-        _edgeDock.SnapAfterDrag();
-        SaveWindowGeometry();
-    }
-
     public void SetDisplayMode(WindowDisplayMode newMode)
     {
         if (_viewModel.DisplayMode == newMode && !_edgeDock.IsCollapsed)
             return;
 
-        SaveWindowGeometry();
+        _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
         BeginAnimation(LeftProperty, null);
         BeginAnimation(TopProperty, null);
 
         _viewModel.DisplayMode = newMode;
         _settingsStore.Update(s => s.DisplayMode = newMode);
-        ApplyWindowDimensionsForMode(newMode);
-        PositionWindowForCurrentMode();
+        _layoutController.ApplyDimensions(newMode);
+        _layoutController.PositionForMode(newMode, _edgeDock.CurrentEdge);
         _edgeDock.SyncPolling();
     }
 
@@ -265,117 +247,6 @@ public partial class MainWindow : Window
         Close();
     }
 
-    private void ApplyWindowDimensionsForMode(WindowDisplayMode mode)
-    {
-        switch (mode)
-        {
-            case WindowDisplayMode.CompactHorizontal:
-                Width = Math.Clamp(Settings.CompactHorizontalWidth, 240, 1200);
-                Height = CompactHorizontalHeight;
-                break;
-            case WindowDisplayMode.CompactVertical:
-                Width = CompactVerticalWidth;
-                Height = Math.Clamp(Settings.CompactVerticalHeight, 200, 960);
-                break;
-            default:
-                Width = Math.Clamp(Settings.WindowWidth, 290, 700);
-                Height = Math.Clamp(Settings.WindowHeight, 360, 1000);
-                break;
-        }
-    }
-
-    private void PositionWindowForCurrentMode()
-    {
-        var dpi = VisualTreeHelper.GetDpi(this);
-
-        if (_viewModel.DisplayMode == WindowDisplayMode.CompactHorizontal)
-        {
-            var savedX = AppSettingsStore.SanitizeCoord(Settings.CompactHorizontalLeft);
-            var savedY = AppSettingsStore.SanitizeCoord(Settings.CompactHorizontalTop);
-            var probe = savedX.HasValue && savedY.HasValue ? new System.Windows.Point(savedX.Value + 40, savedY.Value + 20) : new System.Windows.Point(100, 100);
-            var wa = EdgeDockController.GetWorkAreaDipForPoint(probe, dpi.DpiScaleX, dpi.DpiScaleY);
-            Left = ClampVisible(savedX ?? (wa.Left + (wa.Width - Width) / 2.0), wa.Left - Width + 80, wa.Right - 80);
-            Top = ClampVisible(savedY ?? (wa.Top + 28), wa.Top, wa.Bottom - Height);
-            return;
-        }
-
-        if (_viewModel.DisplayMode == WindowDisplayMode.CompactVertical)
-        {
-            var savedX = AppSettingsStore.SanitizeCoord(Settings.CompactVerticalLeft);
-            var savedY = AppSettingsStore.SanitizeCoord(Settings.CompactVerticalTop);
-            var probe = savedX.HasValue && savedY.HasValue ? new System.Windows.Point(savedX.Value + 20, savedY.Value + 40) : new System.Windows.Point(100, 100);
-            var wa = EdgeDockController.GetWorkAreaDipForPoint(probe, dpi.DpiScaleX, dpi.DpiScaleY);
-            Left = ClampVisible(savedX ?? (wa.Right - Width - 24), wa.Left, wa.Right - Width);
-            Top = ClampVisible(savedY ?? (wa.Top + (wa.Height - Height) / 2.0), wa.Top, wa.Bottom - 80);
-            return;
-        }
-
-        var stdX = AppSettingsStore.SanitizeCoord(Settings.LastLeft);
-        var stdY = AppSettingsStore.SanitizeCoord(Settings.LastTop);
-        var stdProbe = stdX.HasValue && stdY.HasValue ? new System.Windows.Point(stdX.Value + 40, stdY.Value + 40) : new System.Windows.Point(100, 100);
-        var stdWa = EdgeDockController.GetWorkAreaDipForPoint(stdProbe, dpi.DpiScaleX, dpi.DpiScaleY);
-
-        var target = EdgeDockController.ComputeTargetPosition(
-            _edgeDock.CurrentEdge,
-            stdWa,
-            new System.Windows.Size(Width, Height),
-            stdX ?? (stdWa.Right - Width),
-            stdY ?? (stdWa.Top + (stdWa.Height - Height) / 2.0),
-            Math.Max(14, Settings.EdgeStripThickness),
-            collapsed: false,
-            outerShadowMargin: EdgeDockBehavior.OuterShadowMargin);
-
-        Left = target.X;
-        Top = target.Y;
-    }
-
-    private void ResizeStandardWindow(double dx, double dy)
-    {
-        _isResizing = true;
-        double newWidth = Math.Clamp(Width + dx, 290, 700);
-        double newHeight = Math.Clamp(Height + dy, 360, 1000);
-        if (_viewModel.DisplayMode == WindowDisplayMode.Standard && _edgeDock.CurrentEdge == DockEdge.Right)
-            Left -= (newWidth - Width);
-
-        Width = newWidth;
-        Height = newHeight;
-    }
-
-    private void CompleteResize()
-    {
-        _isResizing = false;
-        SaveWindowGeometry();
-    }
-
-    private void SaveWindowGeometry()
-    {
-        var mode = _viewModel.DisplayMode;
-        double w = Width, h = Height, l = Left, t = Top;
-        bool collapsed = _edgeDock.IsCollapsed;
-
-        _settingsStore.Update(s =>
-        {
-            switch (mode)
-            {
-                case WindowDisplayMode.CompactHorizontal:
-                    s.CompactHorizontalWidth = w;
-                    s.CompactHorizontalLeft = l;
-                    s.CompactHorizontalTop = t;
-                    break;
-                case WindowDisplayMode.CompactVertical:
-                    s.CompactVerticalHeight = h;
-                    s.CompactVerticalLeft = l;
-                    s.CompactVerticalTop = t;
-                    break;
-                default:
-                    s.WindowWidth = w;
-                    s.WindowHeight = h;
-                    if (!collapsed) { s.LastLeft = l; s.LastTop = t; }
-                    break;
-            }
-        });
-    }
-
     private void ShowAppSelectorMenu(UIElement placementTarget)
     {
         var menu = ClipContextMenuBuilder.BuildAppSelectorMenu(
@@ -413,7 +284,7 @@ public partial class MainWindow : Window
                 _library.DuplicateItemToProfile(item.Id, target.AppKey, target.ProfileKey, PinScope.AppPinned);
                 ShowToast($"已复制到「{target.DisplayName}」");
             },
-            onDelete: DeleteItem,
+            onDelete: _viewModel.DeleteItem,
             onOpenStateChanged: open => _isContextMenuOpen = open);
 
         menu.PlacementTarget = placementTarget;
@@ -435,21 +306,6 @@ public partial class MainWindow : Window
         {
             ShowToast("剪贴板正忙，请重试");
         }
-    }
-
-    private void TogglePinItem(ClipItemViewModel vm)
-    {
-        var nextScope = vm.PinScope == PinScope.None
-            ? (_viewModel.ScopeMode == ViewScopeMode.GlobalSnippets ? PinScope.GlobalPinned : PinScope.AppPinned)
-            : PinScope.None;
-        _library.SetPinScope(vm.Id, nextScope);
-        _viewModel.RefreshItems();
-    }
-
-    private void DeleteItem(ClipItemViewModel vm)
-    {
-        _library.DeleteItem(vm.Id);
-        _viewModel.RefreshItems();
     }
 
     private void OpenNewSnippetDialog()
@@ -499,11 +355,7 @@ public partial class MainWindow : Window
 
     private void ToggleAutoFollow()
     {
-        _viewModel.IsAutoFollowEnabled = !_viewModel.IsAutoFollowEnabled;
-        bool follow = _viewModel.IsAutoFollowEnabled;
-        _settingsStore.Update(s => s.AutoFollowForegroundApp = follow);
-
-        if (follow && _foregroundTracker.CurrentApp is not null)
+        if (_viewModel.ToggleAutoFollow() && _foregroundTracker.CurrentApp is not null)
         {
             _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true);
             ShowToast("已开启：随软件自动切换");
@@ -516,11 +368,9 @@ public partial class MainWindow : Window
 
     private void ToggleLockExpand()
     {
-        _viewModel.IsLockedExpanded = !_viewModel.IsLockedExpanded;
-        bool autoHide = !_viewModel.IsLockedExpanded;
-        _settingsStore.Update(s => s.AutoHideWhenDocked = autoHide);
+        bool locked = _viewModel.ToggleLockExpand();
         _edgeDock.SyncPolling();
-        ShowToast(_viewModel.IsLockedExpanded ? "已锁定常驻展开" : "已开启贴边自动收缩");
+        ShowToast(locked ? "已锁定常驻展开" : "已开启贴边自动收缩");
     }
 
     private void ApplyUpdatedSettings()
@@ -568,9 +418,6 @@ public partial class MainWindow : Window
         _toastTimer.Start();
     }
 
-    private static double ClampVisible(double val, double min, double max) =>
-        double.IsNaN(val) || double.IsInfinity(val) || max < min ? min : Math.Clamp(val, min, max);
-
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (!_allowRealClose)
@@ -583,7 +430,7 @@ public partial class MainWindow : Window
         _toastTimer.Stop();
         _edgeDock.Dispose();
         _hotkeys.Dispose();
-        SaveWindowGeometry();
+        _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
         _clipboardCoordinator.Stop();
         _hwndSource?.RemoveHook(WndProc);
     }

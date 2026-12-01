@@ -20,3 +20,11 @@ csharp_prefer_braces = when_multiline:suggestion
 dotnet_sort_system_directives_first = true
 dotnet_style_readonly_field = true:warning
 dotnet_style_require_accessibility_modifiers = for_non_interface_members:warning
+
+# Win32 P/Invoke SDK macro constants intentionally keep official Win32 underscore names
+[src/AgyClip/Native/**.cs]
+dotnet_diagnostic.CA1707.severity = none
+
+# xUnit test method names intentionally follow Method_Scenario_Expected convention
+[tests/**.cs]
+dotnet_diagnostic.CA1707.severity = none

@@ -9,6 +9,7 @@ namespace AgyClip.ViewModels;
 public sealed class MainViewModel : INotifyPropertyChanged
 {
     private readonly IClipLibraryService _library;
+    private readonly IAppSettingsStore _settingsStore;
 
     private ViewScopeMode _scopeMode = ViewScopeMode.CurrentApp;
     private WindowDisplayMode _displayMode = WindowDisplayMode.Standard;
@@ -225,11 +226,43 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public MainViewModel(IClipLibraryService library, IAppSettingsStore settingsStore)
     {
         _library = library;
+        _settingsStore = settingsStore;
         var settings = settingsStore.Current;
         _displayMode = settings.DisplayMode;
         _isAutoFollowEnabled = settings.AutoFollowForegroundApp;
         _isAutoCaptureEnabled = settings.AutoCaptureClipboard;
         _isLockedExpanded = !settings.AutoHideWhenDocked;
+    }
+
+    public bool ToggleAutoFollow()
+    {
+        IsAutoFollowEnabled = !IsAutoFollowEnabled;
+        bool follow = IsAutoFollowEnabled;
+        _settingsStore.Update(s => s.AutoFollowForegroundApp = follow);
+        return follow;
+    }
+
+    public bool ToggleLockExpand()
+    {
+        IsLockedExpanded = !IsLockedExpanded;
+        bool autoHide = !IsLockedExpanded;
+        _settingsStore.Update(s => s.AutoHideWhenDocked = autoHide);
+        return IsLockedExpanded;
+    }
+
+    public void TogglePinItem(ClipItemViewModel vm)
+    {
+        var nextScope = vm.PinScope == PinScope.None
+            ? (ScopeMode == ViewScopeMode.GlobalSnippets ? PinScope.GlobalPinned : PinScope.AppPinned)
+            : PinScope.None;
+        _library.SetPinScope(vm.Id, nextScope);
+        RefreshItems();
+    }
+
+    public void DeleteItem(ClipItemViewModel vm)
+    {
+        _library.DeleteItem(vm.Id);
+        RefreshItems();
     }
 
     public void SetActiveApp(AppProfile app, bool forceSwitch = false)

@@ -130,21 +130,21 @@ public sealed class ClipboardPipelineTests
     }
 
     [Fact]
-    public void CompactStripLabels_Respect4CharHorizontalAnd2CharVerticalLimits_AndDistinctColors()
+    public void CompactStripLabels_Respect6CharLimitForBothOrientations_AndDistinctColors()
     {
-        var item1 = new ClipItem { ContentType = ClipContentType.Code, Title = "分页查询模板", PlainText = "SELECT * FROM users" };
-        var item2 = new ClipItem { ContentType = ClipContentType.Text, PlainText = "  \r\n快速复用代码段" };
+        var item1 = new ClipItem { ContentType = ClipContentType.Code, Title = "分页查询模板超长标题", PlainText = "SELECT * FROM users" };
+        var item2 = new ClipItem { ContentType = ClipContentType.Text, PlainText = "  \r\n快速复用代码段测试" };
         var item3 = new ClipItem { ContentType = ClipContentType.Image, PreviewText = "图片 800x600" };
 
         var vm1 = new AgyClip.ViewModels.ClipItemViewModel(item1, "VS Code", false, colorIndex: 0);
         var vm2 = new AgyClip.ViewModels.ClipItemViewModel(item2, "VS Code", false, colorIndex: 1);
         var vm3 = new AgyClip.ViewModels.ClipItemViewModel(item3, "VS Code", false, colorIndex: 2);
 
-        Assert.Equal("分页查询", vm1.CompactHorizontalLabel);
-        Assert.Equal("分页", vm1.CompactVerticalLabel);
+        Assert.Equal("分页查询模板", vm1.CompactHorizontalLabel);
+        Assert.Equal("分页查询模板", vm1.CompactVerticalLabel);
 
-        Assert.Equal("快速复用", vm2.CompactHorizontalLabel);
-        Assert.Equal("快速", vm2.CompactVerticalLabel);
+        Assert.Equal("快速复用代码", vm2.CompactHorizontalLabel);
+        Assert.Equal("快速复用代码", vm2.CompactVerticalLabel);
 
         Assert.Equal("图片", vm3.CompactHorizontalLabel);
         Assert.Equal("图片", vm3.CompactVerticalLabel);

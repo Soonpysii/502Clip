@@ -1,22 +1,16 @@
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
-using System.Runtime.InteropServices;
 using AgyClip.Models;
 using Forms = System.Windows.Forms;
 
 namespace AgyClip.Infrastructure;
 
 /// <summary>
-/// Manages the Apple-monochrome Windows system tray icon and context menu lifecycle.
+/// Manages the 502Clip Windows system tray icon and context menu lifecycle.
 /// </summary>
 public sealed class TrayIconController : IDisposable
 {
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyIcon(IntPtr hIcon);
-
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly Icon _trayIcon;
     private readonly Forms.ToolStripMenuItem _autoCaptureItem;
@@ -35,7 +29,7 @@ public sealed class TrayIconController : IDisposable
         Action onOpenSettings,
         Action onExit)
     {
-        _trayIcon = CreateAppleMonochromeIcon();
+        _trayIcon = LoadAppIcon();
         var menu = new Forms.ContextMenuStrip();
 
         var toggleItem = new Forms.ToolStripMenuItem("展开 / 收起浮窗 (Alt+V)");
@@ -49,9 +43,9 @@ public sealed class TrayIconController : IDisposable
         var modeMenu = new Forms.ToolStripMenuItem("切换窗口形态");
         var stdMode = new Forms.ToolStripMenuItem("完整面板模式");
         stdMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.Standard);
-        var hMode = new Forms.ToolStripMenuItem("极简横向长条（最多 4 字）");
+        var hMode = new Forms.ToolStripMenuItem("极简横向长条（最多 6 字）");
         hMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.CompactHorizontal);
-        var vMode = new Forms.ToolStripMenuItem("极简纵向长条（2 字宽）");
+        var vMode = new Forms.ToolStripMenuItem("极简纵向长条（最多 6 字）");
         vMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.CompactVertical);
         modeMenu.DropDownItems.Add(stdMode);
         modeMenu.DropDownItems.Add(hMode);
@@ -98,14 +92,14 @@ public sealed class TrayIconController : IDisposable
 
         menu.Items.Add(new Forms.ToolStripSeparator());
 
-        var exitItem = new Forms.ToolStripMenuItem("退出 AgyClip");
+        var exitItem = new Forms.ToolStripMenuItem("退出 502Clip");
         exitItem.Click += (_, _) => onExit();
         menu.Items.Add(exitItem);
 
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = _trayIcon,
-            Text = "AgyClip — 按应用自动切换的全格式剪贴板",
+            Text = "502Clip — 按应用自动切换的全格式剪贴板",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -119,48 +113,38 @@ public sealed class TrayIconController : IDisposable
     public void SyncAutoCaptureChecked(bool enabled) => _autoCaptureItem.Checked = enabled;
     public void SyncAutoPasteChecked(bool enabled) => _autoPasteItem.Checked = enabled;
 
-    private static Icon CreateAppleMonochromeIcon()
+    private static Icon LoadAppIcon()
     {
-        using var bmp = new Bitmap(32, 32);
-        using var g = Graphics.FromImage(bmp);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Color.Transparent);
-
-        using var bgBrush = new SolidBrush(Color.FromArgb(29, 29, 31));
-        using var path = RoundedRect(new Rectangle(4, 5, 24, 24), 6);
-        g.FillPath(bgBrush, path);
-
-        using var clipBrush = new SolidBrush(Color.FromArgb(245, 245, 247));
-        using var clipPath = RoundedRect(new Rectangle(10, 2, 12, 6), 3);
-        g.FillPath(clipBrush, clipPath);
-
-        using var pen = new Pen(Color.FromArgb(245, 245, 247), 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        g.DrawLine(pen, 10, 14, 22, 14);
-        g.DrawLine(pen, 10, 19, 20, 19);
-        g.DrawLine(pen, 10, 24, 17, 24);
-
-        IntPtr hIcon = bmp.GetHicon();
         try
         {
-            using var temp = Icon.FromHandle(hIcon);
-            return (Icon)temp.Clone();
+            var resourceInfo = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Resources/502Clip.ico"));
+            if (resourceInfo?.Stream is not null)
+            {
+                using var stream = resourceInfo.Stream;
+                return new Icon(stream, new Size(32, 32));
+            }
         }
-        finally
+        catch
         {
-            DestroyIcon(hIcon);
+            // Fallback below
         }
-    }
 
-    private static GraphicsPath RoundedRect(Rectangle bounds, int radius)
-    {
-        int d = radius * 2;
-        var path = new GraphicsPath();
-        path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
-        path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
-        path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
-        path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
-        path.CloseFigure();
-        return path;
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+            {
+                var extracted = Icon.ExtractAssociatedIcon(exe);
+                if (extracted is not null)
+                    return extracted;
+            }
+        }
+        catch
+        {
+            // Fallback below
+        }
+
+        return (Icon)SystemIcons.Application.Clone();
     }
 
     public void Dispose()

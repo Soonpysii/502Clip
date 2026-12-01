@@ -13,7 +13,7 @@
                 CornerRadius="9,0,0,9"
                 Cursor="Hand"
                 Visibility="Collapsed"
-                ToolTip="滑入或点击展开 AgyClip">
+                ToolTip="滑入或点击展开 502Clip">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Ellipse Width="4" Height="4" Fill="{StaticResource SuccessBrush}" Margin="0,0,0,8" />
                 <TextBlock Text="‹" Foreground="#FFFFFF" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,-2,0,8" />
@@ -31,7 +31,7 @@
                 CornerRadius="0,9,9,0"
                 Cursor="Hand"
                 Visibility="Collapsed"
-                ToolTip="滑入或点击展开 AgyClip">
+                ToolTip="滑入或点击展开 502Clip">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Ellipse Width="4" Height="4" Fill="{StaticResource SuccessBrush}" Margin="0,0,0,8" />
                 <TextBlock Text="›" Foreground="#FFFFFF" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,-2,0,8" />
@@ -49,7 +49,7 @@
                 CornerRadius="0,0,9,9"
                 Cursor="Hand"
                 Visibility="Collapsed"
-                ToolTip="滑入或点击展开 AgyClip">
+                ToolTip="滑入或点击展开 502Clip">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Ellipse Width="4" Height="4" Fill="{StaticResource SuccessBrush}" Margin="0,0,8,0" />
                 <Border Width="26" Height="2.5" CornerRadius="1.5" Background="#FFFFFF" />

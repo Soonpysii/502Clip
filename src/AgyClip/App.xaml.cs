@@ -99,22 +99,29 @@ public partial class App : System.Windows.Application
     private static string ResolvePortableDatabasePath()
     {
         var baseDir = AppContext.BaseDirectory;
-        var portablePath = Path.Combine(baseDir, "agyclip.db");
+        var portablePath = Path.Combine(baseDir, "502clip.db");
+        var legacyPath = Path.Combine(baseDir, "agyclip.db");
 
         try
         {
-            var probe = Path.Combine(baseDir, ".agyclip_write_probe");
+            var probe = Path.Combine(baseDir, ".502clip_write_probe");
             File.WriteAllText(probe, "ok");
             File.Delete(probe);
+
+            // Seamlessly preserve user's existing data if upgrading from agyclip.db
+            if (!File.Exists(portablePath) && File.Exists(legacyPath))
+            {
+                File.Move(legacyPath, portablePath);
+            }
             return portablePath;
         }
         catch
         {
             var localDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "AgyClip");
+                "502Clip");
             Directory.CreateDirectory(localDir);
-            return Path.Combine(localDir, "agyclip.db");
+            return Path.Combine(localDir, "502clip.db");
         }
     }
 }

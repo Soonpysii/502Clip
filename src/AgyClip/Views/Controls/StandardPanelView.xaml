@@ -66,9 +66,9 @@
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="▭" Style="{StaticResource IconButtonStyle}" FontSize="13"
-                        ToolTip="切换到极简横向长条模式（最多4字彩色块，单击直拷）" Click="SwitchToHorizontal_Click" />
+                        ToolTip="切换到极简横向长条模式（最多6字彩色块）" Click="SwitchToHorizontal_Click" />
                 <Button Content="▯" Style="{StaticResource IconButtonStyle}" FontSize="13"
-                        ToolTip="切换到极简纵向长条模式（2字宽彩色块，单击直拷）" Click="SwitchToVertical_Click" />
+                        ToolTip="切换到极简纵向长条模式（最多6字彩色块）" Click="SwitchToVertical_Click" />
                 <Button Content="{Binding AutoFollowIcon}" Style="{StaticResource IconButtonStyle}" FontSize="12.5"
                         ToolTip="{Binding AutoFollowTooltip}" Click="ToggleAutoFollow_Click" />
                 <Button Content="{Binding LockExpandIcon}" Style="{StaticResource IconButtonStyle}" FontSize="11"

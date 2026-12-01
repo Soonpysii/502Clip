@@ -983,7 +983,7 @@ public sealed class SqliteClipRepository : IClipRepository
         while (reader.Read()) tables.Add(reader.GetString(0));
 
         if (!tables.Contains("apps") || !tables.Contains("clip_items") || !tables.Contains("clip_formats"))
-            throw new InvalidDataException("所选文件不是有效的 AgyClip 备份数据库。");
+            throw new InvalidDataException("所选文件不是有效的 502Clip 备份数据库。");
     }
 
     public void CheckpointToSingleFile()

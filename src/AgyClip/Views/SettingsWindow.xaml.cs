@@ -171,8 +171,8 @@ public partial class SettingsWindow : Window
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             Title = "导出单份剪贴板数据库备份",
-            Filter = "AgyClip 单文件数据库 (*.db)|*.db",
-            FileName = $"agyclip-backup-{DateTime.Now:yyyyMMdd-HHmm}.db"
+            Filter = "502Clip 单文件数据库 (*.db)|*.db",
+            FileName = $"502clip-backup-{DateTime.Now:yyyyMMdd-HHmm}.db"
         };
 
         if (dialog.ShowDialog(this) == true)
@@ -193,8 +193,8 @@ public partial class SettingsWindow : Window
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "选择要合并导入的 AgyClip 备份文件",
-            Filter = "AgyClip 数据库 (*.db)|*.db"
+            Title = "选择要合并导入的 502Clip 备份文件",
+            Filter = "502Clip 数据库 (*.db)|*.db"
         };
 
         if (dialog.ShowDialog(this) == true)
@@ -225,8 +225,8 @@ public partial class SettingsWindow : Window
 
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "选择要覆盖恢复的 AgyClip 备份文件",
-            Filter = "AgyClip 数据库 (*.db)|*.db"
+            Title = "选择要覆盖恢复的 502Clip 备份文件",
+            Filter = "502Clip 数据库 (*.db)|*.db"
         };
 
         if (dialog.ShowDialog(this) == true)

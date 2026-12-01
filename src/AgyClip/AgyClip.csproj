@@ -8,16 +8,22 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
-    <AssemblyName>AgyClip</AssemblyName>
+    <AssemblyName>502Clip</AssemblyName>
     <RootNamespace>AgyClip</RootNamespace>
     <Version>1.0.0</Version>
-    <Company>AgyClip</Company>
-    <Product>AgyClip</Product>
-    <Description>常驻置顶贴边、按应用自动切换的全格式剪贴板管理器</Description>
+    <Company>502Clip</Company>
+    <Product>502Clip</Product>
+    <Description>502Clip — Apple 极简风格、按应用自动切换的全格式剪贴板管理器</Description>
+    <ApplicationIcon>Resources\502Clip.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Resources\502Clip.ico" />
+    <Resource Include="Resources\502Clip.png" />
   </ItemGroup>
 
 </Project>

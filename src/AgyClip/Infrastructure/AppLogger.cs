@@ -10,7 +10,7 @@ public static class AppLogger
     {
         try
         {
-            var logPath = Path.Combine(AppContext.BaseDirectory, "agyclip-error.log");
+            var logPath = Path.Combine(AppContext.BaseDirectory, "502clip-error.log");
             var entry = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{context}] {ex}{Environment.NewLine}{Environment.NewLine}";
             lock (WriteLock)
             {

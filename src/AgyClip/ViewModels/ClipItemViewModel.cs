@@ -111,8 +111,8 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
         RelativeTimeText = FormatRelativeTime(model.UpdatedAtUtc);
         TooltipSummary = BuildTooltip(model, meta, AppBadgeText);
 
-        CompactHorizontalLabel = BuildCompactLabel(model, maxChars: 4);
-        CompactVerticalLabel = BuildCompactLabel(model, maxChars: 2);
+        CompactHorizontalLabel = BuildCompactLabel(model, maxChars: 6);
+        CompactVerticalLabel = BuildCompactLabel(model, maxChars: 6);
 
         var swatch = StripColorPalette.GetSwatch(colorIndex);
         ChipBackgroundBrush = swatch.Background;

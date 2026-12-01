@@ -73,8 +73,8 @@
                                     BorderThickness="1"
                                     CornerRadius="8"
                                     Height="32"
-                                    MinWidth="46"
-                                    MaxWidth="76"
+                                    MinWidth="52"
+                                    MaxWidth="106"
                                     Padding="8,0"
                                     Margin="0,0,5,0"
                                     Cursor="Hand"
@@ -120,7 +120,7 @@
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
             <Border Width="1" Height="18" Background="{StaticResource BorderDividerBrush}" Margin="2,0,4,0" />
             <Button Content="▯" Width="24" Height="24" Style="{StaticResource IconButtonStyle}" FontSize="12.5"
-                    ToolTip="切换为纵向极简条（2字宽）" Click="SwitchToVertical_Click" />
+                    ToolTip="切换为纵向极简条（最多6字）" Click="SwitchToVertical_Click" />
             <Button Content="⤢" Width="24" Height="24" Style="{StaticResource IconButtonStyle}" FontSize="12"
                     ToolTip="展开为完整面板" Click="SwitchToStandard_Click" />
             <Button Content="✕" Width="22" Height="24" Style="{StaticResource IconButtonStyle}" FontSize="10"

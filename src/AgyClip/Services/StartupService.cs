@@ -5,7 +5,8 @@ namespace AgyClip.Services;
 public static class StartupService
 {
     private const string RunRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string AppValueName = "AgyClip";
+    private const string AppValueName = "502Clip";
+    private const string LegacyValueName = "AgyClip";
 
     public static bool IsStartupEnabled()
     {
@@ -27,6 +28,8 @@ public static class StartupService
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunRegistryPath, writable: true);
             if (key is null) return;
+
+            key.DeleteValue(LegacyValueName, throwOnMissingValue: false);
 
             if (enabled)
             {

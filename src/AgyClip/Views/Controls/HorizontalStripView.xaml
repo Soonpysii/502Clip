@@ -72,7 +72,7 @@
                     FontSize="10"
                     FontWeight="SemiBold"
                     Cursor="Hand"
-                    ToolTip="管理已置顶外部窗口"
+                    ToolTip="点击直接取消置顶窗口"
                     Click="PinnedWindowsBadge_Click">
                 <Button.Template>
                     <ControlTemplate TargetType="Button">

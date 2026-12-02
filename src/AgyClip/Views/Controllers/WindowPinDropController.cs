@@ -1,14 +1,9 @@
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
-using ContextMenu = System.Windows.Controls.ContextMenu;
-using MenuItem = System.Windows.Controls.MenuItem;
 
 namespace AgyClip.Views.Controllers;
 
@@ -89,57 +84,22 @@ public sealed class WindowPinDropController : IDisposable
 
     public void UnpinAll()
     {
-        _pinService.UnpinAll();
-        SyncOverlaysAndCount();
-        FeedbackToastRequested?.Invoke(this, "已取消全部窗口置顶");
-    }
-
-    public ContextMenu BuildPinnedWindowsMenu(Action<bool> onOpenStateChanged)
-    {
         _pinService.PruneClosedWindows();
         var pinned = _pinService.GetPinnedWindows();
-
-        var menu = new ContextMenu();
-        menu.Opened += (_, _) => onOpenStateChanged(true);
-        menu.Closed += (_, _) => onOpenStateChanged(false);
-
         if (pinned.Count == 0)
         {
-            menu.Items.Add(new MenuItem
-            {
-                Header = "将任意窗口拖到 502Clip 上即可置顶",
-                IsEnabled = false
-            });
-            return menu;
+            SyncOverlaysAndCount();
+            return;
         }
 
-        var header = new MenuItem
-        {
-            Header = $"当前已置顶 {pinned.Count} 个窗口（点击取消置顶）",
-            IsEnabled = false
-        };
-        menu.Items.Add(header);
-        menu.Items.Add(new Separator());
+        _pinService.UnpinAll();
+        SyncOverlaysAndCount();
 
-        foreach (var info in pinned)
-        {
-            var target = info;
-            var item = new MenuItem { Header = $"📌 {target.Title}" };
-            item.Click += (_, _) =>
-            {
-                _pinService.Unpin(target.Handle);
-                FeedbackToastRequested?.Invoke(this, $"已取消置顶「{target.Title}」");
-            };
-            menu.Items.Add(item);
-        }
-
-        menu.Items.Add(new Separator());
-        var clearAll = new MenuItem { Header = "取消全部窗口置顶" };
-        clearAll.Click += (_, _) => UnpinAll();
-        menu.Items.Add(clearAll);
-
-        menu.Placement = PlacementMode.Bottom;
-        return menu;
+        FeedbackToastRequested?.Invoke(
+            this,
+            pinned.Count == 1
+                ? $"已取消置顶「{pinned[0].Title}」"
+                : $"已取消全部 {pinned.Count} 个置顶窗口");
     }
 
     private void OnMoveSizeWinEvent(

@@ -106,7 +106,7 @@ public partial class MainWindow : Window
     {
         StandardView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         StandardView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
-        StandardView.PinnedWindowsBadgeClicked += (_, target) => ShowPinnedWindowsMenu(target);
+        StandardView.PinnedWindowsBadgeClicked += (_, _) => _windowPinController.UnpinAll();
         StandardView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);
         StandardView.ToggleAutoFollowClicked += (_, _) => ToggleAutoFollow();
         StandardView.ToggleLockExpandClicked += (_, _) => ToggleLockExpand();
@@ -127,7 +127,7 @@ public partial class MainWindow : Window
 
         HorizontalView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         HorizontalView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
-        HorizontalView.PinnedWindowsBadgeClicked += (_, target) => ShowPinnedWindowsMenu(target);
+        HorizontalView.PinnedWindowsBadgeClicked += (_, _) => _windowPinController.UnpinAll();
         HorizontalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
         HorizontalView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
         HorizontalView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);
@@ -139,7 +139,7 @@ public partial class MainWindow : Window
 
         VerticalView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         VerticalView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
-        VerticalView.PinnedWindowsBadgeClicked += (_, target) => ShowPinnedWindowsMenu(target);
+        VerticalView.PinnedWindowsBadgeClicked += (_, _) => _windowPinController.UnpinAll();
         VerticalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
         VerticalView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
         VerticalView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);
@@ -264,13 +264,6 @@ public partial class MainWindow : Window
     }
 
     public void ForceClose() { _allowRealClose = true; Close(); }
-
-    private void ShowPinnedWindowsMenu(UIElement placementTarget)
-    {
-        var menu = _windowPinController.BuildPinnedWindowsMenu(open => _isContextMenuOpen = open);
-        menu.PlacementTarget = placementTarget;
-        menu.IsOpen = true;
-    }
 
     private void ShowAppSelectorMenu(UIElement placementTarget)
     {

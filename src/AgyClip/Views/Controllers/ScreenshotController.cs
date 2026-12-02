@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.IO;
 using System.Windows;
 using AgyClip.Infrastructure;
@@ -10,7 +11,8 @@ namespace AgyClip.Views.Controllers;
 
 /// <summary>
 /// Deep controller orchestrating the full screenshot workflow:
-/// Hide 502Clip -> settle desktop compositor -> freeze virtual screen -> interactive crop + toolbar -> execute action -> restore 502Clip.
+/// Hide 502Clip -> settle desktop compositor -> freeze virtual screen -> interactive resizable crop
+/// (default auto-copy to clipboard on selection/resize) -> optional Save to 502Clip / Save PNG -> restore 502Clip.
 /// </summary>
 public sealed class ScreenshotController
 {
@@ -51,7 +53,18 @@ public sealed class ScreenshotController
             await Task.Delay(150);
 
             using var desktop = Win32ScreenCapture.CaptureVirtualDesktop();
-            var overlay = new ScreenshotOverlayWindow(desktop);
+            Win32ScreenCapture.CroppedImageData? latestCropped = null;
+            Rectangle latestRegionPx = Rectangle.Empty;
+
+            bool CommitSelectionToClipboard(Rectangle regionPx)
+            {
+                var cropped = Win32ScreenCapture.CropToPngAndDib(desktop.Bitmap, regionPx);
+                latestCropped = cropped;
+                latestRegionPx = regionPx;
+                return _clipboardCoordinator.WriteImageToClipboard(cropped.PngBytes, cropped.DibBytes);
+            }
+
+            var overlay = new ScreenshotOverlayWindow(desktop, CommitSelectionToClipboard);
             overlay.ShowDialog();
 
             if (overlay.ChosenAction == ScreenshotAction.Cancel ||
@@ -61,8 +74,11 @@ public sealed class ScreenshotController
                 return;
             }
 
-            var cropped = Win32ScreenCapture.CropToPngAndDib(desktop.Bitmap, overlay.SelectedRegionPx);
-            ExecuteAction(overlay.ChosenAction, cropped);
+            var finalCropped = latestCropped.HasValue && latestRegionPx == overlay.SelectedRegionPx
+                ? latestCropped.Value
+                : Win32ScreenCapture.CropToPngAndDib(desktop.Bitmap, overlay.SelectedRegionPx);
+
+            ExecuteAction(overlay.ChosenAction, finalCropped, overlay.CopiedToClipboard);
         }
         catch (Exception ex)
         {
@@ -76,15 +92,19 @@ public sealed class ScreenshotController
         }
     }
 
-    private void ExecuteAction(ScreenshotAction action, Win32ScreenCapture.CroppedImageData cropped)
+    private void ExecuteAction(
+        ScreenshotAction action,
+        Win32ScreenCapture.CroppedImageData cropped,
+        bool alreadyCopiedToClipboard)
     {
         switch (action)
         {
             case ScreenshotAction.CopyToClipboard:
-                if (_clipboardCoordinator.WriteImageToClipboard(cropped.PngBytes, cropped.DibBytes))
-                    _showToast($"截图已复制到剪贴板 ({cropped.Width}×{cropped.Height}) ✓");
-                else
-                    _showToast("写入剪贴板失败，请重试");
+                bool copied = alreadyCopiedToClipboard ||
+                              _clipboardCoordinator.WriteImageToClipboard(cropped.PngBytes, cropped.DibBytes);
+                _showToast(copied
+                    ? $"截图已复制到剪贴板 ({cropped.Width}×{cropped.Height}) ✓"
+                    : "写入剪贴板失败，请重试");
                 break;
 
             case ScreenshotAction.SaveToLibraryAndCopy:
@@ -124,7 +144,11 @@ public sealed class ScreenshotController
                 if (dialog.ShowDialog() == true)
                 {
                     File.WriteAllBytes(dialog.FileName, cropped.PngBytes);
-                    _showToast("截图已保存为 PNG ✓");
+                    _showToast("截图已保存为 PNG（并已复制）✓");
+                }
+                else if (alreadyCopiedToClipboard)
+                {
+                    _showToast($"截图已复制到剪贴板 ({cropped.Width}×{cropped.Height}) ✓");
                 }
                 break;
         }

@@ -11,6 +11,19 @@
         Cursor="Cross"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
 
+    <Window.Resources>
+        <Style x:Key="ResizeHandleStyle" TargetType="Border">
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Height" Value="8" />
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="{StaticResource BrandOrangeBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="CornerRadius" Value="2" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Visibility" Value="Collapsed" />
+        </Style>
+    </Window.Resources>
+
     <Grid x:Name="RootGrid"
           MouseLeftButtonDown="RootGrid_MouseLeftButtonDown"
           MouseMove="RootGrid_MouseMove"
@@ -34,7 +47,7 @@
             </Path.Data>
         </Path>
 
-        <!-- Canvas for selection frame, live size pill, hint banner, and floating action bar -->
+        <!-- Canvas for selection frame, 8 resize handles, live size pill, hint banner, and floating action bar -->
         <Canvas x:Name="OverlayCanvas">
             <!-- Initial top-center hint pill (hidden once user starts dragging) -->
             <Border x:Name="InitialHintPill"
@@ -42,7 +55,7 @@
                     CornerRadius="14"
                     Padding="14,6"
                     IsHitTestVisible="False">
-                <TextBlock Text="按住左键拖拽框选截图区域 · 右键或 Esc 取消"
+                <TextBlock Text="拖拽框选截图（默认自动复制）· 可拖边角调整大小 · 右键或 Esc 关闭"
                            Foreground="#FFFFFF"
                            FontSize="12.5"
                            FontWeight="Medium" />
@@ -58,7 +71,17 @@
                 <Border BorderBrush="#FFFFFF" BorderThickness="1" />
             </Border>
 
-            <!-- Live pixel dimensions badge -->
+            <!-- 8 crisp corner & edge resize handles -->
+            <Border x:Name="HandleNW" Style="{StaticResource ResizeHandleStyle}" />
+            <Border x:Name="HandleN" Style="{StaticResource ResizeHandleStyle}" />
+            <Border x:Name="HandleNE" Style="{StaticResource ResizeHandleStyle}" />
+            <Border x:Name="HandleE" Style="{StaticResource ResizeHandleStyle}" />
+            <Border x:Name="HandleSE" Style="{StaticResource ResizeHandleStyle}" />
+            <Border x:Name="HandleS" Style="{StaticResource ResizeHandleStyle}" />
+            <Border x:Name="HandleSW" Style="{StaticResource ResizeHandleStyle}" />
+            <Border x:Name="HandleW" Style="{StaticResource ResizeHandleStyle}" />
+
+            <!-- Live pixel dimensions & copied status badge -->
             <Border x:Name="SizeBadge"
                     Background="#E61D1D1F"
                     CornerRadius="6"
@@ -71,7 +94,7 @@
                            FontFamily="Consolas, Segoe UI" />
             </Border>
 
-            <!-- Apple-style Floating Action Toolbar shown below selection on mouse-up -->
+            <!-- Apple-style Floating Action Toolbar shown below selection (clipboard copy is default on release) -->
             <Border x:Name="ActionToolbar"
                     Background="#F7F7F8"
                     BorderBrush="#D1D1D6"
@@ -84,13 +107,6 @@
                     <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.28" Color="Black" />
                 </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="复制"
-                            Style="{StaticResource PrimaryButtonStyle}"
-                            Padding="12,5"
-                            FontSize="12"
-                            Margin="0,0,5,0"
-                            ToolTip="复制到系统剪贴板 (Enter / 双击选区)"
-                            Click="CopyButton_Click" />
                     <Button Content="存入 502Clip"
                             Background="{StaticResource BrandOrangeBrush}"
                             Foreground="#FFFFFF"
@@ -98,7 +114,7 @@
                             Padding="11,5"
                             FontSize="12"
                             Margin="0,0,5,0"
-                            ToolTip="复制到剪贴板并存入当前软件的 502Clip 列表"
+                            ToolTip="将截图存入当前软件的 502Clip 列表（已同时复制到剪贴板）"
                             Click="SaveToClipButton_Click" />
                     <Button Content="保存 PNG"
                             Style="{StaticResource SecondaryButtonStyle}"
@@ -107,12 +123,12 @@
                             Margin="0,0,5,0"
                             ToolTip="另存为本地 PNG 图片文件"
                             Click="SavePngButton_Click" />
-                    <Button Content="取消"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            Padding="10,5"
+                    <Button Content="关闭"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Padding="12,5"
                             FontSize="12"
-                            ToolTip="取消截图 (Esc / 右键)"
-                            Click="CancelButton_Click" />
+                            ToolTip="关闭截图窗口（选区已默认复制到剪贴板 · Enter / 双击 / Esc）"
+                            Click="CloseButton_Click" />
                 </StackPanel>
             </Border>
         </Canvas>

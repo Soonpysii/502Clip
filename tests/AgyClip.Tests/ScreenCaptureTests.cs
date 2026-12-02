@@ -72,4 +72,42 @@ public sealed class ScreenCaptureTests
         Assert.NotNull(item.ThumbnailPng);
         Assert.Contains("160 × 90", item.PreviewText);
     }
+
+    [Fact]
+    public void SelectionGeometry_HitTestsCornersEdgesInteriorAndOutsideAccurately()
+    {
+        var box = new SelectionBounds(100, 100, 200, 150);
+
+        Assert.Equal(SelectionDragMode.ResizeNW, ScreenshotSelectionGeometry.HitTest(box, 102, 101));
+        Assert.Equal(SelectionDragMode.ResizeNE, ScreenshotSelectionGeometry.HitTest(box, 298, 102));
+        Assert.Equal(SelectionDragMode.ResizeSW, ScreenshotSelectionGeometry.HitTest(box, 101, 248));
+        Assert.Equal(SelectionDragMode.ResizeSE, ScreenshotSelectionGeometry.HitTest(box, 299, 251));
+        Assert.Equal(SelectionDragMode.ResizeN, ScreenshotSelectionGeometry.HitTest(box, 200, 101));
+        Assert.Equal(SelectionDragMode.ResizeS, ScreenshotSelectionGeometry.HitTest(box, 200, 249));
+        Assert.Equal(SelectionDragMode.ResizeW, ScreenshotSelectionGeometry.HitTest(box, 101, 175));
+        Assert.Equal(SelectionDragMode.ResizeE, ScreenshotSelectionGeometry.HitTest(box, 299, 175));
+        Assert.Equal(SelectionDragMode.MoveSelection, ScreenshotSelectionGeometry.HitTest(box, 200, 175));
+        Assert.Equal(SelectionDragMode.NewSelection, ScreenshotSelectionGeometry.HitTest(box, 50, 50));
+    }
+
+    [Fact]
+    public void SelectionGeometry_ResizesWithFlipAndMovesClampedInsideScreen()
+    {
+        var origin = new SelectionBounds(100, 100, 200, 150);
+
+        // Resize SE outward
+        var enlarged = ScreenshotSelectionGeometry.ApplyDrag(
+            SelectionDragMode.ResizeSE, origin, 300, 250, 420, 310, 1920, 1080);
+        Assert.Equal(new SelectionBounds(100, 100, 320, 210), enlarged);
+
+        // Dragging NW corner past SE corner flips smoothly without negative dimensions
+        var flipped = ScreenshotSelectionGeometry.ApplyDrag(
+            SelectionDragMode.ResizeNW, origin, 100, 100, 350, 300, 1920, 1080);
+        Assert.Equal(new SelectionBounds(300, 250, 50, 50), flipped);
+
+        // Moving past screen edge clamps cleanly while preserving exact box dimensions
+        var moved = ScreenshotSelectionGeometry.ApplyDrag(
+            SelectionDragMode.MoveSelection, origin, 150, 150, 2500, -200, 1920, 1080);
+        Assert.Equal(new SelectionBounds(1720, 0, 200, 150), moved);
+    }
 }

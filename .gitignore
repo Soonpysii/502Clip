@@ -2,6 +2,8 @@
 bin/
 obj/
 publish/
+installer/staging/
+installer/output/
 
 # Local runtime databases & logs
 *.db

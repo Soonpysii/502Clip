@@ -41,4 +41,8 @@ dotnet test AgyClip.sln --verbosity normal
 
 # 发布绿色便携版到 publish 目录
 dotnet publish src\AgyClip\AgyClip.csproj -c Release -r win-x64 --no-self-contained -o publish
+
+# 生成独立自包含 Windows 安装包（无需目标电脑预装 .NET 10）
+powershell -ExecutionPolicy Bypass -File .\installer\build-installer.ps1
+# 输出位置：installer\output\502Clip-Setup-1.0.0.exe
 ```

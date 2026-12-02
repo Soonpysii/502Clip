@@ -219,6 +219,10 @@ public sealed class WindowPinDropController : IDisposable
                 break;
 
             case WindowPinResult.Unpinned when info is not null:
+                if (positionBelowHost && _ownHwnd != IntPtr.Zero)
+                {
+                    Win32TopmostWindow.PositionWindowBelowHost(targetHwnd, _ownHwnd);
+                }
                 FeedbackToastRequested?.Invoke(this, $"已取消置顶「{info.Title}」");
                 break;
 

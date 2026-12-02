@@ -22,6 +22,7 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
     private static readonly IntPtr HWND_NOTOPMOST = new(-2);
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_NOOWNERZORDER = 0x0200;
 
@@ -177,12 +178,12 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
 
         SetWindowPos(
             targetHwnd,
-            HWND_TOPMOST,
+            IntPtr.Zero,
             newRawLeft,
             newRawTop,
             0,
             0,
-            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 
     public void RaiseTopmost(nint hwnd) => EnsureWindowOnTop((IntPtr)hwnd);

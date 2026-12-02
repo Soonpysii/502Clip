@@ -26,7 +26,7 @@
         <!-- Title -->
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
             <TextBlock Text="标题（可选，便于快速识别常用代码片段）" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
-            <TextBox x:Name="TitleTextBox" Style="{StaticResource AppleTextBoxStyle}" />
+            <TextBox x:Name="TitleTextBox" Height="31" Style="{StaticResource AppleTextBoxStyle}" />
         </StackPanel>
 
         <!-- Scope & Note -->
@@ -53,7 +53,7 @@
 
             <StackPanel Grid.Column="2">
                 <TextBlock Text="备注 / 标签（可选，支持搜索）" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
-                <TextBox x:Name="NoteTextBox" Style="{StaticResource AppleTextBoxStyle}" />
+                <TextBox x:Name="NoteTextBox" Height="31" Style="{StaticResource AppleTextBoxStyle}" />
             </StackPanel>
         </Grid>
 
@@ -87,8 +87,8 @@
 
         <!-- Buttons -->
         <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-            <Button Content="取消" Style="{StaticResource SecondaryButtonStyle}" Width="80" Margin="0,0,8,0" Click="CancelButton_Click" />
-            <Button Content="保存" Style="{StaticResource PrimaryButtonStyle}" Width="88" Click="SaveButton_Click" />
+            <Button Content="取消" Style="{StaticResource SecondaryButtonStyle}" Width="96" Height="34" Padding="0" Margin="0,0,8,0" Click="CancelButton_Click" />
+            <Button Content="保存" Style="{StaticResource PrimaryButtonStyle}" Width="96" Height="34" Padding="0" Click="SaveButton_Click" />
         </StackPanel>
     </Grid>
 </Window>

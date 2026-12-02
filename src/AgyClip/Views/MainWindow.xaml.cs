@@ -57,7 +57,8 @@ public partial class MainWindow : Window
         _viewModel = new MainViewModel(library, settingsStore);
         DataContext = _viewModel;
 
-        Opacity = Math.Clamp(Settings.WindowOpacity, 0.55, 1.0);
+        // Full display is always 100% opaque; WindowOpacity applies only to the collapsed docked edge strip
+        Opacity = 1.0;
 
         _layoutController = new WindowLayoutController(this, _settingsStore);
         _layoutController.ApplyDimensions(Settings.DisplayMode);
@@ -397,8 +398,8 @@ public partial class MainWindow : Window
 
     private void ApplyUpdatedSettings()
     {
-        Opacity = Math.Clamp(Settings.WindowOpacity, 0.55, 1.0);
         _edgeDock.SetEdge(Settings.DefaultDockEdge);
+        _edgeDock.SyncOpacity();
         _viewModel.IsLockedExpanded = !Settings.AutoHideWhenDocked;
         _viewModel.IsAutoFollowEnabled = Settings.AutoFollowForegroundApp;
         _viewModel.IsAutoCaptureEnabled = Settings.AutoCaptureClipboard;

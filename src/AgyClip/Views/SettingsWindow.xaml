@@ -95,20 +95,24 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="自动收缩延迟 (ms)" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <TextBox x:Name="CollapseDelayBox" Grid.Column="1" Style="{StaticResource AppleTextBoxStyle}" />
+                            <TextBox x:Name="CollapseDelayBox" Grid.Column="1" Height="30" Style="{StaticResource AppleTextBoxStyle}" />
                             <TextBlock Grid.Column="2" Text="建议 250 ~ 600" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" />
                         </Grid>
 
-                        <Grid Margin="0,0,0,14">
+                        <Grid Margin="0,0,0,4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="150" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="46" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="浮窗不透明度" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <Slider x:Name="OpacitySlider" Grid.Column="1" Minimum="0.60" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="False" VerticalAlignment="Center" />
-                            <TextBlock x:Name="OpacityValueText" Grid.Column="2" Text="96%" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Text="贴边细条不透明度" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <Slider x:Name="OpacitySlider" Grid.Column="1" Minimum="0.25" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="False" VerticalAlignment="Center" />
+                            <TextBlock x:Name="OpacityValueText" Grid.Column="2" Text="80%" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                         </Grid>
+                        <TextBlock Text="仅在贴边自动隐藏为细条时生效，展开与完整显示始终保持完全不透明"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   FontSize="11"
+                                   Margin="150,0,0,14" />
 
                         <Border Height="1" Background="#EBEBF0" Margin="0,2,0,14" />
 
@@ -126,13 +130,13 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="展开 / 收起浮窗" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <ComboBox x:Name="HotkeyModComboBox" Width="120" Height="28" Foreground="#1D1D1F" Margin="0,0,8,0">
+                                <ComboBox x:Name="HotkeyModComboBox" Width="120" Height="30" Foreground="#1D1D1F" Margin="0,0,8,0">
                                     <ComboBoxItem Content="Alt" Tag="1" />
                                     <ComboBoxItem Content="Ctrl + Alt" Tag="3" />
                                     <ComboBoxItem Content="Ctrl + Shift" Tag="6" />
                                     <ComboBoxItem Content="Alt + Shift" Tag="5" />
                                 </ComboBox>
-                                <ComboBox x:Name="HotkeyKeyComboBox" Width="90" Height="28" Foreground="#1D1D1F">
+                                <ComboBox x:Name="HotkeyKeyComboBox" Width="90" Height="30" Foreground="#1D1D1F">
                                     <ComboBoxItem Content="V" Tag="86" />
                                     <ComboBoxItem Content="C" Tag="67" />
                                     <ComboBoxItem Content="X" Tag="88" />
@@ -232,7 +236,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="单个软件条目上限 (条)" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <TextBox x:Name="MaxPerAppBox" Grid.Column="1" Style="{StaticResource AppleTextBoxStyle}" />
+                            <TextBox x:Name="MaxPerAppBox" Grid.Column="1" Height="30" Style="{StaticResource AppleTextBoxStyle}" />
                             <TextBlock Grid.Column="2" Text="置顶条目永不淘汰" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" />
                         </Grid>
 
@@ -243,7 +247,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="全部软件条目总上限 (条)" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <TextBox x:Name="MaxGlobalBox" Grid.Column="1" Style="{StaticResource AppleTextBoxStyle}" />
+                            <TextBox x:Name="MaxGlobalBox" Grid.Column="1" Height="30" Style="{StaticResource AppleTextBoxStyle}" />
                         </Grid>
 
                         <Grid Margin="0,0,0,14">
@@ -253,7 +257,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="单条原始内容上限 (MB)" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <TextBox x:Name="MaxItemMbBox" Grid.Column="1" Style="{StaticResource AppleTextBoxStyle}" />
+                            <TextBox x:Name="MaxItemMbBox" Grid.Column="1" Height="30" Style="{StaticResource AppleTextBoxStyle}" />
                             <TextBlock Grid.Column="2" Text="0 表示不限制" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" />
                         </Grid>
 
@@ -261,10 +265,10 @@
 
                         <TextBlock Text="单份备份与迁移" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{StaticResource TextPrimaryBrush}" />
                         <WrapPanel>
-                            <Button Content="导出单份 .db 备份..." Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,8" Click="ExportBackup_Click" />
-                            <Button Content="合并导入 .db 备份..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8" Click="MergeImportBackup_Click" />
-                            <Button Content="覆盖恢复 .db 备份..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8" Click="ReplaceImportBackup_Click" />
-                            <Button Content="清空未置顶条目" Style="{StaticResource SecondaryButtonStyle}" Foreground="{StaticResource DangerBrush}" Margin="0,0,8,8" Click="ClearHistory_Click" />
+                            <Button Content="导出单份 .db 备份..." Style="{StaticResource PrimaryButtonStyle}" Height="32" Margin="0,0,8,8" Click="ExportBackup_Click" />
+                            <Button Content="合并导入 .db 备份..." Style="{StaticResource SecondaryButtonStyle}" Height="32" Margin="0,0,8,8" Click="MergeImportBackup_Click" />
+                            <Button Content="覆盖恢复 .db 备份..." Style="{StaticResource SecondaryButtonStyle}" Height="32" Margin="0,0,8,8" Click="ReplaceImportBackup_Click" />
+                            <Button Content="清空未置顶条目" Style="{StaticResource SecondaryButtonStyle}" Height="32" Foreground="{StaticResource DangerBrush}" Margin="0,0,8,8" Click="ClearHistory_Click" />
                         </WrapPanel>
                     </StackPanel>
                 </ScrollViewer>
@@ -272,8 +276,8 @@
         </TabControl>
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-            <Button Content="取消" Style="{StaticResource SecondaryButtonStyle}" Width="82" Margin="0,0,8,0" Click="CancelButton_Click" />
-            <Button Content="保存并应用" Style="{StaticResource PrimaryButtonStyle}" Width="104" Click="SaveButton_Click" />
+            <Button Content="取消" Style="{StaticResource SecondaryButtonStyle}" Width="104" Height="34" Padding="0" Margin="0,0,8,0" Click="CancelButton_Click" />
+            <Button Content="保存并应用" Style="{StaticResource PrimaryButtonStyle}" Width="104" Height="34" Padding="0" Click="SaveButton_Click" />
         </StackPanel>
     </Grid>
 </Window>

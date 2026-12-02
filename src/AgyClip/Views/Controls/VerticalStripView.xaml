@@ -37,10 +37,11 @@
                     <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ActiveAppIconTemplate}" />
                 </Button>
 
-                <Button Width="26" Height="24"
-                        Margin="0,0,3,0"
+                <Button Width="24" Height="24"
+                        Margin="0,0,4,0"
                         Padding="0"
                         Style="{StaticResource PrimaryButtonStyle}"
+                        MinHeight="24"
                         ToolTip="存入当前剪贴板内容 (Alt+S)"
                         Click="Capture_Click">
                     <Path Data="{StaticResource IconPlusGeo}"
@@ -52,13 +53,16 @@
                           StrokeEndLineCap="Round" />
                 </Button>
 
-                <ToggleButton Content="直贴"
-                              Width="32" Height="24"
+                <ToggleButton Width="24" Height="24"
                               Padding="0"
-                              FontSize="10"
                               IsChecked="{Binding IsAutoPasteEnabled, Mode=TwoWay}"
                               Style="{StaticResource CompactTogglePillStyle}"
-                              ToolTip="开启后：单击色块自动发送 Ctrl+V 直接粘贴；关闭则仅复制到剪贴板" />
+                              ToolTip="点击直贴开关：开启后单击色块自动发送 Ctrl+V 直接粘贴；关闭则仅复制到剪贴板">
+                    <Path Data="{StaticResource IconAutoPasteGeo}"
+                          Width="11.5" Height="11.5"
+                          Stretch="Uniform"
+                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                </ToggleButton>
             </StackPanel>
 
             <Button Content="{Binding PinnedWindowsBadgeText}"

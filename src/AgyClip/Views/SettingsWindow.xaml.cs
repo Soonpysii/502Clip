@@ -37,7 +37,7 @@ public partial class SettingsWindow : Window
         ShowTopmostBorderCheckBox.IsChecked = settings.ShowTopmostBorder;
         UnpinOnExitCheckBox.IsChecked = settings.UnpinWindowsOnExit;
         CollapseDelayBox.Text = settings.CollapseDelayMs.ToString();
-        OpacitySlider.Value = Math.Clamp(settings.WindowOpacity, 0.60, 1.0);
+        OpacitySlider.Value = Math.Clamp(settings.WindowOpacity, 0.25, 1.0);
         OpacityValueText.Text = $"{(int)Math.Round(OpacitySlider.Value * 100)}%";
         OpacitySlider.ValueChanged += (_, _) =>
         {
@@ -118,7 +118,7 @@ public partial class SettingsWindow : Window
             if (int.TryParse(CollapseDelayBox.Text.Trim(), out int delay) && delay >= 80 && delay <= 5000)
                 s.CollapseDelayMs = delay;
 
-            s.WindowOpacity = Math.Clamp(OpacitySlider.Value, 0.60, 1.0);
+            s.WindowOpacity = Math.Clamp(OpacitySlider.Value, 0.25, 1.0);
             s.RunAtStartup = runStartup;
 
             if (uint.TryParse((HotkeyModComboBox.SelectedItem as ComboBoxItem)?.Tag as string, out uint mods))

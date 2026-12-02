@@ -87,9 +87,9 @@
                         ToolTip="{Binding LockExpandTooltip}" Click="ToggleLockExpand_Click" />
                 <Button Style="{StaticResource IconButtonStyle}"
                         ToolTip="偏好设置 / 单文件备份" Click="Settings_Click">
-                    <Path Data="{StaticResource IconSettingsGeo}" Width="13" Height="13" Stretch="Uniform"
-                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4"
-                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                    <Path Data="{StaticResource IconSettingsGeo}" Width="14" Height="14" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3"
+                          StrokeLineJoin="Round" />
                 </Button>
                 <Button Style="{StaticResource IconButtonStyle}"
                         ToolTip="隐藏到系统托盘（按 Alt+V 或点托盘恢复）" Click="Hide_Click">

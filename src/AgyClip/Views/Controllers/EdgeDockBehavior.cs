@@ -304,7 +304,24 @@ public sealed class EdgeDockBehavior : IDisposable
         }
     }
 
-    private void NotifyStateChanged() => StateChanged?.Invoke(this, (IsCollapsed && IsActiveDocking, CurrentEdge));
+    private void NotifyStateChanged()
+    {
+        bool collapsed = IsCollapsed && IsActiveDocking;
+        ApplyCollapsedOpacity(collapsed);
+        StateChanged?.Invoke(this, (collapsed, CurrentEdge));
+    }
+
+    public void SyncOpacity() => ApplyCollapsedOpacity(IsCollapsed && IsActiveDocking);
+
+    private void ApplyCollapsedOpacity(bool collapsed)
+    {
+        double target = collapsed ? Math.Clamp(_settingsStore.Current.WindowOpacity, 0.25, 1.0) : 1.0;
+        if (Math.Abs(_window.Opacity - target) < 0.01) return;
+        _window.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(target, TimeSpan.FromMilliseconds(160))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        });
+    }
 
     public void Dispose()
     {

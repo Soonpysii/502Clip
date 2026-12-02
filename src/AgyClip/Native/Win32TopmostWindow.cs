@@ -137,6 +137,54 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
+    /// <summary>
+    /// Moves a newly pinned floating window cleanly below 502Clip (preserving its original size)
+    /// so the two windows never overlap. Falls back above 502Clip if near the bottom of the screen.
+    /// </summary>
+    public static void PositionWindowBelowHost(IntPtr targetHwnd, IntPtr hostHwnd, int gapPx = 4)
+    {
+        if (targetHwnd == IntPtr.Zero || hostHwnd == IntPtr.Zero || !IsWindow(targetHwnd) || !IsWindow(hostHwnd))
+            return;
+
+        if (!TryGetVisualBoundsPx(hostHwnd, out var hostRect) ||
+            !GetWindowRect(targetHwnd, out var targetRaw) ||
+            !TryGetVisualBoundsPx(targetHwnd, out var targetVis))
+        {
+            return;
+        }
+
+        int invisibleTopMargin = targetVis.Top - targetRaw.Top;
+        var hostCenter = new System.Drawing.Point(
+            hostRect.Left + hostRect.Width / 2,
+            hostRect.Top + hostRect.Height / 2);
+        var workArea = System.Windows.Forms.Screen.FromPoint(hostCenter).WorkingArea;
+
+        int desiredVisualTop = hostRect.Bottom + gapPx;
+        if (desiredVisualTop + 120 > workArea.Bottom)
+        {
+            // 502Clip is near the bottom edge of the screen; place pinned window cleanly above it instead
+            desiredVisualTop = Math.Max(workArea.Top + 4, hostRect.Top - targetVis.Height - gapPx);
+        }
+
+        int newRawTop = desiredVisualTop - invisibleTopMargin;
+        int newRawLeft = targetRaw.Left;
+
+        // Keep at least 120px of the pinned window horizontally inside the monitor work area
+        if (newRawLeft > workArea.Right - 120)
+            newRawLeft = workArea.Right - Math.Min(targetRaw.Width, workArea.Width);
+        if (newRawLeft + targetRaw.Width < workArea.Left + 120)
+            newRawLeft = workArea.Left;
+
+        SetWindowPos(
+            targetHwnd,
+            HWND_TOPMOST,
+            newRawLeft,
+            newRawTop,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+
     public void RaiseTopmost(nint hwnd) => EnsureWindowOnTop((IntPtr)hwnd);
 
     public string GetWindowTitle(nint hwnd)

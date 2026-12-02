@@ -79,7 +79,7 @@ public sealed class WindowPinDropController : IDisposable
             return;
         }
 
-        ExecuteToggle(fg);
+        ExecuteToggle(fg, positionBelowHost: false);
     }
 
     public void UnpinAll()
@@ -139,7 +139,7 @@ public sealed class WindowPinDropController : IDisposable
 
                 if (wasHovering && droppedHwnd != IntPtr.Zero && droppedHwnd != _ownHwnd)
                 {
-                    ExecuteToggle(droppedHwnd);
+                    ExecuteToggle(droppedHwnd, positionBelowHost: true);
                 }
             });
         }
@@ -203,12 +203,18 @@ public sealed class WindowPinDropController : IDisposable
                pt.Y <= bottomPx + DropHaloPx;
     }
 
-    private void ExecuteToggle(IntPtr targetHwnd)
+    private void ExecuteToggle(IntPtr targetHwnd, bool positionBelowHost)
     {
         var (result, info) = _pinService.TogglePin(targetHwnd, _ownHwnd);
         switch (result)
         {
             case WindowPinResult.Pinned when info is not null:
+                if (positionBelowHost && _ownHwnd != IntPtr.Zero)
+                {
+                    Win32TopmostWindow.PositionWindowBelowHost(targetHwnd, _ownHwnd);
+                    Win32TopmostWindow.EnsureWindowOnTop(_ownHwnd);
+                    SyncOverlaysAndCount();
+                }
                 FeedbackToastRequested?.Invoke(this, $"已置顶「{info.Title}」📌");
                 break;
 

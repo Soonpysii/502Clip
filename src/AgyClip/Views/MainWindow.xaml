@@ -23,13 +23,13 @@
             BorderBrush="{StaticResource BorderStrongBrush}"
             BorderThickness="1"
             CornerRadius="15"
-            Margin="6"
+            Margin="12"
             RenderTransformOrigin="0.5,0.5">
         <Border.RenderTransform>
             <ScaleTransform x:Name="ShellScale" ScaleX="1" ScaleY="1" />
         </Border.RenderTransform>
         <Border.Effect>
-            <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.14" Color="Black" />
+            <DropShadowEffect BlurRadius="14" ShadowDepth="2.5" Opacity="0.14" Color="Black" />
         </Border.Effect>
 
         <Grid>

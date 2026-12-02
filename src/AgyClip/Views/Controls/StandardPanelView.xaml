@@ -231,9 +231,6 @@
                                     ToolTipService.InitialShowDelay="500"
                                     MouseLeftButtonUp="Card_MouseLeftButtonUp"
                                     MouseRightButtonUp="Card_MouseRightButtonUp">
-                                <Border.RenderTransform>
-                                    <TranslateTransform x:Name="CardTranslate" Y="0" />
-                                </Border.RenderTransform>
                                 <Border.Effect>
                                     <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.045" Color="Black" />
                                 </Border.Effect>
@@ -301,8 +298,8 @@
                                         </TextBlock.Style>
                                     </TextBlock>
 
-                                    <DockPanel Grid.Row="3" Margin="0,6,0,0">
-                                        <TextBlock Text="{Binding MetaSummary}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" />
+                                    <DockPanel Grid.Row="3" Margin="0,6,0,0" LastChildFill="False">
+                                        <TextBlock DockPanel.Dock="Left" Text="{Binding MetaSummary}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" />
                                         <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTimeText}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" />
                                     </DockPanel>
                                 </Grid>
@@ -314,33 +311,11 @@
                                     <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
                                     <Setter TargetName="CardBorder" Property="Effect">
                                         <Setter.Value>
-                                            <DropShadowEffect BlurRadius="12" ShadowDepth="3" Opacity="0.09" Color="Black" />
+                                            <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.08" Color="Black" />
                                         </Setter.Value>
                                     </Setter>
                                     <Setter TargetName="EditBtn" Property="Visibility" Value="Visible" />
                                     <Setter TargetName="DelBtn" Property="Visibility" Value="Visible" />
-                                    <Trigger.EnterActions>
-                                        <BeginStoryboard>
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="CardTranslate" Storyboard.TargetProperty="Y" To="-1.2" Duration="0:0:0.14">
-                                                    <DoubleAnimation.EasingFunction>
-                                                        <CubicEase EasingMode="EaseOut" />
-                                                    </DoubleAnimation.EasingFunction>
-                                                </DoubleAnimation>
-                                            </Storyboard>
-                                        </BeginStoryboard>
-                                    </Trigger.EnterActions>
-                                    <Trigger.ExitActions>
-                                        <BeginStoryboard>
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="CardTranslate" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.16">
-                                                    <DoubleAnimation.EasingFunction>
-                                                        <CubicEase EasingMode="EaseOut" />
-                                                    </DoubleAnimation.EasingFunction>
-                                                </DoubleAnimation>
-                                            </Storyboard>
-                                        </BeginStoryboard>
-                                    </Trigger.ExitActions>
                                 </Trigger>
                                 <DataTrigger Binding="{Binding JustCopied}" Value="True">
                                     <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource SuccessBrush}" />

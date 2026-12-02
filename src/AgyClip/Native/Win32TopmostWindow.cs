@@ -141,7 +141,7 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
     /// Moves a newly pinned floating window cleanly below 502Clip (preserving its original size)
     /// so the two windows never overlap. Falls back above 502Clip if near the bottom of the screen.
     /// </summary>
-    public static void PositionWindowBelowHost(IntPtr targetHwnd, IntPtr hostHwnd, int gapPx = 4)
+    public static void PositionWindowBelowHost(IntPtr targetHwnd, IntPtr hostHwnd, int gapPx = 0)
     {
         if (targetHwnd == IntPtr.Zero || hostHwnd == IntPtr.Zero || !IsWindow(targetHwnd) || !IsWindow(hostHwnd))
             return;

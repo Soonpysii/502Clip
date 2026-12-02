@@ -54,17 +54,17 @@
 
         <!-- Interactive overlay layer -->
         <Canvas x:Name="OverlayCanvas">
-            <!-- Dual-tone full-screen precision alignment guides (visible while aiming before drag) -->
+            <!-- Vivid 100% opaque dual-tone full-screen precision alignment guides -->
             <Line x:Name="HorizontalGuideLine"
-                  Stroke="#AAFF6B00"
-                  StrokeThickness="1"
-                  StrokeDashArray="4,3"
+                  Stroke="#FFFF4400"
+                  StrokeThickness="1.5"
+                  StrokeDashArray="5,3"
                   IsHitTestVisible="False"
                   Visibility="Collapsed" />
             <Line x:Name="VerticalGuideLine"
-                  Stroke="#AA00B8D9"
-                  StrokeThickness="1"
-                  StrokeDashArray="4,3"
+                  Stroke="#FF00C6FF"
+                  StrokeThickness="1.5"
+                  StrokeDashArray="5,3"
                   IsHitTestVisible="False"
                   Visibility="Collapsed" />
 

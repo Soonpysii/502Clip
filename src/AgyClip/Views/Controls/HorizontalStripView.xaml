@@ -108,9 +108,6 @@
                                     ToolTipService.InitialShowDelay="350"
                                     MouseLeftButtonUp="Chip_MouseLeftButtonUp"
                                     MouseRightButtonUp="Chip_MouseRightButtonUp">
-                                <Border.RenderTransform>
-                                    <TranslateTransform x:Name="ChipTranslate" Y="0" />
-                                </Border.RenderTransform>
                                 <TextBlock x:Name="HChipText"
                                            Text="{Binding CompactHorizontalLabel}"
                                            Foreground="{StaticResource TextPrimaryBrush}"
@@ -123,28 +120,6 @@
                                 <Trigger SourceName="HChip" Property="IsMouseOver" Value="True">
                                     <Setter TargetName="HChip" Property="Background" Value="{Binding ChipHoverBrush}" />
                                     <Setter TargetName="HChip" Property="BorderBrush" Value="{StaticResource TextMutedBrush}" />
-                                    <Trigger.EnterActions>
-                                        <BeginStoryboard>
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="ChipTranslate" Storyboard.TargetProperty="Y" To="-1.2" Duration="0:0:0.12">
-                                                    <DoubleAnimation.EasingFunction>
-                                                        <CubicEase EasingMode="EaseOut" />
-                                                    </DoubleAnimation.EasingFunction>
-                                                </DoubleAnimation>
-                                            </Storyboard>
-                                        </BeginStoryboard>
-                                    </Trigger.EnterActions>
-                                    <Trigger.ExitActions>
-                                        <BeginStoryboard>
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="ChipTranslate" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.15">
-                                                    <DoubleAnimation.EasingFunction>
-                                                        <CubicEase EasingMode="EaseOut" />
-                                                    </DoubleAnimation.EasingFunction>
-                                                </DoubleAnimation>
-                                            </Storyboard>
-                                        </BeginStoryboard>
-                                    </Trigger.ExitActions>
                                 </Trigger>
                                 <DataTrigger Binding="{Binding JustCopied}" Value="True">
                                     <Setter TargetName="HChip" Property="Background" Value="{StaticResource SuccessChipBgBrush}" />

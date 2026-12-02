@@ -110,4 +110,20 @@ public sealed class ScreenCaptureTests
             SelectionDragMode.MoveSelection, origin, 150, 150, 2500, -200, 1920, 1080);
         Assert.Equal(new SelectionBounds(1720, 0, 200, 150), moved);
     }
+
+    [Fact]
+    public void SamplePixelColor_And_ColorfulCrosshairCursor_SucceedWithoutError()
+    {
+        using var bmp = new Bitmap(20, 20, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+            g.Clear(Color.FromArgb(255, 255, 107, 0));
+
+        var sampled = Win32ScreenCapture.SamplePixelColor(bmp, 50, -10);
+        Assert.Equal(255, sampled.R);
+        Assert.Equal(107, sampled.G);
+        Assert.Equal(0, sampled.B);
+
+        using var cursor = Win32CursorHelper.TryCreateColorfulCrosshairCursor();
+        Assert.NotNull(cursor);
+    }
 }

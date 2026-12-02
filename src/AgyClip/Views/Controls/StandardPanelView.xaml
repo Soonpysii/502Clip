@@ -67,41 +67,36 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="{Binding PinnedWindowsBadgeText}"
                         Visibility="{Binding HasPinnedWindows, Converter={StaticResource BoolToVis}}"
-                        Background="{StaticResource BrandOrangeSoftBrush}"
-                        Foreground="{StaticResource BrandOrangeBrush}"
-                        BorderBrush="{StaticResource BrandOrangeBrush}"
-                        BorderThickness="1"
-                        Padding="6,2"
+                        Style="{StaticResource PinnedBadgeButtonStyle}"
                         Margin="0,0,4,0"
-                        FontSize="10.5"
-                        FontWeight="SemiBold"
-                        Cursor="Hand"
                         ToolTip="点击直接取消置顶窗口"
-                        Click="PinnedWindowsBadge_Click">
-                    <Button.Template>
-                        <ControlTemplate TargetType="Button">
-                            <Border Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="7"
-                                    Padding="{TemplateBinding Padding}">
-                                <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
-                            </Border>
-                        </ControlTemplate>
-                    </Button.Template>
+                        Click="PinnedWindowsBadge_Click" />
+                <Button Style="{StaticResource IconButtonStyle}"
+                        ToolTip="切换到极简横向长条模式（最多6字彩色块）" Click="SwitchToHorizontal_Click">
+                    <Path Data="{StaticResource IconHorizontalModeGeo}" Width="13" Height="13" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" />
                 </Button>
-                <Button Content="▭" Style="{StaticResource IconButtonStyle}" FontSize="13"
-                        ToolTip="切换到极简横向长条模式（最多6字彩色块）" Click="SwitchToHorizontal_Click" />
-                <Button Content="▯" Style="{StaticResource IconButtonStyle}" FontSize="13"
-                        ToolTip="切换到极简纵向长条模式（最多6字彩色块）" Click="SwitchToVertical_Click" />
+                <Button Style="{StaticResource IconButtonStyle}"
+                        ToolTip="切换到极简纵向长条模式（最多6字彩色块）" Click="SwitchToVertical_Click">
+                    <Path Data="{StaticResource IconVerticalModeGeo}" Width="13" Height="13" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" />
+                </Button>
                 <Button Content="{Binding AutoFollowIcon}" Style="{StaticResource IconButtonStyle}" FontSize="12.5"
                         ToolTip="{Binding AutoFollowTooltip}" Click="ToggleAutoFollow_Click" />
                 <Button Content="{Binding LockExpandIcon}" Style="{StaticResource IconButtonStyle}" FontSize="11"
                         ToolTip="{Binding LockExpandTooltip}" Click="ToggleLockExpand_Click" />
-                <Button Content="⚙" Style="{StaticResource IconButtonStyle}" FontSize="12.5"
-                        ToolTip="偏好设置 / 单文件备份" Click="Settings_Click" />
-                <Button Content="✕" Style="{StaticResource IconButtonStyle}" FontSize="10"
-                        ToolTip="隐藏到系统托盘（按 Alt+V 或点托盘恢复）" Click="Hide_Click" />
+                <Button Style="{StaticResource IconButtonStyle}"
+                        ToolTip="偏好设置 / 单文件备份" Click="Settings_Click">
+                    <Path Data="{StaticResource IconSettingsGeo}" Width="13" Height="13" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                </Button>
+                <Button Style="{StaticResource IconButtonStyle}"
+                        ToolTip="隐藏到系统托盘（按 Alt+V 或点托盘恢复）" Click="Hide_Click">
+                    <Path Data="{StaticResource IconCloseGeo}" Width="9.5" Height="9.5" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                </Button>
             </StackPanel>
         </Grid>
 
@@ -118,29 +113,33 @@
             <Button Grid.Column="0"
                     Content="{Binding SaveButtonLabel}"
                     Style="{StaticResource PrimaryButtonStyle}"
-                    Height="33"
+                    Height="34"
                     ToolTip="将当前系统剪贴板里的内容（文字/代码/图片/文件/任意格式）手动存入此列表（快捷键 Alt+S）"
                     Click="Capture_Click" />
 
             <Button Grid.Column="2"
-                    Content="✂"
                     Style="{StaticResource SecondaryButtonStyle}"
-                    Width="34"
-                    Height="33"
+                    Width="35"
+                    Height="34"
                     Padding="0"
-                    FontSize="13"
-                    ToolTip="快速屏幕截图（点击后自动隐藏 502Clip，截完自动恢复 · 快捷键 Alt+A）"
-                    Click="Screenshot_Click" />
+                    ToolTip="快速屏幕截图（零黑闪自动隐藏，截完丝滑恢复 · 快捷键 Alt+A）"
+                    Click="Screenshot_Click">
+                <Path Data="{StaticResource IconScissorsGeo}" Width="14.5" Height="14.5" Stretch="Uniform"
+                      Stroke="{StaticResource TextPrimaryBrush}" StrokeThickness="1.5"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+            </Button>
 
             <Button Grid.Column="4"
-                    Content="✎"
                     Style="{StaticResource SecondaryButtonStyle}"
-                    Width="34"
-                    Height="33"
+                    Width="35"
+                    Height="34"
                     Padding="0"
-                    FontSize="13"
                     ToolTip="手动编写并新建一条文本/代码片段"
-                    Click="NewSnippet_Click" />
+                    Click="NewSnippet_Click">
+                <Path Data="{StaticResource IconEditGeo}" Width="13.5" Height="13.5" Stretch="Uniform"
+                      Stroke="{StaticResource TextPrimaryBrush}" StrokeThickness="1.45"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+            </Button>
         </Grid>
 
         <!-- Row 2: macOS Segmented Control -->
@@ -225,13 +224,19 @@
                                     Background="{StaticResource BgCardBrush}"
                                     BorderBrush="{StaticResource BorderSubtleBrush}"
                                     BorderThickness="1"
-                                    CornerRadius="10"
-                                    Margin="0,0,2,7"
+                                    CornerRadius="11"
+                                    Margin="0,1,2,7"
                                     Cursor="Hand"
                                     ToolTip="{Binding TooltipSummary}"
                                     ToolTipService.InitialShowDelay="500"
                                     MouseLeftButtonUp="Card_MouseLeftButtonUp"
                                     MouseRightButtonUp="Card_MouseRightButtonUp">
+                                <Border.RenderTransform>
+                                    <TranslateTransform x:Name="CardTranslate" Y="0" />
+                                </Border.RenderTransform>
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.045" Color="Black" />
+                                </Border.Effect>
                                 <Grid Margin="11,9,10,9">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
@@ -307,8 +312,35 @@
                                 <Trigger SourceName="CardBorder" Property="IsMouseOver" Value="True">
                                     <Setter TargetName="CardBorder" Property="Background" Value="{StaticResource BgCardHoverBrush}" />
                                     <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
+                                    <Setter TargetName="CardBorder" Property="Effect">
+                                        <Setter.Value>
+                                            <DropShadowEffect BlurRadius="12" ShadowDepth="3" Opacity="0.09" Color="Black" />
+                                        </Setter.Value>
+                                    </Setter>
                                     <Setter TargetName="EditBtn" Property="Visibility" Value="Visible" />
                                     <Setter TargetName="DelBtn" Property="Visibility" Value="Visible" />
+                                    <Trigger.EnterActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="CardTranslate" Storyboard.TargetProperty="Y" To="-1.2" Duration="0:0:0.14">
+                                                    <DoubleAnimation.EasingFunction>
+                                                        <CubicEase EasingMode="EaseOut" />
+                                                    </DoubleAnimation.EasingFunction>
+                                                </DoubleAnimation>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </Trigger.EnterActions>
+                                    <Trigger.ExitActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="CardTranslate" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.16">
+                                                    <DoubleAnimation.EasingFunction>
+                                                        <CubicEase EasingMode="EaseOut" />
+                                                    </DoubleAnimation.EasingFunction>
+                                                </DoubleAnimation>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </Trigger.ExitActions>
                                 </Trigger>
                                 <DataTrigger Binding="{Binding JustCopied}" Value="True">
                                     <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource SuccessBrush}" />
@@ -328,10 +360,41 @@
             </StackPanel>
 
             <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,10"
-                    Background="{StaticResource AccentBrush}" CornerRadius="16" Padding="14,6" IsHitTestVisible="False"
-                    Visibility="{Binding IsToastVisible, Converter={StaticResource BoolToVis}}">
+                    Background="{StaticResource PrimaryButtonGradientBrush}"
+                    BorderBrush="#33FFFFFF" BorderThickness="1"
+                    CornerRadius="16" Padding="15,6.5" IsHitTestVisible="False">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="ToastTranslate" Y="10" />
+                </Border.RenderTransform>
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Setter Property="Opacity" Value="0" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsToastVisible}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.16">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <QuinticEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" From="10" To="0" Duration="0:0:0.2">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <QuinticEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <Border.Effect>
-                    <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.18" Color="Black" />
+                    <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.24" Color="Black" />
                 </Border.Effect>
                 <TextBlock Text="{Binding ToastText}" Foreground="#FFFFFF" FontSize="12" FontWeight="Medium" />
             </Border>

@@ -14,9 +14,48 @@ namespace AgyClip.Native;
 /// </summary>
 public static class Win32ScreenCapture
 {
+    private const uint WDA_NONE = 0x00000000;
+    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+
     [DllImport("gdi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DeleteObject(IntPtr hObject);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmFlush();
+
+    /// <summary>
+    /// Excludes a window from screen capture instantaneously via DWM (Windows 10 2004+ / Win11),
+    /// eliminating the jarring Hide() + 150ms blank pause before taking a screenshot.
+    /// </summary>
+    public static bool TrySetExcludeFromCapture(IntPtr hwnd, bool exclude)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        try
+        {
+            return SetWindowDisplayAffinity(hwnd, exclude ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static void FlushDwmFrame()
+    {
+        try { _ = DwmFlush(); } catch { }
+    }
+
+    public static Color SamplePixelColor(Bitmap bitmap, int px, int py)
+    {
+        int x = Math.Clamp(px, 0, Math.Max(0, bitmap.Width - 1));
+        int y = Math.Clamp(py, 0, Math.Max(0, bitmap.Height - 1));
+        return bitmap.GetPixel(x, y);
+    }
 
     public sealed class CapturedDesktop : IDisposable
     {

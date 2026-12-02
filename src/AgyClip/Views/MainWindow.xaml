@@ -19,16 +19,27 @@
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
 
     <Border x:Name="RootShell"
-            Background="{StaticResource BgPrimaryBrush}"
+            Background="{StaticResource ShellSurfaceBrush}"
             BorderBrush="{StaticResource BorderStrongBrush}"
             BorderThickness="1"
-            CornerRadius="14"
-            Margin="6">
+            CornerRadius="15"
+            Margin="6"
+            RenderTransformOrigin="0.5,0.5">
+        <Border.RenderTransform>
+            <ScaleTransform x:Name="ShellScale" ScaleX="1" ScaleY="1" />
+        </Border.RenderTransform>
         <Border.Effect>
-            <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.16" Color="Black" />
+            <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.14" Color="Black" />
         </Border.Effect>
 
         <Grid>
+            <!-- Subtle macOS glass specular inner rim -->
+            <Border BorderBrush="{StaticResource ShellInnerHighlightBrush}"
+                    BorderThickness="1"
+                    CornerRadius="14"
+                    Panel.ZIndex="10"
+                    IsHitTestVisible="False" />
+
             <controls:CollapsedEdgeHandleControl x:Name="CollapsedHandleControl" Panel.ZIndex="40" />
 
             <controls:StandardPanelView x:Name="StandardView"
@@ -41,19 +52,15 @@
                                         Visibility="{Binding IsCompactVerticalMode, Converter={StaticResource BoolToVis}}" />
 
             <!-- Magnetic Drop-Target Overlay when dragging an external window onto 502Clip -->
-            <Border Background="#EBFFF3EB"
+            <Border Background="#F0FFF3EB"
                     BorderBrush="{StaticResource BrandOrangeBrush}"
                     BorderThickness="2"
-                    CornerRadius="13"
+                    CornerRadius="14"
                     Panel.ZIndex="50"
                     IsHitTestVisible="False"
                     Visibility="{Binding IsWindowDropHoverActive, Converter={StaticResource BoolToVis}}">
                 <Grid>
-                    <!-- Single-line layout for compact horizontal strip (44px tall) -->
-                    <StackPanel Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                HorizontalAlignment="Center"
-                                Margin="12,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="12,0">
                         <StackPanel.Style>
                             <Style TargetType="StackPanel">
                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -65,15 +72,10 @@
                             </Style>
                         </StackPanel.Style>
                         <TextBlock Text="📌" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <TextBlock Text="{Binding WindowDropHintText}"
-                                   Foreground="{StaticResource BrandOrangeBrush}"
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding WindowDropHintText}" Foreground="{StaticResource BrandOrangeBrush}"
+                                   FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
 
-                    <!-- Centered stacked layout for Standard panel and Vertical strip -->
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="8">
                         <StackPanel.Style>
                             <Style TargetType="StackPanel">
@@ -86,12 +88,8 @@
                             </Style>
                         </StackPanel.Style>
                         <TextBlock Text="📌" FontSize="18" HorizontalAlignment="Center" Margin="0,0,0,4" />
-                        <TextBlock Text="{Binding WindowDropHintText}"
-                                   Foreground="{StaticResource BrandOrangeBrush}"
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   TextAlignment="Center"
-                                   TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding WindowDropHintText}" Foreground="{StaticResource BrandOrangeBrush}"
+                                   FontSize="12" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
                 </Grid>
             </Border>

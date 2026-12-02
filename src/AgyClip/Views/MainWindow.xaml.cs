@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using AgyClip.Models;
 using AgyClip.Native;
@@ -173,6 +175,8 @@ public partial class MainWindow : Window
             _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true);
         else
             _viewModel.RefreshItems();
+
+        AnimateShellEntrance();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -205,6 +209,7 @@ public partial class MainWindow : Window
         Topmost = true;
         _edgeDock.Expand(animate: false);
         _edgeDock.SyncPolling();
+        AnimateShellEntrance();
     }
 
     public void SetDisplayMode(WindowDisplayMode newMode)
@@ -220,15 +225,26 @@ public partial class MainWindow : Window
         _layoutController.ApplyDimensions(newMode);
         _layoutController.PositionForMode(newMode, _edgeDock.CurrentEdge);
         _edgeDock.SyncPolling();
+        AnimateShellEntrance();
     }
 
     public void ToggleShowOrExpand() => _edgeDock.ToggleVisibilityOrCollapse();
 
     public void ShowAndExpand()
     {
-        if (!IsVisible) Show();
+        bool wasHidden = !IsVisible;
+        if (wasHidden) Show();
         Topmost = true;
         _edgeDock.Expand(animate: true);
+        if (wasHidden) AnimateShellEntrance();
+    }
+
+    private void AnimateShellEntrance()
+    {
+        var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
+        RootShell.BeginAnimation(OpacityProperty, new DoubleAnimation(0.25, 1.0, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
+        ShellScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.965, 1.0, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
+        ShellScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.965, 1.0, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
     }
 
     public void CaptureCurrentClipboardIntoActiveView()

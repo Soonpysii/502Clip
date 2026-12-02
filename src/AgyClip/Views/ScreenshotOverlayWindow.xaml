@@ -3,24 +3,29 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="502Clip 截图"
         WindowStyle="None"
+        WindowStartupLocation="Manual"
         ResizeMode="NoResize"
         Topmost="True"
         ShowInTaskbar="False"
         AllowsTransparency="False"
-        Background="Black"
-        Cursor="Cross"
+        Background="#F5F5F7"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
 
     <Window.Resources>
         <Style x:Key="ResizeHandleStyle" TargetType="Border">
-            <Setter Property="Width" Value="8" />
-            <Setter Property="Height" Value="8" />
+            <Setter Property="Width" Value="9" />
+            <Setter Property="Height" Value="9" />
             <Setter Property="Background" Value="#FFFFFF" />
             <Setter Property="BorderBrush" Value="{StaticResource BrandOrangeBrush}" />
-            <Setter Property="BorderThickness" Value="1.5" />
-            <Setter Property="CornerRadius" Value="2" />
+            <Setter Property="BorderThickness" Value="1.8" />
+            <Setter Property="CornerRadius" Value="4.5" />
             <Setter Property="IsHitTestVisible" Value="False" />
             <Setter Property="Visibility" Value="Collapsed" />
+            <Setter Property="Effect">
+                <Setter.Value>
+                    <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.32" Color="Black" />
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
 
@@ -30,11 +35,11 @@
           MouseLeftButtonUp="RootGrid_MouseLeftButtonUp"
           MouseRightButtonUp="RootGrid_MouseRightButtonUp">
 
-        <!-- Frozen full-virtual-screen image -->
+        <!-- Frozen full-virtual-screen image (matches live desktop pixel-for-pixel on frame 0) -->
         <Image x:Name="DesktopImage" Stretch="Fill" SnapsToDevicePixels="True" />
 
-        <!-- Dimmed veil with crisp cutout for selected rectangle -->
-        <Path x:Name="DimOverlayPath" Fill="#6B000000" IsHitTestVisible="False">
+        <!-- Smoothly faded dimmed veil with crisp cutout for selected rectangle -->
+        <Path x:Name="DimOverlayPath" Fill="#66000000" Opacity="0" IsHitTestVisible="False">
             <Path.Data>
                 <CombinedGeometry GeometryCombineMode="Exclude">
                     <CombinedGeometry.Geometry1>
@@ -47,31 +52,83 @@
             </Path.Data>
         </Path>
 
-        <!-- Canvas for selection frame, 8 resize handles, live size pill, hint banner, and floating action bar -->
+        <!-- Interactive overlay layer -->
         <Canvas x:Name="OverlayCanvas">
-            <!-- Initial top-center hint pill (hidden once user starts dragging) -->
-            <Border x:Name="InitialHintPill"
-                    Background="#CC1D1D1F"
-                    CornerRadius="14"
-                    Padding="14,6"
+            <!-- Dual-tone full-screen precision alignment guides (visible while aiming before drag) -->
+            <Line x:Name="HorizontalGuideLine"
+                  Stroke="#AAFF6B00"
+                  StrokeThickness="1"
+                  StrokeDashArray="4,3"
+                  IsHitTestVisible="False"
+                  Visibility="Collapsed" />
+            <Line x:Name="VerticalGuideLine"
+                  Stroke="#AA00B8D9"
+                  StrokeThickness="1"
+                  StrokeDashArray="4,3"
+                  IsHitTestVisible="False"
+                  Visibility="Collapsed" />
+
+            <!-- Live cursor coordinates + sampled pixel HEX badge -->
+            <Border x:Name="CursorInfoPill"
+                    Background="#DE1D1D1F"
+                    BorderBrush="#44FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="8,4"
+                    Visibility="Collapsed"
                     IsHitTestVisible="False">
-                <TextBlock Text="拖拽框选截图（默认自动复制）· 可拖边角调整大小 · 右键或 Esc 关闭"
-                           Foreground="#FFFFFF"
-                           FontSize="12.5"
-                           FontWeight="Medium" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border x:Name="ColorSwatchDot"
+                            Width="11" Height="11"
+                            CornerRadius="3"
+                            BorderBrush="#CCFFFFFF"
+                            BorderThickness="1"
+                            Margin="0,0,6,0"
+                            VerticalAlignment="Center" />
+                    <TextBlock x:Name="CursorInfoText"
+                               Foreground="#FFFFFF"
+                               FontSize="11"
+                               FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                               VerticalAlignment="Center" />
+                </StackPanel>
             </Border>
 
-            <!-- Selection border frame -->
+            <!-- Initial top-center hint pill with smooth entrance glide -->
+            <Border x:Name="InitialHintPill"
+                    Background="#D91D1D1F"
+                    BorderBrush="#33FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="16"
+                    Padding="16,7"
+                    Opacity="0"
+                    IsHitTestVisible="False">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="HintPillTranslate" Y="-10" />
+                </Border.RenderTransform>
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.28" Color="Black" />
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="7" Height="7" Fill="{StaticResource BrandOrangeBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                    <TextBlock Text="拖拽框选即复制 · 可拖边角缩放 · 右键或 Esc 关闭"
+                               Foreground="#FFFFFF"
+                               FontSize="12"
+                               FontWeight="Medium"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Border>
+
+            <!-- Crisp selection border frame -->
             <Border x:Name="SelectionBorder"
                     BorderBrush="{StaticResource BrandOrangeBrush}"
                     BorderThickness="2"
                     Background="Transparent"
                     Visibility="Collapsed"
                     IsHitTestVisible="False">
-                <Border BorderBrush="#FFFFFF" BorderThickness="1" />
+                <Border BorderBrush="#E6FFFFFF" BorderThickness="1" />
             </Border>
 
-            <!-- 8 crisp corner & edge resize handles -->
+            <!-- 8 crisp round corner & edge resize handles -->
             <Border x:Name="HandleNW" Style="{StaticResource ResizeHandleStyle}" />
             <Border x:Name="HandleN" Style="{StaticResource ResizeHandleStyle}" />
             <Border x:Name="HandleNE" Style="{StaticResource ResizeHandleStyle}" />
@@ -83,49 +140,54 @@
 
             <!-- Live pixel dimensions & copied status badge -->
             <Border x:Name="SizeBadge"
-                    Background="#E61D1D1F"
-                    CornerRadius="6"
-                    Padding="8,3"
+                    Background="#E81D1D1F"
+                    BorderBrush="#33FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="7"
+                    Padding="9,3.5"
                     Visibility="Collapsed"
                     IsHitTestVisible="False">
                 <TextBlock x:Name="SizeBadgeText"
                            Foreground="#FFFFFF"
                            FontSize="11.5"
-                           FontFamily="Consolas, Segoe UI" />
+                           FontFamily="Cascadia Mono, Consolas, Segoe UI" />
             </Border>
 
-            <!-- Apple-style Floating Action Toolbar shown below selection (clipboard copy is default on release) -->
+            <!-- Apple-style Floating Action Toolbar with silky pop-up glide -->
             <Border x:Name="ActionToolbar"
-                    Background="#F7F7F8"
+                    Background="#F8FFFFFF"
                     BorderBrush="#D1D1D6"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="11"
                     Padding="6,5"
                     Visibility="Collapsed"
                     Cursor="Arrow">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="ToolbarTranslate" Y="0" />
+                </Border.RenderTransform>
                 <Border.Effect>
-                    <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.28" Color="Black" />
+                    <DropShadowEffect BlurRadius="20" ShadowDepth="5" Opacity="0.26" Color="Black" />
                 </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="存入 502Clip"
                             Background="{StaticResource BrandOrangeBrush}"
                             Foreground="#FFFFFF"
                             Style="{StaticResource PrimaryButtonStyle}"
-                            Padding="11,5"
+                            Padding="12,5.5"
                             FontSize="12"
                             Margin="0,0,5,0"
                             ToolTip="将截图存入当前软件的 502Clip 列表（已同时复制到剪贴板）"
                             Click="SaveToClipButton_Click" />
                     <Button Content="保存 PNG"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            Padding="10,5"
+                            Padding="11,5.5"
                             FontSize="12"
                             Margin="0,0,5,0"
                             ToolTip="另存为本地 PNG 图片文件"
                             Click="SavePngButton_Click" />
                     <Button Content="关闭"
                             Style="{StaticResource PrimaryButtonStyle}"
-                            Padding="12,5"
+                            Padding="13,5.5"
                             FontSize="12"
                             ToolTip="关闭截图窗口（选区已默认复制到剪贴板 · Enter / 双击 / Esc）"
                             Click="CloseButton_Click" />

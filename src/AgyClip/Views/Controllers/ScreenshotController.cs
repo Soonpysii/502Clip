@@ -1,6 +1,8 @@
 using System.Drawing;
 using System.IO;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Native;
@@ -10,9 +12,10 @@ using AgyClip.ViewModels;
 namespace AgyClip.Views.Controllers;
 
 /// <summary>
-/// Deep controller orchestrating the full screenshot workflow:
-/// Hide 502Clip -> settle desktop compositor -> freeze virtual screen -> interactive resizable crop
-/// (default auto-copy to clipboard on selection/resize) -> optional Save to 502Clip / Save PNG -> restore 502Clip.
+/// Deep controller orchestrating the zero-flash screenshot workflow:
+/// Exclude 502Clip via DWM (instant, no crash-like vanish pause) -> capture virtual screen ->
+/// present pixel-identical overlay with smooth veil fade + colorful crosshair -> auto-copy selection ->
+/// restore 502Clip with smooth entrance animation.
 /// </summary>
 public sealed class ScreenshotController
 {
@@ -43,14 +46,28 @@ public sealed class ScreenshotController
         if (IsCapturing) return;
         IsCapturing = true;
 
+        var hostHwnd = new WindowInteropHelper(_hostWindow).Handle;
         bool wasVisible = _hostWindow.IsVisible;
+        bool excludedViaDwm = false;
+
         try
         {
-            if (wasVisible)
-                _hostWindow.Hide();
+            var initialDpi = VisualTreeHelper.GetDpi(_hostWindow);
 
-            // Wait briefly so DWM removes 502Clip from the screen framebuffer before capturing
-            await Task.Delay(150);
+            if (wasVisible && hostHwnd != IntPtr.Zero)
+            {
+                // Prefer DWM capture exclusion: zero 150ms blank void, zero "app crashed" feel!
+                excludedViaDwm = Win32ScreenCapture.TrySetExcludeFromCapture(hostHwnd, exclude: true);
+                if (excludedViaDwm)
+                {
+                    Win32ScreenCapture.FlushDwmFrame();
+                }
+                else
+                {
+                    _hostWindow.Hide();
+                    await Task.Delay(45);
+                }
+            }
 
             using var desktop = Win32ScreenCapture.CaptureVirtualDesktop();
             Win32ScreenCapture.CroppedImageData? latestCropped = null;
@@ -64,7 +81,19 @@ public sealed class ScreenshotController
                 return _clipboardCoordinator.WriteImageToClipboard(cropped.PngBytes, cropped.DibBytes);
             }
 
-            var overlay = new ScreenshotOverlayWindow(desktop, CommitSelectionToClipboard);
+            void OnOverlayVisible()
+            {
+                if (wasVisible && _hostWindow.IsVisible)
+                    _hostWindow.Hide();
+
+                if (excludedViaDwm && hostHwnd != IntPtr.Zero)
+                {
+                    Win32ScreenCapture.TrySetExcludeFromCapture(hostHwnd, exclude: false);
+                    excludedViaDwm = false;
+                }
+            }
+
+            var overlay = new ScreenshotOverlayWindow(desktop, initialDpi, CommitSelectionToClipboard, OnOverlayVisible);
             overlay.ShowDialog();
 
             if (overlay.ChosenAction == ScreenshotAction.Cancel ||
@@ -87,6 +116,9 @@ public sealed class ScreenshotController
         }
         finally
         {
+            if (excludedViaDwm && hostHwnd != IntPtr.Zero)
+                Win32ScreenCapture.TrySetExcludeFromCapture(hostHwnd, exclude: false);
+
             IsCapturing = false;
             _restoreHostWindow();
         }

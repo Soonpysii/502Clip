@@ -270,8 +270,8 @@ public sealed class EdgeDockBehavior : IDisposable
             return;
         }
 
-        var duration = TimeSpan.FromMilliseconds(160);
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var duration = TimeSpan.FromMilliseconds(240);
+        var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
 
         if (Math.Abs(_window.Left - target.X) > 0.5)
         {

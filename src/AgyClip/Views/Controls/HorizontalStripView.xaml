@@ -11,20 +11,20 @@
             <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
 
-        <!-- Left Control Group: Generous Drag Grip + App Icon + Add -->
+        <!-- Left Control Group: Refined Drag Grip + App Icon + Add + Auto-Paste + Screenshot + Pin Badge -->
         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
             <Border Width="22" Height="32"
                     Background="{StaticResource BgGripPillBrush}"
-                    CornerRadius="7"
+                    CornerRadius="8"
                     Margin="0,0,5,0"
                     Cursor="SizeAll"
                     ToolTip="按住拖动到屏幕任意位置">
-                <TextBlock Text="⋮⋮"
-                           Foreground="{StaticResource TextSecondaryBrush}"
-                           FontSize="12"
-                           FontWeight="Bold"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center" />
+                <Path Data="{StaticResource IconGripVerticalGeo}"
+                      Width="14" Height="14"
+                      Stretch="Uniform"
+                      Fill="{StaticResource TextSecondaryBrush}"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center" />
             </Border>
 
             <Button Width="26" Height="26"
@@ -34,17 +34,20 @@
                 <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ActiveAppIconTemplate}" />
             </Button>
 
-            <Button Content="＋"
-                    Width="26" Height="26"
+            <Button Width="26" Height="26"
                     Margin="2,0,4,0"
-                    Background="{StaticResource AccentBrush}"
-                    Foreground="#FFFFFF"
-                    FontSize="13"
-                    FontWeight="Bold"
                     Padding="0"
                     Style="{StaticResource PrimaryButtonStyle}"
                     ToolTip="存入当前剪贴板内容 (Alt+S)"
-                    Click="Capture_Click" />
+                    Click="Capture_Click">
+                <Path Data="{StaticResource IconPlusGeo}"
+                      Width="11" Height="11"
+                      Stretch="Uniform"
+                      Stroke="#FFFFFF"
+                      StrokeThickness="2"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round" />
+            </Button>
 
             <ToggleButton Content="直贴"
                           Height="26"
@@ -53,42 +56,31 @@
                           Style="{StaticResource CompactTogglePillStyle}"
                           ToolTip="开启后：单击色块自动发送 Ctrl+V 直接粘贴；关闭则仅复制到剪贴板" />
 
-            <Button Content="✂"
-                    Width="25" Height="26"
+            <Button Width="26" Height="26"
                     Margin="0,0,4,0"
                     Style="{StaticResource IconButtonStyle}"
-                    FontSize="12.5"
                     ToolTip="快速屏幕截图 (Alt+A)"
-                    Click="Screenshot_Click" />
+                    Click="Screenshot_Click">
+                <Path Data="{StaticResource IconScissorsGeo}"
+                      Width="13.5" Height="13.5"
+                      Stretch="Uniform"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      StrokeThickness="1.45"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round" />
+            </Button>
 
             <Button Content="{Binding PinnedWindowsBadgeText}"
                     Visibility="{Binding HasPinnedWindows, Converter={StaticResource BoolToVis}}"
-                    Background="{StaticResource BrandOrangeSoftBrush}"
-                    Foreground="{StaticResource BrandOrangeBrush}"
-                    BorderBrush="{StaticResource BrandOrangeBrush}"
-                    BorderThickness="1"
-                    Padding="5,2"
+                    Style="{StaticResource PinnedBadgeButtonStyle}"
+                    Padding="6,2"
                     Margin="0,0,5,0"
                     FontSize="10"
-                    FontWeight="SemiBold"
-                    Cursor="Hand"
                     ToolTip="点击直接取消置顶窗口"
-                    Click="PinnedWindowsBadge_Click">
-                <Button.Template>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="7"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
-                        </Border>
-                    </ControlTemplate>
-                </Button.Template>
-            </Button>
+                    Click="PinnedWindowsBadge_Click" />
         </StackPanel>
 
-        <!-- Center Colorful Chips (Max 4 chars) -->
+        <!-- Center Colorful Chips (Max 6 chars) with Hover Lift & Tactile Feedback -->
         <Grid Grid.Column="1" VerticalAlignment="Center" Background="Transparent">
             <ScrollViewer HorizontalScrollBarVisibility="Hidden"
                           VerticalScrollBarVisibility="Disabled"
@@ -105,17 +97,20 @@
                                     Background="{Binding ChipBackgroundBrush}"
                                     BorderBrush="{Binding ChipBorderBrush}"
                                     BorderThickness="1"
-                                    CornerRadius="8"
+                                    CornerRadius="8.5"
                                     Height="32"
-                                    MinWidth="52"
+                                    MinWidth="54"
                                     MaxWidth="106"
-                                    Padding="8,0"
+                                    Padding="9,0"
                                     Margin="0,0,5,0"
                                     Cursor="Hand"
                                     ToolTip="{Binding TooltipSummary}"
                                     ToolTipService.InitialShowDelay="350"
                                     MouseLeftButtonUp="Chip_MouseLeftButtonUp"
                                     MouseRightButtonUp="Chip_MouseRightButtonUp">
+                                <Border.RenderTransform>
+                                    <TranslateTransform x:Name="ChipTranslate" Y="0" />
+                                </Border.RenderTransform>
                                 <TextBlock x:Name="HChipText"
                                            Text="{Binding CompactHorizontalLabel}"
                                            Foreground="{StaticResource TextPrimaryBrush}"
@@ -128,12 +123,35 @@
                                 <Trigger SourceName="HChip" Property="IsMouseOver" Value="True">
                                     <Setter TargetName="HChip" Property="Background" Value="{Binding ChipHoverBrush}" />
                                     <Setter TargetName="HChip" Property="BorderBrush" Value="{StaticResource TextMutedBrush}" />
+                                    <Trigger.EnterActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="ChipTranslate" Storyboard.TargetProperty="Y" To="-1.2" Duration="0:0:0.12">
+                                                    <DoubleAnimation.EasingFunction>
+                                                        <CubicEase EasingMode="EaseOut" />
+                                                    </DoubleAnimation.EasingFunction>
+                                                </DoubleAnimation>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </Trigger.EnterActions>
+                                    <Trigger.ExitActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="ChipTranslate" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.15">
+                                                    <DoubleAnimation.EasingFunction>
+                                                        <CubicEase EasingMode="EaseOut" />
+                                                    </DoubleAnimation.EasingFunction>
+                                                </DoubleAnimation>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </Trigger.ExitActions>
                                 </Trigger>
                                 <DataTrigger Binding="{Binding JustCopied}" Value="True">
                                     <Setter TargetName="HChip" Property="Background" Value="{StaticResource SuccessChipBgBrush}" />
                                     <Setter TargetName="HChip" Property="BorderBrush" Value="{StaticResource SuccessBrush}" />
-                                    <Setter TargetName="HChipText" Property="Text" Value="已复制" />
+                                    <Setter TargetName="HChipText" Property="Text" Value="已复制 ✓" />
                                     <Setter TargetName="HChipText" Property="Foreground" Value="{StaticResource SuccessChipInkBrush}" />
+                                    <Setter TargetName="HChipText" Property="FontWeight" Value="SemiBold" />
                                 </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>
@@ -153,12 +171,22 @@
         <!-- Right Mode Controls + Resize Thumb -->
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
             <Border Width="1" Height="18" Background="{StaticResource BorderDividerBrush}" Margin="2,0,4,0" />
-            <Button Content="▯" Width="24" Height="24" Style="{StaticResource IconButtonStyle}" FontSize="12.5"
-                    ToolTip="切换为纵向极简条（最多6字）" Click="SwitchToVertical_Click" />
-            <Button Content="⤢" Width="24" Height="24" Style="{StaticResource IconButtonStyle}" FontSize="12"
-                    ToolTip="展开为完整面板" Click="SwitchToStandard_Click" />
-            <Button Content="✕" Width="22" Height="24" Style="{StaticResource IconButtonStyle}" FontSize="10"
-                    ToolTip="隐藏到系统托盘" Click="Hide_Click" />
+            <Button Width="24" Height="24" Style="{StaticResource IconButtonStyle}"
+                    ToolTip="切换为纵向极简条（最多6字）" Click="SwitchToVertical_Click">
+                <Path Data="{StaticResource IconVerticalModeGeo}" Width="12.5" Height="12.5" Stretch="Uniform"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" />
+            </Button>
+            <Button Width="24" Height="24" Style="{StaticResource IconButtonStyle}"
+                    ToolTip="展开为完整面板" Click="SwitchToStandard_Click">
+                <Path Data="{StaticResource IconExpandModeGeo}" Width="12.5" Height="12.5" Stretch="Uniform"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" />
+            </Button>
+            <Button Width="22" Height="24" Style="{StaticResource IconButtonStyle}"
+                    ToolTip="隐藏到系统托盘" Click="Hide_Click">
+                <Path Data="{StaticResource IconCloseGeo}" Width="9.5" Height="9.5" Stretch="Uniform"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+            </Button>
             <Thumb Width="8" Height="28" Cursor="SizeWE"
                    DragDelta="Resize_DragDelta" DragCompleted="Resize_DragCompleted"
                    ToolTip="左右拖动调整长条宽度">

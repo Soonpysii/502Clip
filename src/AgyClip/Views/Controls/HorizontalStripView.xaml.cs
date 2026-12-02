@@ -13,6 +13,8 @@ public partial class HorizontalStripView : UserControl
     public event EventHandler<MouseButtonEventArgs>? DragSurfaceMouseDown;
     public event EventHandler<UIElement>? AppSelectorClicked;
     public event EventHandler? CaptureClipboardClicked;
+    public event EventHandler? ScreenshotClicked;
+    public event EventHandler<UIElement>? PinnedWindowsBadgeClicked;
     public event EventHandler<WindowDisplayMode>? SwitchModeRequested;
     public event EventHandler? HideClicked;
     public event EventHandler<ClipItemViewModel>? ItemClicked;
@@ -28,6 +30,8 @@ public partial class HorizontalStripView : UserControl
     private void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => DragSurfaceMouseDown?.Invoke(this, e);
     private void AppSelector_Click(object sender, RoutedEventArgs e) => AppSelectorClicked?.Invoke(this, (UIElement)sender);
     private void Capture_Click(object sender, RoutedEventArgs e) => CaptureClipboardClicked?.Invoke(this, EventArgs.Empty);
+    private void Screenshot_Click(object sender, RoutedEventArgs e) => ScreenshotClicked?.Invoke(this, EventArgs.Empty);
+    private void PinnedWindowsBadge_Click(object sender, RoutedEventArgs e) => PinnedWindowsBadgeClicked?.Invoke(this, (UIElement)sender);
     private void SwitchToVertical_Click(object sender, RoutedEventArgs e) => SwitchModeRequested?.Invoke(this, WindowDisplayMode.CompactVertical);
     private void SwitchToStandard_Click(object sender, RoutedEventArgs e) => SwitchModeRequested?.Invoke(this, WindowDisplayMode.Standard);
     private void Hide_Click(object sender, RoutedEventArgs e) => HideClicked?.Invoke(this, EventArgs.Empty);

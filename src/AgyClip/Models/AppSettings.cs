@@ -22,6 +22,8 @@ public sealed class AppSettings
     public bool AutoCaptureClipboard { get; set; }
     public bool AutoPasteOnClick { get; set; }
     public bool AutoFollowForegroundApp { get; set; } = true;
+    public bool ShowTopmostBorder { get; set; } = true;
+    public bool UnpinWindowsOnExit { get; set; } = true;
     public int MaxHistoryPerApp { get; set; } = 150;
     public int MaxGlobalHistory { get; set; } = 1500;
     public int MaxItemSizeMb { get; set; } = 50;
@@ -30,6 +32,10 @@ public sealed class AppSettings
     public uint HotkeyVirtualKey { get; set; } = 0x56;  // 'V'
     public uint QuickSaveHotkeyModifiers { get; set; } = 0x0001; // MOD_ALT
     public uint QuickSaveHotkeyVirtualKey { get; set; } = 0x53;  // 'S'
+    public uint ScreenshotHotkeyModifiers { get; set; } = 0x0001; // MOD_ALT
+    public uint ScreenshotHotkeyVirtualKey { get; set; } = 0x41;  // 'A'
+    public uint PinWindowHotkeyModifiers { get; set; } = 0x0001; // MOD_ALT
+    public uint PinWindowHotkeyVirtualKey { get; set; } = 0x54;  // 'T'
     public List<string> IgnoredProcesses { get; set; } = new()
     {
         "keepass.exe",

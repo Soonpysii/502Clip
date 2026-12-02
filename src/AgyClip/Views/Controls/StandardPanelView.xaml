@@ -65,6 +65,31 @@
             </Button>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="{Binding PinnedWindowsBadgeText}"
+                        Visibility="{Binding HasPinnedWindows, Converter={StaticResource BoolToVis}}"
+                        Background="{StaticResource BrandOrangeSoftBrush}"
+                        Foreground="{StaticResource BrandOrangeBrush}"
+                        BorderBrush="{StaticResource BrandOrangeBrush}"
+                        BorderThickness="1"
+                        Padding="6,2"
+                        Margin="0,0,4,0"
+                        FontSize="10.5"
+                        FontWeight="SemiBold"
+                        Cursor="Hand"
+                        ToolTip="当前已置顶的外部窗口（点击管理或取消置顶）"
+                        Click="PinnedWindowsBadge_Click">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="7"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
+                            </Border>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
                 <Button Content="▭" Style="{StaticResource IconButtonStyle}" FontSize="13"
                         ToolTip="切换到极简横向长条模式（最多6字彩色块）" Click="SwitchToHorizontal_Click" />
                 <Button Content="▯" Style="{StaticResource IconButtonStyle}" FontSize="13"
@@ -80,11 +105,13 @@
             </StackPanel>
         </Grid>
 
-        <!-- Row 1: Manual-First Action Bar -->
+        <!-- Row 1: Manual-First Action Bar (Capture Clipboard + Screenshot + New Snippet) -->
         <Grid Grid.Row="1" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="7" />
+                <ColumnDefinition Width="6" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="6" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
@@ -96,6 +123,16 @@
                     Click="Capture_Click" />
 
             <Button Grid.Column="2"
+                    Content="✂"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    Width="34"
+                    Height="33"
+                    Padding="0"
+                    FontSize="13"
+                    ToolTip="快速屏幕截图（点击后自动隐藏 502Clip，截完自动恢复 · 快捷键 Alt+A）"
+                    Click="Screenshot_Click" />
+
+            <Button Grid.Column="4"
                     Content="✎"
                     Style="{StaticResource SecondaryButtonStyle}"
                     Width="34"

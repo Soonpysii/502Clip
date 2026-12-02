@@ -48,10 +48,44 @@
 
             <ToggleButton Content="直贴"
                           Height="26"
-                          Margin="0,0,6,0"
+                          Margin="0,0,4,0"
                           IsChecked="{Binding IsAutoPasteEnabled, Mode=TwoWay}"
                           Style="{StaticResource CompactTogglePillStyle}"
                           ToolTip="开启后：单击色块自动发送 Ctrl+V 直接粘贴；关闭则仅复制到剪贴板" />
+
+            <Button Content="✂"
+                    Width="25" Height="26"
+                    Margin="0,0,4,0"
+                    Style="{StaticResource IconButtonStyle}"
+                    FontSize="12.5"
+                    ToolTip="快速屏幕截图 (Alt+A)"
+                    Click="Screenshot_Click" />
+
+            <Button Content="{Binding PinnedWindowsBadgeText}"
+                    Visibility="{Binding HasPinnedWindows, Converter={StaticResource BoolToVis}}"
+                    Background="{StaticResource BrandOrangeSoftBrush}"
+                    Foreground="{StaticResource BrandOrangeBrush}"
+                    BorderBrush="{StaticResource BrandOrangeBrush}"
+                    BorderThickness="1"
+                    Padding="5,2"
+                    Margin="0,0,5,0"
+                    FontSize="10"
+                    FontWeight="SemiBold"
+                    Cursor="Hand"
+                    ToolTip="管理已置顶外部窗口"
+                    Click="PinnedWindowsBadge_Click">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
         </StackPanel>
 
         <!-- Center Colorful Chips (Max 4 chars) -->

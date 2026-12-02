@@ -11,8 +11,8 @@ using AgyClip.Views.Controllers;
 namespace AgyClip.Views;
 
 /// <summary>
-/// Thin Floating Window Shell coordinating WindowDragController, WindowLayoutController,
-/// EdgeDockBehavior, WindowHotkeyController, and the 3 modular display-mode UserControls.
+/// Thin Floating Window Shell coordinating Drag, Layout, EdgeDock, Hotkeys, Screenshot,
+/// and Always-On-Top Window Pin controllers across the 3 modular display-mode UserControls.
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -26,6 +26,8 @@ public partial class MainWindow : Window
     private readonly WindowLayoutController _layoutController;
     private readonly EdgeDockBehavior _edgeDock;
     private readonly WindowHotkeyController _hotkeys;
+    private readonly ScreenshotController _screenshotController;
+    private readonly WindowPinDropController _windowPinController;
     private readonly DispatcherTimer _toastTimer;
 
     private HwndSource? _hwndSource;
@@ -41,7 +43,8 @@ public partial class MainWindow : Window
         IClipLibraryService library,
         IAppSettingsStore settingsStore,
         ForegroundTrackerService foregroundTracker,
-        ClipboardCoordinatorService clipboardCoordinator)
+        ClipboardCoordinatorService clipboardCoordinator,
+        WindowPinService windowPinService)
     {
         InitializeComponent();
 
@@ -58,11 +61,17 @@ public partial class MainWindow : Window
         _layoutController.ApplyDimensions(Settings.DisplayMode);
 
         _dragController = new WindowDragController(this);
+        _screenshotController = new ScreenshotController(this, _clipboardCoordinator, _viewModel, ShowToast, RestoreAfterScreenshot);
+        _windowPinController = new WindowPinDropController(this, windowPinService, _settingsStore);
+        _windowPinController.DropHoverChanged += (_, e) => _viewModel.SetWindowDropHover(e.IsHovering, e.HintText);
+        _windowPinController.FeedbackToastRequested += (_, msg) => ShowToast(msg);
+        _windowPinController.PinnedCountChanged += (_, count) => _viewModel.PinnedWindowCount = count;
+
         _edgeDock = new EdgeDockBehavior(
             this,
             _settingsStore,
             canDockAndAutoHide: () => _viewModel.DisplayMode == WindowDisplayMode.Standard,
-            isInteractionBusy: () => _dragController.IsDragging || _layoutController.IsResizing || _isDialogOpen || _isContextMenuOpen || _isSearchFocused);
+            isInteractionBusy: () => _dragController.IsDragging || _layoutController.IsResizing || _isDialogOpen || _isContextMenuOpen || _isSearchFocused || _screenshotController.IsCapturing || _windowPinController.IsDraggingForeignWindow);
         _edgeDock.StateChanged += (_, state) => CollapsedHandleControl.SetState(state.IsCollapsed, state.Edge);
 
         _dragController.DragCompleted += (_, _) =>
@@ -74,8 +83,10 @@ public partial class MainWindow : Window
         _hotkeys = new WindowHotkeyController();
         _hotkeys.ShowOrToggleRequested += (_, _) => ToggleShowOrExpand();
         _hotkeys.QuickSaveRequested += (_, _) => CaptureCurrentClipboardIntoActiveView();
+        _hotkeys.ScreenshotRequested += async (_, _) => await StartScreenshotAsync();
+        _hotkeys.PinWindowRequested += (_, _) => _windowPinController.ToggleCurrentForegroundWindow();
 
-        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _viewModel.HideToast(); };
 
         WireChildViews();
@@ -95,12 +106,14 @@ public partial class MainWindow : Window
     {
         StandardView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         StandardView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
+        StandardView.PinnedWindowsBadgeClicked += (_, target) => ShowPinnedWindowsMenu(target);
         StandardView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);
         StandardView.ToggleAutoFollowClicked += (_, _) => ToggleAutoFollow();
         StandardView.ToggleLockExpandClicked += (_, _) => ToggleLockExpand();
         StandardView.SettingsClicked += (_, _) => OpenSettingsDialog();
         StandardView.HideClicked += (_, _) => Hide();
         StandardView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
+        StandardView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
         StandardView.NewSnippetClicked += (_, _) => OpenNewSnippetDialog();
         StandardView.SearchFocusChanged += (_, focused) => SetSearchFocus(focused);
         StandardView.TypeFilterChanged += (_, filter) => _viewModel.TypeFilter = filter;
@@ -114,7 +127,9 @@ public partial class MainWindow : Window
 
         HorizontalView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         HorizontalView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
+        HorizontalView.PinnedWindowsBadgeClicked += (_, target) => ShowPinnedWindowsMenu(target);
         HorizontalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
+        HorizontalView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
         HorizontalView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);
         HorizontalView.HideClicked += (_, _) => Hide();
         HorizontalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
@@ -124,7 +139,9 @@ public partial class MainWindow : Window
 
         VerticalView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         VerticalView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
+        VerticalView.PinnedWindowsBadgeClicked += (_, target) => ShowPinnedWindowsMenu(target);
         VerticalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
+        VerticalView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
         VerticalView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);
         VerticalView.HideClicked += (_, _) => Hide();
         VerticalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
@@ -143,6 +160,7 @@ public partial class MainWindow : Window
         _hotkeys.Register(_hwnd, Settings);
         _clipboardCoordinator.Start(_hwnd);
         _foregroundTracker.Start();
+        _windowPinController.Start(_hwnd);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -174,18 +192,24 @@ public partial class MainWindow : Window
 
     private void OnDragSurfaceMouseDown(object? sender, MouseButtonEventArgs e)
     {
-        if (_edgeDock.IsCollapsed)
-        {
-            _edgeDock.Expand(animate: true);
-            return;
-        }
+        if (_edgeDock.IsCollapsed) { _edgeDock.Expand(animate: true); return; }
         _dragController.TryBeginDrag(e);
+    }
+
+    public Task StartScreenshotAsync() => _screenshotController.StartCaptureAsync();
+    public void UnpinAllExternalWindows() => _windowPinController.UnpinAll();
+
+    private void RestoreAfterScreenshot()
+    {
+        if (!IsVisible) Show();
+        Topmost = true;
+        _edgeDock.Expand(animate: false);
+        _edgeDock.SyncPolling();
     }
 
     public void SetDisplayMode(WindowDisplayMode newMode)
     {
-        if (_viewModel.DisplayMode == newMode && !_edgeDock.IsCollapsed)
-            return;
+        if (_viewModel.DisplayMode == newMode && !_edgeDock.IsCollapsed) return;
 
         _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
         BeginAnimation(LeftProperty, null);
@@ -210,11 +234,11 @@ public partial class MainWindow : Window
     public void CaptureCurrentClipboardIntoActiveView()
     {
         bool toGlobal = _viewModel.ScopeMode == ViewScopeMode.GlobalSnippets;
-        var targetAppKey = toGlobal ? AppProfile.GlobalKey : _viewModel.ActiveAppKey;
-        var targetProfileKey = toGlobal ? AppProfile.GlobalKey : _viewModel.ActiveProfileKey;
-        var pinScope = toGlobal ? PinScope.GlobalPinned : PinScope.None;
+        var saved = _clipboardCoordinator.CaptureCurrentClipboardManually(
+            toGlobal ? AppProfile.GlobalKey : _viewModel.ActiveAppKey,
+            toGlobal ? AppProfile.GlobalKey : _viewModel.ActiveProfileKey,
+            toGlobal ? PinScope.GlobalPinned : PinScope.None);
 
-        var saved = _clipboardCoordinator.CaptureCurrentClipboardManually(targetAppKey, targetProfileKey, pinScope);
         if (saved is not null)
         {
             _viewModel.RefreshApps();
@@ -236,16 +260,16 @@ public partial class MainWindow : Window
             if (dlg.ShowDialog() == true || dlg.DataWasModified)
                 ApplyUpdatedSettings();
         }
-        finally
-        {
-            _isDialogOpen = false;
-        }
+        finally { _isDialogOpen = false; }
     }
 
-    public void ForceClose()
+    public void ForceClose() { _allowRealClose = true; Close(); }
+
+    private void ShowPinnedWindowsMenu(UIElement placementTarget)
     {
-        _allowRealClose = true;
-        Close();
+        var menu = _windowPinController.BuildPinnedWindowsMenu(open => _isContextMenuOpen = open);
+        menu.PlacementTarget = placementTarget;
+        menu.IsOpen = true;
     }
 
     private void ShowAppSelectorMenu(UIElement placementTarget)
@@ -275,8 +299,7 @@ public partial class MainWindow : Window
     private void ShowClipContextMenu(FrameworkElement placementTarget, ClipItemViewModel vm)
     {
         var menu = ClipContextMenuBuilder.BuildClipItemMenu(
-            vm,
-            _viewModel,
+            vm, _viewModel,
             onCopy: async (item, plain) => await CopyItemToClipboardAsync(item, plain),
             onSetPinScope: (item, scope) => { _library.SetPinScope(item.Id, scope); _viewModel.RefreshItems(); },
             onEdit: OpenEditDialog,
@@ -305,10 +328,7 @@ public partial class MainWindow : Window
             await Task.Delay(550);
             vm.JustCopied = false;
         }
-        else
-        {
-            ShowToast("剪贴板正忙，请重试");
-        }
+        else ShowToast("剪贴板正忙，请重试");
     }
 
     private void OpenNewSnippetDialog()
@@ -327,17 +347,13 @@ public partial class MainWindow : Window
                 ShowToast("已保存常用片段 ✓");
             }
         }
-        finally
-        {
-            _isDialogOpen = false;
-        }
+        finally { _isDialogOpen = false; }
     }
 
     private void OpenEditDialog(ClipItemViewModel vm)
     {
         var fullItem = _library.GetItemById(vm.Id);
         if (fullItem is null) return;
-
         _isDialogOpen = true;
         try
         {
@@ -350,10 +366,7 @@ public partial class MainWindow : Window
                 ShowToast("已更新条目 ✓");
             }
         }
-        finally
-        {
-            _isDialogOpen = false;
-        }
+        finally { _isDialogOpen = false; }
     }
 
     private void ToggleAutoFollow()
@@ -363,10 +376,7 @@ public partial class MainWindow : Window
             _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true);
             ShowToast("已开启：随软件自动切换");
         }
-        else
-        {
-            ShowToast("已锁定当前软件视图");
-        }
+        else ShowToast("已锁定当前软件视图");
     }
 
     private void ToggleLockExpand()
@@ -384,8 +394,7 @@ public partial class MainWindow : Window
         _viewModel.IsAutoFollowEnabled = Settings.AutoFollowForegroundApp;
         _viewModel.IsAutoCaptureEnabled = Settings.AutoCaptureClipboard;
 
-        if (_viewModel.DisplayMode != Settings.DisplayMode)
-            SetDisplayMode(Settings.DisplayMode);
+        if (_viewModel.DisplayMode != Settings.DisplayMode) SetDisplayMode(Settings.DisplayMode);
 
         _hotkeys.Register(_hwnd, Settings);
         _edgeDock.Expand(animate: true);
@@ -393,8 +402,7 @@ public partial class MainWindow : Window
 
         if (_foregroundTracker.CurrentApp is not null && _viewModel.IsAutoFollowEnabled)
             _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true);
-        else
-            _viewModel.RefreshItems();
+        else _viewModel.RefreshItems();
     }
 
     private void SetSearchFocus(bool focused)
@@ -414,25 +422,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowToast(string message)
-    {
-        _viewModel.ShowToast(message);
-        _toastTimer.Stop();
-        _toastTimer.Start();
-    }
+    private void ShowToast(string message) { _viewModel.ShowToast(message); _toastTimer.Stop(); _toastTimer.Start(); }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (!_allowRealClose)
-        {
-            e.Cancel = true;
-            Hide();
-            return;
-        }
+        if (!_allowRealClose) { e.Cancel = true; Hide(); return; }
 
         _toastTimer.Stop();
         _edgeDock.Dispose();
         _hotkeys.Dispose();
+        _windowPinController.Dispose();
         _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
         _clipboardCoordinator.Stop();
         _hwndSource?.RemoveHook(WndProc);

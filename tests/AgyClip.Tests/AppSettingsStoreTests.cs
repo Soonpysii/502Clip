@@ -30,6 +30,8 @@ public sealed class AppSettingsStoreTests : IDisposable
         {
             s.DisplayMode = WindowDisplayMode.CompactVertical;
             s.AutoPasteOnClick = true;
+            s.ShowTopmostBorder = false;
+            s.UnpinWindowsOnExit = false;
             s.CompactVerticalLeft = double.NaN;
             s.CompactVerticalTop = double.PositiveInfinity;
             s.CompactHorizontalLeft = 320.5;
@@ -38,6 +40,8 @@ public sealed class AppSettingsStoreTests : IDisposable
 
         Assert.Equal(1, changeEvents);
         Assert.True(store.Current.AutoPasteOnClick);
+        Assert.False(store.Current.ShowTopmostBorder);
+        Assert.False(store.Current.UnpinWindowsOnExit);
         Assert.Null(store.Current.CompactVerticalLeft);
         Assert.Null(store.Current.CompactVerticalTop);
         Assert.Equal(320.5, store.Current.CompactHorizontalLeft);
@@ -47,6 +51,8 @@ public sealed class AppSettingsStoreTests : IDisposable
         var reloadedStore = new AppSettingsStore(_repo);
         Assert.Equal(WindowDisplayMode.CompactVertical, reloadedStore.Current.DisplayMode);
         Assert.True(reloadedStore.Current.AutoPasteOnClick);
+        Assert.False(reloadedStore.Current.ShowTopmostBorder);
+        Assert.False(reloadedStore.Current.UnpinWindowsOnExit);
         Assert.Equal(320.5, reloadedStore.Current.CompactHorizontalLeft);
         Assert.Null(reloadedStore.Current.CompactVerticalLeft);
     }

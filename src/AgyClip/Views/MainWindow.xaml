@@ -39,6 +39,25 @@
 
             <controls:VerticalStripView x:Name="VerticalView"
                                         Visibility="{Binding IsCompactVerticalMode, Converter={StaticResource BoolToVis}}" />
+
+            <!-- Magnetic Drop-Target Overlay when dragging an external window onto 502Clip -->
+            <Border Background="#EBFFF3EB"
+                    BorderBrush="{StaticResource BrandOrangeBrush}"
+                    BorderThickness="2"
+                    CornerRadius="13"
+                    Panel.ZIndex="50"
+                    IsHitTestVisible="False"
+                    Visibility="{Binding IsWindowDropHoverActive, Converter={StaticResource BoolToVis}}">
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="8">
+                    <TextBlock Text="📌" FontSize="18" HorizontalAlignment="Center" Margin="0,0,0,3" />
+                    <TextBlock Text="{Binding WindowDropHintText}"
+                               Foreground="{StaticResource BrandOrangeBrush}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
         </Grid>
     </Border>
 </Window>

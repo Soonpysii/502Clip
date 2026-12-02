@@ -25,6 +25,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private BitmapImage? _activeAppIcon;
     private string _toastText = string.Empty;
     private bool _isToastVisible;
+    private int _pinnedWindowCount;
+    private bool _isWindowDropHoverActive;
+    private string _windowDropHintText = string.Empty;
     private string _footerSummary = "单击条目写入剪贴板";
 
     public ObservableCollection<ClipItemViewModel> Items { get; } = new();
@@ -239,6 +242,42 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         get => _isToastVisible;
         private set { _isToastVisible = value; OnPropertyChanged(); }
+    }
+
+    public int PinnedWindowCount
+    {
+        get => _pinnedWindowCount;
+        set
+        {
+            if (_pinnedWindowCount != value)
+            {
+                _pinnedWindowCount = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasPinnedWindows));
+                OnPropertyChanged(nameof(PinnedWindowsBadgeText));
+            }
+        }
+    }
+
+    public bool HasPinnedWindows => _pinnedWindowCount > 0;
+    public string PinnedWindowsBadgeText => $"📌 {_pinnedWindowCount}";
+
+    public bool IsWindowDropHoverActive
+    {
+        get => _isWindowDropHoverActive;
+        private set { _isWindowDropHoverActive = value; OnPropertyChanged(); }
+    }
+
+    public string WindowDropHintText
+    {
+        get => _windowDropHintText;
+        private set { _windowDropHintText = value; OnPropertyChanged(); }
+    }
+
+    public void SetWindowDropHover(bool active, string hintText)
+    {
+        WindowDropHintText = hintText;
+        IsWindowDropHoverActive = active;
     }
 
     public string FooterSummary

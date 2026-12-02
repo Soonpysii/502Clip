@@ -138,6 +138,81 @@ public sealed class ClipboardCoordinatorService
         return item;
     }
 
+    public bool WriteImageToClipboard(byte[] pngBytes, byte[]? dibBytes)
+    {
+        var formats = BuildImageFormats(pngBytes, dibBytes);
+        if (formats.Count == 0)
+            return false;
+
+        _isWritingSelf = true;
+        try
+        {
+            bool ok = Win32Clipboard.WriteFormatsToClipboard(_listenerHwnd, formats);
+            if (ok)
+            {
+                _lastSelfWriteSeq = Win32Clipboard.GetClipboardSequenceNumber();
+                _lastSelfWriteTick = Environment.TickCount64;
+            }
+            return ok;
+        }
+        finally
+        {
+            _isWritingSelf = false;
+        }
+    }
+
+    public ClipItem? SaveScreenshotToLibraryAndClipboard(
+        byte[] pngBytes,
+        byte[]? dibBytes,
+        string targetAppKey,
+        string targetProfileKey,
+        PinScope pinScope = PinScope.None)
+    {
+        var formats = BuildImageFormats(pngBytes, dibBytes);
+        if (formats.Count == 0)
+            return null;
+
+        WriteImageToClipboard(pngBytes, dibBytes);
+
+        var appKey = string.IsNullOrWhiteSpace(targetAppKey) ? AppProfile.GlobalKey : targetAppKey.ToLowerInvariant();
+        var profileKey = string.IsNullOrWhiteSpace(targetProfileKey) ? appKey : targetProfileKey.ToLowerInvariant();
+
+        var item = ClipboardCaptureProcessor.BuildClipItem(formats, appKey, profileKey, truncatedOversized: false);
+        if (item is null)
+            return null;
+
+        item.PinScope = pinScope;
+        _library.SaveCapturedItem(item, formats);
+        ItemCaptured?.Invoke(this, item);
+        return item;
+    }
+
+    private static List<ClipFormatData> BuildImageFormats(byte[] pngBytes, byte[]? dibBytes)
+    {
+        var formats = new List<ClipFormatData>();
+        if (pngBytes.Length > 0)
+        {
+            formats.Add(new ClipFormatData
+            {
+                FormatId = Win32Clipboard.RegisterClipboardFormat("PNG"),
+                FormatName = "PNG",
+                IsCustom = true,
+                RawData = pngBytes
+            });
+        }
+        if (dibBytes is { Length: > 0 })
+        {
+            formats.Add(new ClipFormatData
+            {
+                FormatId = ClipboardFormatIds.Dib,
+                FormatName = ClipboardFormatIds.ResolveStandardName(ClipboardFormatIds.Dib),
+                IsCustom = false,
+                RawData = dibBytes
+            });
+        }
+        return formats;
+    }
+
     public async Task<(bool Succeeded, bool AutoPasted)> WriteAndOptionallyPasteAsync(
         long itemId,
         bool plainTextOnly,

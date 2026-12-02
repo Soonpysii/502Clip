@@ -11,7 +11,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Top Generous Drag Grip + Compact Action Row -->
+        <!-- Top Generous Drag Grip + Compact Action Row + Pinned Badge -->
         <StackPanel Grid.Row="0" HorizontalAlignment="Center">
             <Border Width="88" Height="18"
                     Background="{StaticResource BgGripPillBrush}"
@@ -28,7 +28,7 @@
                            Margin="0,-2,0,0" />
             </Border>
 
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,6">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,5">
                 <Button Width="24" Height="24"
                         Style="{StaticResource IconButtonStyle}"
                         Click="AppSelector_Click"
@@ -57,6 +57,31 @@
                               Style="{StaticResource CompactTogglePillStyle}"
                               ToolTip="开启后：单击色块自动发送 Ctrl+V 直接粘贴；关闭则仅复制到剪贴板" />
             </StackPanel>
+
+            <Button Content="{Binding PinnedWindowsBadgeText}"
+                    Visibility="{Binding HasPinnedWindows, Converter={StaticResource BoolToVis}}"
+                    Width="88" Height="20"
+                    Margin="0,0,0,5"
+                    Background="{StaticResource BrandOrangeSoftBrush}"
+                    Foreground="{StaticResource BrandOrangeBrush}"
+                    BorderBrush="{StaticResource BrandOrangeBrush}"
+                    BorderThickness="1"
+                    FontSize="10"
+                    FontWeight="SemiBold"
+                    Cursor="Hand"
+                    ToolTip="管理已置顶外部窗口"
+                    Click="PinnedWindowsBadge_Click">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
         </StackPanel>
 
         <!-- Vertical Colorful Tiles (Max 6 Chinese chars, crisp single line) -->
@@ -115,15 +140,17 @@
                        Visibility="{Binding IsEmptyState, Converter={StaticResource BoolToVis}}" />
         </Grid>
 
-        <!-- Bottom Compact Mode Row + Vertical Resize Thumb -->
+        <!-- Bottom Compact Mode Row + Screenshot + Vertical Resize Thumb -->
         <StackPanel Grid.Row="2" HorizontalAlignment="Center" Margin="0,4,0,0">
             <Border Height="1" Width="76" Background="{StaticResource BorderDividerBrush}" Margin="0,0,0,4" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                <Button Content="▭" Width="28" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="12"
+                <Button Content="✂" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="11.5"
+                        ToolTip="快速屏幕截图 (Alt+A)" Click="Screenshot_Click" />
+                <Button Content="▭" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="11.5"
                         ToolTip="切换为横向极简条（最多6字）" Click="SwitchToHorizontal_Click" />
-                <Button Content="⤢" Width="28" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="11.5"
+                <Button Content="⤢" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="11"
                         ToolTip="展开为完整面板" Click="SwitchToStandard_Click" />
-                <Button Content="✕" Width="26" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="10"
+                <Button Content="✕" Width="20" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="9.5"
                         ToolTip="隐藏到系统托盘" Click="Hide_Click" />
             </StackPanel>
             <Thumb Height="8" Width="76" Cursor="SizeNS"

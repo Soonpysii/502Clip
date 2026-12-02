@@ -40,6 +40,16 @@
                         <CheckBox x:Name="AutoFollowCheckBox"
                                   Content="切换前台软件时自动切换该软件的专属剪贴板列表"
                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                  Margin="0,0,0,10" />
+
+                        <CheckBox x:Name="ShowTopmostBorderCheckBox"
+                                  Content="拖入窗口置顶时显示 2px 亮橙色高亮边框（类似 PowerToys Always On Top）"
+                                  Foreground="{StaticResource TextPrimaryBrush}"
+                                  Margin="0,0,0,10" />
+
+                        <CheckBox x:Name="UnpinOnExitCheckBox"
+                                  Content="退出 502Clip 时自动取消已置顶外部窗口的置顶状态"
+                                  Foreground="{StaticResource TextPrimaryBrush}"
                                   Margin="0,0,0,14" />
 
                         <Border Height="1" Background="#EBEBF0" Margin="0,0,0,14" />
@@ -132,7 +142,11 @@
                             </StackPanel>
                         </Grid>
 
-                        <TextBlock Text="快速存入当前剪贴板快捷键：Alt + S" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" Margin="0,4,0,0" />
+                        <TextBlock Text="其他全局快捷键：Alt + S 存入当前剪贴板 · Alt + A 快速屏幕截图 · Alt + T 置顶当前窗口"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   FontSize="11.5"
+                                   TextWrapping="Wrap"
+                                   Margin="0,4,0,0" />
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

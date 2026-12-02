@@ -21,6 +21,8 @@
     <Color x:Key="SuccessChipBgColor">#DCFCE7</Color>
     <Color x:Key="SuccessChipInkColor">#15803D</Color>
     <Color x:Key="WarningColor">#FF9F0A</Color>
+    <Color x:Key="BrandOrangeColor">#FF6B00</Color>
+    <Color x:Key="BrandOrangeSoftColor">#FFF3EB</Color>
     <Color x:Key="DangerColor">#FF3B30</Color>
 
     <Color x:Key="TextPrimaryColor">#1D1D1F</Color>
@@ -45,6 +47,8 @@
     <SolidColorBrush x:Key="SuccessChipBgBrush" Color="{StaticResource SuccessChipBgColor}" />
     <SolidColorBrush x:Key="SuccessChipInkBrush" Color="{StaticResource SuccessChipInkColor}" />
     <SolidColorBrush x:Key="WarningBrush" Color="{StaticResource WarningColor}" />
+    <SolidColorBrush x:Key="BrandOrangeBrush" Color="{StaticResource BrandOrangeColor}" />
+    <SolidColorBrush x:Key="BrandOrangeSoftBrush" Color="{StaticResource BrandOrangeSoftColor}" />
     <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource DangerColor}" />
 
     <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}" />

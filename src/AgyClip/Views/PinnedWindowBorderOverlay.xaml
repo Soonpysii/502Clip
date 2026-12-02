@@ -1,0 +1,17 @@
+<Window x:Class="AgyClip.Views.PinnedWindowBorderOverlay"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        IsHitTestVisible="False">
+    <Border BorderBrush="{StaticResource BrandOrangeBrush}"
+            BorderThickness="2.5"
+            CornerRadius="8"
+            Background="Transparent"
+            IsHitTestVisible="False" />
+</Window>

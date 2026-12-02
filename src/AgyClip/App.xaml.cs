@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using AgyClip.Infrastructure;
 using AgyClip.Models;
+using AgyClip.Native;
 using AgyClip.Services;
 using AgyClip.Storage;
 using AgyClip.Views;
@@ -47,8 +48,9 @@ public partial class App : System.Windows.Application
         _libraryService = new ClipLibraryService(_repository, _settingsStore);
         _foregroundTracker = new ForegroundTrackerService(_libraryService, _settingsStore);
         _clipboardCoordinator = new ClipboardCoordinatorService(_libraryService, _foregroundTracker, _settingsStore);
+        var windowPinService = new WindowPinService(new Win32TopmostWindow());
 
-        _mainWindow = new MainWindow(_libraryService, _settingsStore, _foregroundTracker, _clipboardCoordinator);
+        _mainWindow = new MainWindow(_libraryService, _settingsStore, _foregroundTracker, _clipboardCoordinator, windowPinService);
         MainWindow = _mainWindow;
 
         _trayController = new TrayIconController(
@@ -58,6 +60,8 @@ public partial class App : System.Windows.Application
             onShowOrExpand: () => Dispatcher.BeginInvoke(() => _mainWindow.ShowAndExpand()),
             onToggleShow: () => Dispatcher.BeginInvoke(() => _mainWindow.ToggleShowOrExpand()),
             onQuickSave: () => Dispatcher.BeginInvoke(() => _mainWindow.CaptureCurrentClipboardIntoActiveView()),
+            onScreenshot: () => Dispatcher.BeginInvoke(async () => await _mainWindow.StartScreenshotAsync()),
+            onUnpinAllWindows: () => Dispatcher.BeginInvoke(() => _mainWindow.UnpinAllExternalWindows()),
             onSwitchDisplayMode: mode => Dispatcher.BeginInvoke(() =>
             {
                 _mainWindow.ShowAndExpand();

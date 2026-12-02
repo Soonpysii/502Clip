@@ -1,0 +1,120 @@
+<Window x:Class="AgyClip.Views.ScreenshotOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="502Clip 截图"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        Topmost="True"
+        ShowInTaskbar="False"
+        AllowsTransparency="False"
+        Background="Black"
+        Cursor="Cross"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
+
+    <Grid x:Name="RootGrid"
+          MouseLeftButtonDown="RootGrid_MouseLeftButtonDown"
+          MouseMove="RootGrid_MouseMove"
+          MouseLeftButtonUp="RootGrid_MouseLeftButtonUp"
+          MouseRightButtonUp="RootGrid_MouseRightButtonUp">
+
+        <!-- Frozen full-virtual-screen image -->
+        <Image x:Name="DesktopImage" Stretch="Fill" SnapsToDevicePixels="True" />
+
+        <!-- Dimmed veil with crisp cutout for selected rectangle -->
+        <Path x:Name="DimOverlayPath" Fill="#6B000000" IsHitTestVisible="False">
+            <Path.Data>
+                <CombinedGeometry GeometryCombineMode="Exclude">
+                    <CombinedGeometry.Geometry1>
+                        <RectangleGeometry x:Name="FullScreenGeo" />
+                    </CombinedGeometry.Geometry1>
+                    <CombinedGeometry.Geometry2>
+                        <RectangleGeometry x:Name="SelectionCutoutGeo" Rect="0,0,0,0" />
+                    </CombinedGeometry.Geometry2>
+                </CombinedGeometry>
+            </Path.Data>
+        </Path>
+
+        <!-- Canvas for selection frame, live size pill, hint banner, and floating action bar -->
+        <Canvas x:Name="OverlayCanvas">
+            <!-- Initial top-center hint pill (hidden once user starts dragging) -->
+            <Border x:Name="InitialHintPill"
+                    Background="#CC1D1D1F"
+                    CornerRadius="14"
+                    Padding="14,6"
+                    IsHitTestVisible="False">
+                <TextBlock Text="按住左键拖拽框选截图区域 · 右键或 Esc 取消"
+                           Foreground="#FFFFFF"
+                           FontSize="12.5"
+                           FontWeight="Medium" />
+            </Border>
+
+            <!-- Selection border frame -->
+            <Border x:Name="SelectionBorder"
+                    BorderBrush="{StaticResource BrandOrangeBrush}"
+                    BorderThickness="2"
+                    Background="Transparent"
+                    Visibility="Collapsed"
+                    IsHitTestVisible="False">
+                <Border BorderBrush="#FFFFFF" BorderThickness="1" />
+            </Border>
+
+            <!-- Live pixel dimensions badge -->
+            <Border x:Name="SizeBadge"
+                    Background="#E61D1D1F"
+                    CornerRadius="6"
+                    Padding="8,3"
+                    Visibility="Collapsed"
+                    IsHitTestVisible="False">
+                <TextBlock x:Name="SizeBadgeText"
+                           Foreground="#FFFFFF"
+                           FontSize="11.5"
+                           FontFamily="Consolas, Segoe UI" />
+            </Border>
+
+            <!-- Apple-style Floating Action Toolbar shown below selection on mouse-up -->
+            <Border x:Name="ActionToolbar"
+                    Background="#F7F7F8"
+                    BorderBrush="#D1D1D6"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="6,5"
+                    Visibility="Collapsed"
+                    Cursor="Arrow">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.28" Color="Black" />
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="复制"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Padding="12,5"
+                            FontSize="12"
+                            Margin="0,0,5,0"
+                            ToolTip="复制到系统剪贴板 (Enter / 双击选区)"
+                            Click="CopyButton_Click" />
+                    <Button Content="存入 502Clip"
+                            Background="{StaticResource BrandOrangeBrush}"
+                            Foreground="#FFFFFF"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Padding="11,5"
+                            FontSize="12"
+                            Margin="0,0,5,0"
+                            ToolTip="复制到剪贴板并存入当前软件的 502Clip 列表"
+                            Click="SaveToClipButton_Click" />
+                    <Button Content="保存 PNG"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Padding="10,5"
+                            FontSize="12"
+                            Margin="0,0,5,0"
+                            ToolTip="另存为本地 PNG 图片文件"
+                            Click="SavePngButton_Click" />
+                    <Button Content="取消"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Padding="10,5"
+                            FontSize="12"
+                            ToolTip="取消截图 (Esc / 右键)"
+                            Click="CancelButton_Click" />
+                </StackPanel>
+            </Border>
+        </Canvas>
+    </Grid>
+</Window>

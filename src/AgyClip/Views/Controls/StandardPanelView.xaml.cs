@@ -18,6 +18,8 @@ public partial class StandardPanelView : UserControl
     public event EventHandler? SettingsClicked;
     public event EventHandler? HideClicked;
     public event EventHandler? CaptureClipboardClicked;
+    public event EventHandler? ScreenshotClicked;
+    public event EventHandler<UIElement>? PinnedWindowsBadgeClicked;
     public event EventHandler? NewSnippetClicked;
     public event EventHandler<bool>? SearchFocusChanged;
     public event EventHandler<ClipContentType?>? TypeFilterChanged;
@@ -47,6 +49,8 @@ public partial class StandardPanelView : UserControl
     private void Settings_Click(object sender, RoutedEventArgs e) => SettingsClicked?.Invoke(this, EventArgs.Empty);
     private void Hide_Click(object sender, RoutedEventArgs e) => HideClicked?.Invoke(this, EventArgs.Empty);
     private void Capture_Click(object sender, RoutedEventArgs e) => CaptureClipboardClicked?.Invoke(this, EventArgs.Empty);
+    private void Screenshot_Click(object sender, RoutedEventArgs e) => ScreenshotClicked?.Invoke(this, EventArgs.Empty);
+    private void PinnedWindowsBadge_Click(object sender, RoutedEventArgs e) => PinnedWindowsBadgeClicked?.Invoke(this, (UIElement)sender);
     private void NewSnippet_Click(object sender, RoutedEventArgs e) => NewSnippetClicked?.Invoke(this, EventArgs.Empty);
     private void Resize_DragDelta(object sender, DragDeltaEventArgs e) => ResizeDelta?.Invoke(this, (e.HorizontalChange, e.VerticalChange));
     private void Resize_DragCompleted(object sender, DragCompletedEventArgs e) => ResizeCompleted?.Invoke(this, EventArgs.Empty);

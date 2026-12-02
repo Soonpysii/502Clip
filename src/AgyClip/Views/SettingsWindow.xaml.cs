@@ -34,6 +34,8 @@ public partial class SettingsWindow : Window
         SelectComboByTag(DockEdgeComboBox, settings.DefaultDockEdge.ToString());
         AutoHideCheckBox.IsChecked = settings.AutoHideWhenDocked;
         AutoFollowCheckBox.IsChecked = settings.AutoFollowForegroundApp;
+        ShowTopmostBorderCheckBox.IsChecked = settings.ShowTopmostBorder;
+        UnpinOnExitCheckBox.IsChecked = settings.UnpinWindowsOnExit;
         CollapseDelayBox.Text = settings.CollapseDelayMs.ToString();
         OpacitySlider.Value = Math.Clamp(settings.WindowOpacity, 0.60, 1.0);
         OpacityValueText.Text = $"{(int)Math.Round(OpacitySlider.Value * 100)}%";
@@ -110,6 +112,8 @@ public partial class SettingsWindow : Window
             s.AutoCaptureClipboard = AutoCaptureCheckBox.IsChecked == true;
             s.AutoHideWhenDocked = AutoHideCheckBox.IsChecked == true;
             s.AutoFollowForegroundApp = AutoFollowCheckBox.IsChecked == true;
+            s.ShowTopmostBorder = ShowTopmostBorderCheckBox.IsChecked == true;
+            s.UnpinWindowsOnExit = UnpinOnExitCheckBox.IsChecked == true;
 
             if (int.TryParse(CollapseDelayBox.Text.Trim(), out int delay) && delay >= 80 && delay <= 5000)
                 s.CollapseDelayMs = delay;

@@ -23,6 +23,8 @@ public sealed class TrayIconController : IDisposable
         Action onShowOrExpand,
         Action onToggleShow,
         Action onQuickSave,
+        Action onScreenshot,
+        Action onUnpinAllWindows,
         Action<WindowDisplayMode> onSwitchDisplayMode,
         Action<bool> onToggleAutoCapture,
         Action<bool> onToggleAutoPaste,
@@ -39,6 +41,14 @@ public sealed class TrayIconController : IDisposable
         var saveNowItem = new Forms.ToolStripMenuItem("存入当前剪贴板 (Alt+S)");
         saveNowItem.Click += (_, _) => onQuickSave();
         menu.Items.Add(saveNowItem);
+
+        var shotItem = new Forms.ToolStripMenuItem("快速屏幕截图 (Alt+A)");
+        shotItem.Click += (_, _) => onScreenshot();
+        menu.Items.Add(shotItem);
+
+        var unpinAllItem = new Forms.ToolStripMenuItem("取消全部置顶窗口");
+        unpinAllItem.Click += (_, _) => onUnpinAllWindows();
+        menu.Items.Add(unpinAllItem);
 
         var modeMenu = new Forms.ToolStripMenuItem("切换窗口形态");
         var stdMode = new Forms.ToolStripMenuItem("完整面板模式");

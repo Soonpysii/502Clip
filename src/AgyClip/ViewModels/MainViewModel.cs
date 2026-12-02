@@ -138,8 +138,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public string AutoFollowIcon => _isAutoFollowEnabled ? "⇄" : "⊘";
     public string AutoFollowTooltip => _isAutoFollowEnabled
-        ? "正在自动跟随前台软件（点击锁定当前软件视图）"
-        : "已锁定当前软件视图（点击恢复随软件自动切换）";
+        ? "自动跟随前台软件"
+        : "已锁定当前软件";
 
     public bool IsAutoCaptureEnabled
     {
@@ -200,8 +200,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public string LockExpandIcon => _isLockedExpanded ? "■" : "◧";
     public string LockExpandTooltip => _isLockedExpanded
-        ? "已锁定常驻展开（点击恢复贴边自动收缩）"
-        : "贴边自动收缩中（点击锁定保持展开）";
+        ? "常驻展开"
+        : "贴边自动收缩";
 
     public string ActiveAppKey => _activeAppKey;
     public string ActiveProfileKey => _activeProfileKey;

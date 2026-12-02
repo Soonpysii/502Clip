@@ -74,8 +74,8 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
 
     public string PinTooltip => Model.PinScope switch
     {
-        PinScope.GlobalPinned => "已置顶到全局通用（点击取消置顶）",
-        PinScope.AppPinned => "已置顶到当前软件（点击取消置顶）",
+        PinScope.GlobalPinned => "取消全局置顶",
+        PinScope.AppPinned => "取消软件置顶",
         _ => "置顶到当前软件顶部"
     };
 

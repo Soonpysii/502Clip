@@ -39,7 +39,7 @@
                     Margin="2,0,4,0"
                     Padding="0"
                     Style="{StaticResource PrimaryButtonStyle}"
-                    ToolTip="存入当前剪贴板内容 (Alt+S)"
+                    ToolTip="存入剪贴板  Alt+S"
                     Click="Capture_Click">
                 <Path Data="{StaticResource IconPlusGeo}"
                       Width="11" Height="11"
@@ -55,7 +55,7 @@
                           Margin="0,0,4,0"
                           IsChecked="{Binding IsAutoPasteEnabled, Mode=TwoWay}"
                           Style="{StaticResource CompactTogglePillStyle}"
-                          ToolTip="点击直贴开关：开启后单击色块自动发送 Ctrl+V 直接粘贴；关闭则仅复制到剪贴板">
+                          ToolTip="点击直贴">
                 <Path Data="{StaticResource IconAutoPasteGeo}"
                       Width="12.5" Height="12.5"
                       Stretch="Uniform"
@@ -65,7 +65,7 @@
             <Button Width="26" Height="26"
                     Margin="0,0,4,0"
                     Style="{StaticResource IconButtonStyle}"
-                    ToolTip="快速屏幕截图 (Alt+A)"
+                    ToolTip="屏幕截图  Alt+A"
                     Click="Screenshot_Click">
                 <Path Data="{StaticResource IconScissorsGeo}"
                       Width="13.5" Height="13.5"
@@ -82,7 +82,7 @@
                     Padding="6,2"
                     Margin="0,0,5,0"
                     FontSize="10"
-                    ToolTip="点击直接取消置顶窗口"
+                    ToolTip="取消窗口置顶"
                     Click="PinnedWindowsBadge_Click" />
         </StackPanel>
 
@@ -140,7 +140,7 @@
                 </ItemsControl>
             </ScrollViewer>
 
-            <TextBlock Text="点 ＋ 存入剪贴板，单击色块即复制"
+            <TextBlock Text="点 ＋ 存入剪贴板"
                        Foreground="{StaticResource TextMutedBrush}"
                        FontSize="11.5"
                        VerticalAlignment="Center"
@@ -153,17 +153,17 @@
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
             <Border Width="1" Height="18" Background="{StaticResource BorderDividerBrush}" Margin="2,0,4,0" />
             <Button Width="24" Height="24" Style="{StaticResource IconButtonStyle}"
-                    ToolTip="切换为纵向极简条（最多6字）" Click="SwitchToVertical_Click">
+                    ToolTip="纵向工具条" Click="SwitchToVertical_Click">
                 <Path Data="{StaticResource IconVerticalModeGeo}" Width="12.5" Height="12.5" Stretch="Uniform"
                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" />
             </Button>
             <Button Width="24" Height="24" Style="{StaticResource IconButtonStyle}"
-                    ToolTip="展开为完整面板" Click="SwitchToStandard_Click">
+                    ToolTip="完整面板" Click="SwitchToStandard_Click">
                 <Path Data="{StaticResource IconExpandModeGeo}" Width="12.5" Height="12.5" Stretch="Uniform"
                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" />
             </Button>
             <Button Width="22" Height="24" Style="{StaticResource IconButtonStyle}"
-                    ToolTip="隐藏到系统托盘" Click="Hide_Click">
+                    ToolTip="隐藏到托盘" Click="Hide_Click">
                 <Path Data="{StaticResource IconCloseGeo}" Width="9.5" Height="9.5" Stretch="Uniform"
                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6"
                       StrokeStartLineCap="Round" StrokeEndLineCap="Round" />

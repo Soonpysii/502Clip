@@ -176,11 +176,11 @@ public sealed class ScreenshotController
                 if (dialog.ShowDialog() == true)
                 {
                     File.WriteAllBytes(dialog.FileName, cropped.PngBytes);
-                    _showToast("截图已保存为 PNG（并已复制）✓");
+                    _showToast("已保存 PNG ✓");
                 }
                 else if (alreadyCopiedToClipboard)
                 {
-                    _showToast($"截图已复制到剪贴板 ({cropped.Width}×{cropped.Height}) ✓");
+                    _showToast($"截图已复制 {cropped.Width}×{cropped.Height} ✓");
                 }
                 break;
         }

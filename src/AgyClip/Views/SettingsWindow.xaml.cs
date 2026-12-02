@@ -76,7 +76,7 @@ public partial class SettingsWindow : Window
     {
         DbPathText.Text = _library.DatabasePath;
         var (total, pinned, bytes) = _library.GetStats();
-        DbStatsText.Text = $"总计 {total} 条记录（其中固定片段 {pinned} 条） · 当前单文件大小 {ClipContentHelper.FormatBytes(bytes)}";
+        DbStatsText.Text = $"{total} 条记录 · 置顶 {pinned} 条 · {ClipContentHelper.FormatBytes(bytes)}";
     }
 
     private static void SelectComboByTag(System.Windows.Controls.ComboBox combo, string tag)
@@ -253,8 +253,8 @@ public partial class SettingsWindow : Window
     {
         var confirm = System.Windows.MessageBox.Show(
             this,
-            "确定清空所有未固定的历史记录吗？（已固定到软件或全局的常用片段将会保留）",
-            "确认清空历史",
+            "确定清空所有未置顶的历史记录吗？已置顶片段将保留。",
+            "清空历史",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes) return;

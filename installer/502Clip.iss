@@ -40,7 +40,7 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Default.isl"
 SetupAppTitle=502Clip 安装程序
 SetupWindowTitle=安装 — 502Clip {#MyAppVersion}
 WelcomeLabel1=欢迎安装 [name]
-WelcomeLabel2=本向导将在您的电脑上安装 [name/ver]（内置 .NET 运行时，无需额外环境依赖）。%n%n核心特性：%n• 按软件自动切换全格式剪贴板，支持点击直贴%n• 一键隐藏快速截图（Alt+A），选区默认复制并可调大小%n• 外部窗口拖入即置顶小窗（PowerToys 风格）
+WelcomeLabel2=本向导将在您的电脑上安装 [name/ver]。%n%n• 按软件自动切换剪贴板，支持点击直贴%n• 快速屏幕截图与选区缩放%n• 外部窗口拖入即置顶
 ClickNext=单击“下一步”继续，或单击“取消”退出安装程序。
 ButtonNext=下一步(&N) >
 ButtonBack=< 上一步(&B)
@@ -67,9 +67,9 @@ ClickFinish=单击“完成”退出安装向导。
 ExitSetupMessage=安装尚未完成。如果现在退出，将不会安装此程序。%n%n您确定要退出安装吗？
 UninstallAppTitle=卸载 502Clip
 UninstallAppFullTitle=卸载 502Clip
-ConfirmUninstall=确定要从您的电脑上完全移除 %1 及其组件吗？（您的剪贴板数据库 502clip.db 将会被保留）
-UninstalledAll=%1 已成功从您的电脑移除。
-UninstalledMost=%1 卸载完成。%n%n部分用户数据（如 502clip.db）保留在安装目录中，可按需手动清理。
+ConfirmUninstall=确定要从电脑上移除 %1 吗？用户剪贴板数据将被保留。
+UninstalledAll=%1 已成功移除。
+UninstalledMost=%1 已卸载完成，用户数据保留在安装目录中。
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; GroupDescription: "快捷方式与启动选项:"

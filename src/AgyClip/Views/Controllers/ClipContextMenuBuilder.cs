@@ -27,21 +27,21 @@ public static class ClipContextMenuBuilder
 
         var autoItem = new MenuItem
         {
-            Header = viewModel.IsAutoFollowEnabled ? "✓ 自动跟随当前前台软件" : "恢复自动跟随当前前台软件"
+            Header = viewModel.IsAutoFollowEnabled ? "✓ 自动跟随前台软件" : "自动跟随前台软件"
         };
         autoItem.Click += (_, _) => onEnableAutoFollow();
         menu.Items.Add(autoItem);
 
         var globalViewItem = new MenuItem
         {
-            Header = viewModel.ScopeMode == ViewScopeMode.GlobalSnippets ? "✓ 查看：全局通用片段" : "切换到：全局通用片段"
+            Header = viewModel.ScopeMode == ViewScopeMode.GlobalSnippets ? "✓ 全局通用" : "全局通用"
         };
         globalViewItem.Click += (_, _) => onSelectScope(ViewScopeMode.GlobalSnippets);
         menu.Items.Add(globalViewItem);
 
         var allViewItem = new MenuItem
         {
-            Header = viewModel.ScopeMode == ViewScopeMode.AllHistory ? "✓ 查看：全部软件记录" : "切换到：全部软件记录"
+            Header = viewModel.ScopeMode == ViewScopeMode.AllHistory ? "✓ 全部记录" : "全部记录"
         };
         allViewItem.Click += (_, _) => onSelectScope(ViewScopeMode.AllHistory);
         menu.Items.Add(allViewItem);
@@ -52,7 +52,7 @@ public static class ClipContextMenuBuilder
         {
             var capturedApp = app;
             var label = string.Equals(capturedApp.ProfileKey, capturedApp.AppKey, StringComparison.OrdinalIgnoreCase)
-                ? $"{capturedApp.DisplayName} ({capturedApp.AppKey})"
+                ? capturedApp.DisplayName
                 : $"{capturedApp.DisplayName} · {capturedApp.ProfileKey}";
 
             var item = new MenuItem { Header = label };
@@ -78,28 +78,28 @@ public static class ClipContextMenuBuilder
         menu.Opened += (_, _) => onOpenStateChanged(true);
         menu.Closed += (_, _) => onOpenStateChanged(false);
 
-        var copyAll = new MenuItem { Header = "写入剪贴板（完整原格式）" };
+        var copyAll = new MenuItem { Header = "复制原格式" };
         copyAll.Click += (_, _) => onCopy(vm, false);
         menu.Items.Add(copyAll);
 
         if (vm.HasPlainText)
         {
-            var copyPlain = new MenuItem { Header = "仅以纯文本写入剪贴板" };
+            var copyPlain = new MenuItem { Header = "复制纯文本" };
             copyPlain.Click += (_, _) => onCopy(vm, true);
             menu.Items.Add(copyPlain);
         }
 
         menu.Items.Add(new Separator());
 
-        var pinApp = new MenuItem { Header = vm.PinScope == PinScope.AppPinned ? "取消当前软件置顶" : "置顶到当前软件" };
+        var pinApp = new MenuItem { Header = vm.PinScope == PinScope.AppPinned ? "取消软件置顶" : "置顶到当前软件" };
         pinApp.Click += (_, _) => onSetPinScope(vm, vm.PinScope == PinScope.AppPinned ? PinScope.None : PinScope.AppPinned);
         menu.Items.Add(pinApp);
 
-        var pinGlobal = new MenuItem { Header = vm.PinScope == PinScope.GlobalPinned ? "取消全局通用置顶" : "存入全局通用片段" };
+        var pinGlobal = new MenuItem { Header = vm.PinScope == PinScope.GlobalPinned ? "取消全局置顶" : "存入全局通用" };
         pinGlobal.Click += (_, _) => onSetPinScope(vm, vm.PinScope == PinScope.GlobalPinned ? PinScope.None : PinScope.GlobalPinned);
         menu.Items.Add(pinGlobal);
 
-        var editItem = new MenuItem { Header = "编辑短标题 / 备注 / 内容..." };
+        var editItem = new MenuItem { Header = "编辑..." };
         editItem.Click += (_, _) => onEdit(vm);
         menu.Items.Add(editItem);
 
@@ -110,11 +110,11 @@ public static class ClipContextMenuBuilder
             .ToList();
         if (otherApps.Count > 0)
         {
-            var copyToMenu = new MenuItem { Header = "复制到其他软件分组" };
+            var copyToMenu = new MenuItem { Header = "复制到" };
             foreach (var app in otherApps)
             {
                 var target = app;
-                var sub = new MenuItem { Header = $"{target.DisplayName} ({target.AppKey})" };
+                var sub = new MenuItem { Header = target.DisplayName };
                 sub.Click += (_, _) => onCopyToApp(vm, target);
                 copyToMenu.Items.Add(sub);
             }
@@ -123,7 +123,7 @@ public static class ClipContextMenuBuilder
 
         menu.Items.Add(new Separator());
 
-        var delItem = new MenuItem { Header = "删除此条目" };
+        var delItem = new MenuItem { Header = "删除" };
         delItem.Click += (_, _) => onDelete(vm);
         menu.Items.Add(delItem);
 

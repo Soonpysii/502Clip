@@ -34,35 +34,35 @@ public sealed class TrayIconController : IDisposable
         _trayIcon = LoadAppIcon();
         var menu = new Forms.ContextMenuStrip();
 
-        var toggleItem = new Forms.ToolStripMenuItem("展开 / 收起浮窗 (Alt+V)");
+        var toggleItem = new Forms.ToolStripMenuItem("显示 / 隐藏") { ShortcutKeyDisplayString = "Alt+V" };
         toggleItem.Click += (_, _) => onToggleShow();
         menu.Items.Add(toggleItem);
 
-        var saveNowItem = new Forms.ToolStripMenuItem("存入当前剪贴板 (Alt+S)");
+        var saveNowItem = new Forms.ToolStripMenuItem("存入剪贴板") { ShortcutKeyDisplayString = "Alt+S" };
         saveNowItem.Click += (_, _) => onQuickSave();
         menu.Items.Add(saveNowItem);
 
-        var shotItem = new Forms.ToolStripMenuItem("快速屏幕截图 (Alt+A)");
+        var shotItem = new Forms.ToolStripMenuItem("屏幕截图") { ShortcutKeyDisplayString = "Alt+A" };
         shotItem.Click += (_, _) => onScreenshot();
         menu.Items.Add(shotItem);
 
-        var unpinAllItem = new Forms.ToolStripMenuItem("取消全部置顶窗口");
+        var unpinAllItem = new Forms.ToolStripMenuItem("取消窗口置顶");
         unpinAllItem.Click += (_, _) => onUnpinAllWindows();
         menu.Items.Add(unpinAllItem);
 
-        var modeMenu = new Forms.ToolStripMenuItem("切换窗口形态");
-        var stdMode = new Forms.ToolStripMenuItem("完整面板模式");
+        var modeMenu = new Forms.ToolStripMenuItem("窗口形态");
+        var stdMode = new Forms.ToolStripMenuItem("完整面板");
         stdMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.Standard);
-        var hMode = new Forms.ToolStripMenuItem("极简横向长条（最多 6 字）");
+        var hMode = new Forms.ToolStripMenuItem("横向工具条");
         hMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.CompactHorizontal);
-        var vMode = new Forms.ToolStripMenuItem("极简纵向长条（最多 6 字）");
+        var vMode = new Forms.ToolStripMenuItem("纵向工具条");
         vMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.CompactVertical);
         modeMenu.DropDownItems.Add(stdMode);
         modeMenu.DropDownItems.Add(hMode);
         modeMenu.DropDownItems.Add(vMode);
         menu.Items.Add(modeMenu);
 
-        _autoPasteItem = new Forms.ToolStripMenuItem("点击直接粘贴 (自动 Ctrl+V)")
+        _autoPasteItem = new Forms.ToolStripMenuItem("点击直贴")
         {
             CheckOnClick = true,
             Checked = initialAutoPaste
@@ -70,7 +70,7 @@ public sealed class TrayIconController : IDisposable
         _autoPasteItem.Click += (_, _) => onToggleAutoPaste(_autoPasteItem.Checked);
         menu.Items.Add(_autoPasteItem);
 
-        _autoCaptureItem = new Forms.ToolStripMenuItem("自动记录每次 Ctrl+C")
+        _autoCaptureItem = new Forms.ToolStripMenuItem("自动监听剪贴板")
         {
             CheckOnClick = true,
             Checked = initialAutoCapture
@@ -80,11 +80,11 @@ public sealed class TrayIconController : IDisposable
 
         menu.Items.Add(new Forms.ToolStripSeparator());
 
-        var settingsItem = new Forms.ToolStripMenuItem("偏好设置与单文件备份...");
+        var settingsItem = new Forms.ToolStripMenuItem("偏好设置...");
         settingsItem.Click += (_, _) => onOpenSettings();
         menu.Items.Add(settingsItem);
 
-        var openFolderItem = new Forms.ToolStripMenuItem("打开数据文件位置");
+        var openFolderItem = new Forms.ToolStripMenuItem("打开数据目录");
         openFolderItem.Click += (_, _) =>
         {
             var dbPath = getDatabasePath();
@@ -102,14 +102,14 @@ public sealed class TrayIconController : IDisposable
 
         menu.Items.Add(new Forms.ToolStripSeparator());
 
-        var exitItem = new Forms.ToolStripMenuItem("退出 502Clip");
+        var exitItem = new Forms.ToolStripMenuItem("退出");
         exitItem.Click += (_, _) => onExit();
         menu.Items.Add(exitItem);
 
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = _trayIcon,
-            Text = "502Clip — 按应用自动切换的全格式剪贴板",
+            Text = "502Clip",
             Visible = true,
             ContextMenuStrip = menu
         };

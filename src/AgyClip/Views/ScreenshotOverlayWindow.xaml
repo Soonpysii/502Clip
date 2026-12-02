@@ -110,7 +110,7 @@
                 </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse Width="7" Height="7" Fill="{StaticResource BrandOrangeBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
-                    <TextBlock Text="拖拽框选即复制 · 可拖边角缩放 · 右键或 Esc 关闭"
+                    <TextBlock Text="拖拽框选区域 · Esc 关闭"
                                Foreground="#FFFFFF"
                                FontSize="12"
                                FontWeight="Medium"
@@ -178,7 +178,7 @@
                             Padding="12,0"
                             FontSize="12"
                             Margin="0,0,5,0"
-                            ToolTip="将截图存入当前软件的 502Clip 列表（已同时复制到剪贴板）"
+                            ToolTip="存入 502Clip"
                             Click="SaveToClipButton_Click" />
                     <Button Content="保存 PNG"
                             Style="{StaticResource SecondaryButtonStyle}"
@@ -187,7 +187,7 @@
                             Padding="12,0"
                             FontSize="12"
                             Margin="0,0,5,0"
-                            ToolTip="另存为本地 PNG 图片文件"
+                            ToolTip="另存为 PNG"
                             Click="SavePngButton_Click" />
                     <Button Content="关闭"
                             Style="{StaticResource PrimaryButtonStyle}"
@@ -195,7 +195,7 @@
                             MinHeight="30"
                             Padding="14,0"
                             FontSize="12"
-                            ToolTip="关闭截图窗口（选区已默认复制到剪贴板 · Enter / 双击 / Esc）"
+                            ToolTip="关闭  Esc"
                             Click="CloseButton_Click" />
                 </StackPanel>
             </Border>

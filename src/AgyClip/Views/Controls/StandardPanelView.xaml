@@ -28,7 +28,7 @@
                     Padding="8,4"
                     Cursor="Hand"
                     Click="AppSelector_Click"
-                    ToolTip="当前跟随软件（点击可切换查看其他软件的剪贴板）">
+                    ToolTip="切换软件">
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Bd"
@@ -69,15 +69,15 @@
                         Visibility="{Binding HasPinnedWindows, Converter={StaticResource BoolToVis}}"
                         Style="{StaticResource PinnedBadgeButtonStyle}"
                         Margin="0,0,4,0"
-                        ToolTip="点击直接取消置顶窗口"
+                        ToolTip="取消窗口置顶"
                         Click="PinnedWindowsBadge_Click" />
                 <Button Style="{StaticResource IconButtonStyle}"
-                        ToolTip="切换到极简横向长条模式（最多6字彩色块）" Click="SwitchToHorizontal_Click">
+                        ToolTip="横向工具条" Click="SwitchToHorizontal_Click">
                     <Path Data="{StaticResource IconHorizontalModeGeo}" Width="13" Height="13" Stretch="Uniform"
                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" />
                 </Button>
                 <Button Style="{StaticResource IconButtonStyle}"
-                        ToolTip="切换到极简纵向长条模式（最多6字彩色块）" Click="SwitchToVertical_Click">
+                        ToolTip="纵向工具条" Click="SwitchToVertical_Click">
                     <Path Data="{StaticResource IconVerticalModeGeo}" Width="13" Height="13" Stretch="Uniform"
                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" />
                 </Button>
@@ -86,13 +86,13 @@
                 <Button Content="{Binding LockExpandIcon}" Style="{StaticResource IconButtonStyle}" FontSize="11"
                         ToolTip="{Binding LockExpandTooltip}" Click="ToggleLockExpand_Click" />
                 <Button Style="{StaticResource IconButtonStyle}"
-                        ToolTip="偏好设置 / 单文件备份" Click="Settings_Click">
+                        ToolTip="偏好设置" Click="Settings_Click">
                     <Path Data="{StaticResource IconSettingsGeo}" Width="14" Height="14" Stretch="Uniform"
                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3"
                           StrokeLineJoin="Round" />
                 </Button>
                 <Button Style="{StaticResource IconButtonStyle}"
-                        ToolTip="隐藏到系统托盘（按 Alt+V 或点托盘恢复）" Click="Hide_Click">
+                        ToolTip="隐藏到托盘" Click="Hide_Click">
                     <Path Data="{StaticResource IconCloseGeo}" Width="9.5" Height="9.5" Stretch="Uniform"
                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6"
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
@@ -100,7 +100,7 @@
             </StackPanel>
         </Grid>
 
-        <!-- Row 1: Manual-First Action Bar (Capture Clipboard + Screenshot + New Snippet) -->
+        <!-- Row 1: Action Bar -->
         <Grid Grid.Row="1" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -114,7 +114,7 @@
                     Content="{Binding SaveButtonLabel}"
                     Style="{StaticResource PrimaryButtonStyle}"
                     Height="34"
-                    ToolTip="将当前系统剪贴板里的内容（文字/代码/图片/文件/任意格式）手动存入此列表（快捷键 Alt+S）"
+                    ToolTip="存入剪贴板  Alt+S"
                     Click="Capture_Click" />
 
             <Button Grid.Column="2"
@@ -122,7 +122,7 @@
                     Width="35"
                     Height="34"
                     Padding="0"
-                    ToolTip="快速屏幕截图（零黑闪自动隐藏，截完丝滑恢复 · 快捷键 Alt+A）"
+                    ToolTip="屏幕截图  Alt+A"
                     Click="Screenshot_Click">
                 <Path Data="{StaticResource IconScissorsGeo}" Width="14.5" Height="14.5" Stretch="Uniform"
                       Stroke="{StaticResource TextPrimaryBrush}" StrokeThickness="1.5"
@@ -134,7 +134,7 @@
                     Width="35"
                     Height="34"
                     Padding="0"
-                    ToolTip="手动编写并新建一条文本/代码片段"
+                    ToolTip="新建片段"
                     Click="NewSnippet_Click">
                 <Path Data="{StaticResource IconEditGeo}" Width="13.5" Height="13.5" Stretch="Uniform"
                       Stroke="{StaticResource TextPrimaryBrush}" StrokeThickness="1.45"
@@ -161,7 +161,7 @@
                          PreviewMouseLeftButtonDown="SearchTextBox_PreviewMouseLeftButtonDown"
                          LostKeyboardFocus="SearchTextBox_LostKeyboardFocus"
                          KeyDown="SearchTextBox_KeyDown" />
-                <TextBlock Text="搜索标题、代码、备注或软件名"
+                <TextBlock Text="搜索"
                            Foreground="{StaticResource TextMutedBrush}"
                            FontSize="12"
                            IsHitTestVisible="False"
@@ -208,7 +208,7 @@
                           FontSize="11"
                           Foreground="{StaticResource TextSecondaryBrush}"
                           Cursor="Hand"
-                          ToolTip="勾选后：单击条目将写入剪贴板并自动发送 Ctrl+V 直接粘贴到当前光标；取消则仅复制到剪贴板" />
+                          ToolTip="单击条目后自动粘贴" />
             </DockPanel>
         </StackPanel>
 
@@ -329,8 +329,8 @@
 
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24"
                         Visibility="{Binding IsEmptyState, Converter={StaticResource BoolToVis}}">
-                <TextBlock Text="暂无已保存内容" Foreground="{StaticResource TextPrimaryBrush}" FontWeight="SemiBold" FontSize="13.5" HorizontalAlignment="Center" Margin="0,0,0,6" />
-                <TextBlock Text="复制任意文字、代码、图片或文件后，点击「＋ 存入当前剪贴板」（或按 Alt+S）即可收录。"
+                <TextBlock Text="暂无内容" Foreground="{StaticResource TextPrimaryBrush}" FontWeight="SemiBold" FontSize="13.5" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                <TextBlock Text="点击「＋」或按 Alt+S 存入剪贴板"
                            Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" LineHeight="18" TextAlignment="Center" TextWrapping="Wrap" />
             </StackPanel>
 

@@ -139,10 +139,14 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
     }
 
     /// <summary>
-    /// Moves a newly pinned floating window cleanly below 502Clip (preserving its original size)
-    /// so the two windows never overlap. Falls back above 502Clip if near the bottom of the screen.
+    /// Moves a dropped window cleanly away from 502Clip in the most suitable visible direction
+    /// (Below / Above / Left / Right) without altering its size or Z-order.
     /// </summary>
-    public static void PositionWindowBelowHost(IntPtr targetHwnd, IntPtr hostHwnd, int gapPx = 0)
+    public static void PositionWindowAvoidingHost(
+        IntPtr targetHwnd,
+        IntPtr hostHwnd,
+        int hostOuterShadowPx = 12,
+        int gapPx = 10)
     {
         if (targetHwnd == IntPtr.Zero || hostHwnd == IntPtr.Zero || !IsWindow(targetHwnd) || !IsWindow(hostHwnd))
             return;
@@ -154,33 +158,37 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
             return;
         }
 
-        int invisibleTopMargin = targetVis.Top - targetRaw.Top;
+        // Inset 502Clip's transparent outer shadow padding to get its true visible shell bounds
+        int inset = Math.Max(0, Math.Min(hostOuterShadowPx, Math.Min(hostRect.Width / 4, hostRect.Height / 4)));
+        var hostShell = new AgyClip.Services.ScreenRect(
+            hostRect.Left + inset,
+            hostRect.Top + inset,
+            hostRect.Right - inset,
+            hostRect.Bottom - inset);
+
+        var targetScreenRect = new AgyClip.Services.ScreenRect(
+            targetVis.Left,
+            targetVis.Top,
+            targetVis.Right,
+            targetVis.Bottom);
+
         var hostCenter = new System.Drawing.Point(
-            hostRect.Left + hostRect.Width / 2,
-            hostRect.Top + hostRect.Height / 2);
-        var workArea = System.Windows.Forms.Screen.FromPoint(hostCenter).WorkingArea;
+            hostShell.Left + hostShell.Width / 2,
+            hostShell.Top + hostShell.Height / 2);
+        var wa = System.Windows.Forms.Screen.FromPoint(hostCenter).WorkingArea;
+        var workArea = new AgyClip.Services.ScreenRect(wa.Left, wa.Top, wa.Right, wa.Bottom);
 
-        int desiredVisualTop = hostRect.Bottom + gapPx;
-        if (desiredVisualTop + 120 > workArea.Bottom)
-        {
-            // 502Clip is near the bottom edge of the screen; place pinned window cleanly above it instead
-            desiredVisualTop = Math.Max(workArea.Top + 4, hostRect.Top - targetVis.Height - gapPx);
-        }
+        var (desiredVisLeft, desiredVisTop) = AgyClip.Services.WindowPlacementPlanner.ComputeNonOverlappingPosition(
+            hostShell, targetScreenRect, workArea, gapPx);
 
-        int newRawTop = desiredVisualTop - invisibleTopMargin;
-        int newRawLeft = targetRaw.Left;
-
-        // Keep at least 120px of the pinned window horizontally inside the monitor work area
-        if (newRawLeft > workArea.Right - 120)
-            newRawLeft = workArea.Right - Math.Min(targetRaw.Width, workArea.Width);
-        if (newRawLeft + targetRaw.Width < workArea.Left + 120)
-            newRawLeft = workArea.Left;
+        int invisibleLeftMargin = targetVis.Left - targetRaw.Left;
+        int invisibleTopMargin = targetVis.Top - targetRaw.Top;
 
         SetWindowPos(
             targetHwnd,
             IntPtr.Zero,
-            newRawLeft,
-            newRawTop,
+            desiredVisLeft - invisibleLeftMargin,
+            desiredVisTop - invisibleTopMargin,
             0,
             0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);

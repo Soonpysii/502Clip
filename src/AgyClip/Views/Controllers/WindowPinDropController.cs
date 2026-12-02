@@ -79,7 +79,7 @@ public sealed class WindowPinDropController : IDisposable
             return;
         }
 
-        ExecuteToggle(fg, positionBelowHost: false);
+        ExecuteToggle(fg, avoidHostOverlap: false);
     }
 
     public void UnpinAll()
@@ -139,7 +139,7 @@ public sealed class WindowPinDropController : IDisposable
 
                 if (wasHovering && droppedHwnd != IntPtr.Zero && droppedHwnd != _ownHwnd)
                 {
-                    ExecuteToggle(droppedHwnd, positionBelowHost: true);
+                    ExecuteToggle(droppedHwnd, avoidHostOverlap: true);
                 }
             });
         }
@@ -203,15 +203,17 @@ public sealed class WindowPinDropController : IDisposable
                pt.Y <= bottomPx + DropHaloPx;
     }
 
-    private void ExecuteToggle(IntPtr targetHwnd, bool positionBelowHost)
+    private void ExecuteToggle(IntPtr targetHwnd, bool avoidHostOverlap)
     {
         var (result, info) = _pinService.TogglePin(targetHwnd, _ownHwnd);
+        int shadowPx = (int)Math.Round(EdgeDockBehavior.OuterShadowMargin * VisualTreeHelper.GetDpi(_hostWindow).DpiScaleX);
+
         switch (result)
         {
             case WindowPinResult.Pinned when info is not null:
-                if (positionBelowHost && _ownHwnd != IntPtr.Zero)
+                if (avoidHostOverlap && _ownHwnd != IntPtr.Zero)
                 {
-                    Win32TopmostWindow.PositionWindowBelowHost(targetHwnd, _ownHwnd);
+                    Win32TopmostWindow.PositionWindowAvoidingHost(targetHwnd, _ownHwnd, hostOuterShadowPx: shadowPx);
                     Win32TopmostWindow.EnsureWindowOnTop(_ownHwnd);
                     SyncOverlaysAndCount();
                 }
@@ -219,9 +221,9 @@ public sealed class WindowPinDropController : IDisposable
                 break;
 
             case WindowPinResult.Unpinned when info is not null:
-                if (positionBelowHost && _ownHwnd != IntPtr.Zero)
+                if (avoidHostOverlap && _ownHwnd != IntPtr.Zero)
                 {
-                    Win32TopmostWindow.PositionWindowBelowHost(targetHwnd, _ownHwnd);
+                    Win32TopmostWindow.PositionWindowAvoidingHost(targetHwnd, _ownHwnd, hostOuterShadowPx: shadowPx);
                 }
                 FeedbackToastRequested?.Invoke(this, $"已取消置顶「{info.Title}」");
                 break;

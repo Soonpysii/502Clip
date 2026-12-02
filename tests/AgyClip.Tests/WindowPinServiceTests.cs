@@ -117,4 +117,35 @@ public sealed class WindowPinServiceTests
         Assert.Empty(service.GetPinnedWindows());
         Assert.False(platform.TopmostState[w2]);
     }
+
+    [Fact]
+    public void PlacementPlanner_PicksOptimalVisibleDirectionForEveryHostPosition()
+    {
+        var wa = new ScreenRect(0, 0, 1920, 1040);
+
+        // 1. Horizontal strip near top -> pops BELOW
+        var topStrip = new ScreenRect(600, 20, 1120, 66);
+        var target = new ScreenRect(620, 30, 1320, 480); // 700x450
+        var (l1, t1) = WindowPlacementPlanner.ComputeNonOverlappingPosition(topStrip, target, wa, gapPx: 10);
+        Assert.Equal(76, t1);
+        Assert.True(t1 + 450 <= wa.Bottom);
+
+        // 2. Horizontal strip near bottom -> pops ABOVE (never off bottom!)
+        var bottomStrip = new ScreenRect(600, 970, 1120, 1016);
+        var (l2, t2) = WindowPlacementPlanner.ComputeNonOverlappingPosition(bottomStrip, target, wa, gapPx: 10);
+        Assert.Equal(970 - 450 - 10, t2);
+        Assert.True(t2 >= wa.Top);
+
+        // 3. Tall Standard panel docked on RIGHT edge -> pops LEFT (never off bottom or right!)
+        var rightPanel = new ScreenRect(1576, 200, 1920, 790);
+        var (l3, t3) = WindowPlacementPlanner.ComputeNonOverlappingPosition(rightPanel, target, wa, gapPx: 10);
+        Assert.Equal(1576 - 700 - 10, l3);
+        Assert.True(l3 >= wa.Left && t3 >= wa.Top && t3 + 450 <= wa.Bottom);
+
+        // 4. Vertical strip on LEFT edge -> pops RIGHT
+        var leftStrip = new ScreenRect(0, 220, 100, 720);
+        var (l4, t4) = WindowPlacementPlanner.ComputeNonOverlappingPosition(leftStrip, target, wa, gapPx: 10);
+        Assert.Equal(110, l4);
+        Assert.True(l4 + 700 <= wa.Right);
+    }
 }

@@ -19,7 +19,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private readonly Win32ScreenCapture.CapturedDesktop _desktop;
     private readonly Rectangle _virtualBoundsPx;
-    private readonly Func<Rectangle, bool>? _onSelectionCommitted;
+    private readonly Func<Rectangle, Task<bool>>? _onSelectionCommittedAsync;
     private readonly Action? _onOverlayVisible;
     private readonly Border[] _handles;
     private readonly Cursor _crosshairCursor;
@@ -30,6 +30,8 @@ public partial class ScreenshotOverlayWindow : Window
     private System.Windows.Point _startDip;
     private SelectionBounds _selection;
     private bool _hasSelection;
+    private int _commitGeneration;
+    private Cursor? _lastAppliedCursor;
 
     public ScreenshotAction ChosenAction { get; private set; } = ScreenshotAction.Cancel;
     public Rectangle SelectedRegionPx { get; private set; }
@@ -38,36 +40,103 @@ public partial class ScreenshotOverlayWindow : Window
     public ScreenshotOverlayWindow(
         Win32ScreenCapture.CapturedDesktop desktop,
         DpiScale initialDpi,
-        Func<Rectangle, bool>? onSelectionCommitted = null,
+        Func<Rectangle, Task<bool>>? onSelectionCommittedAsync = null,
         Action? onOverlayVisible = null)
     {
         InitializeComponent();
         _desktop = desktop;
         _virtualBoundsPx = desktop.VirtualBoundsPx;
-        _onSelectionCommitted = onSelectionCommitted;
+        _onSelectionCommittedAsync = onSelectionCommittedAsync;
         _onOverlayVisible = onOverlayVisible;
         DesktopImage.Source = desktop.FrozenSource;
         ColorSwatchDot.Background = _swatchBrush;
         _handles = [HandleNW, HandleN, HandleNE, HandleE, HandleSE, HandleS, HandleSW, HandleW];
 
-        // Colorful high-contrast hardware cursor (falls back cleanly to Cross if Win32 fails)
-        _crosshairCursor = Win32CursorHelper.TryCreateColorfulCrosshairCursor() ?? Cursors.Cross;
+        // Process-cached colorful hardware crosshair cursor (zero per-launch GDI+ build latency)
+        _crosshairCursor = Win32CursorHelper.GetSharedColorfulCrosshairCursor() ?? Cursors.Cross;
         Cursor = _crosshairCursor;
-        RootGrid.Cursor = _crosshairCursor;
+        SetGridCursor(_crosshairCursor);
 
-        // Pre-position before Show() to eliminate any frame-0 jump or black flash
+        // Pre-position before Show() to eliminate frame-0 jump or black flash
         double sx = initialDpi.DpiScaleX > 0 ? initialDpi.DpiScaleX : 1.0;
         double sy = initialDpi.DpiScaleY > 0 ? initialDpi.DpiScaleY : 1.0;
         Left = _virtualBoundsPx.Left / sx;
         Top = _virtualBoundsPx.Top / sy;
         Width = _virtualBoundsPx.Width / sx;
         Height = _virtualBoundsPx.Height / sy;
-        FullScreenGeo.Rect = new Rect(0, 0, Width, Height);
+        SyncFullScreenGeometry(Width, Height);
 
         Loaded += OnLoaded;
         ContentRendered += OnContentRendered;
         KeyDown += OnKeyDown;
         Closed += OnClosed;
+    }
+
+    private void SyncFullScreenGeometry(double w, double h)
+    {
+        HorizontalGuideLine.X2 = w;
+        VerticalGuideLine.Y2 = h;
+        ResetDimFullScreen(w, h);
+    }
+
+    private void ResetDimFullScreen(double w, double h)
+    {
+        Canvas.SetLeft(DimTop, 0);
+        Canvas.SetTop(DimTop, 0);
+        DimTop.Width = Math.Max(0, w);
+        DimTop.Height = Math.Max(0, h);
+        DimTop.Visibility = Visibility.Visible;
+
+        DimBottom.Visibility = Visibility.Collapsed;
+        DimLeft.Visibility = Visibility.Collapsed;
+        DimRight.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateDimStrips(SelectionBounds b)
+    {
+        double w = ActualWidth > 0 ? ActualWidth : Width;
+        double h = ActualHeight > 0 ? ActualHeight : Height;
+        if (b.Width < 1 || b.Height < 1)
+        {
+            ResetDimFullScreen(w, h);
+            return;
+        }
+
+        double x1 = Math.Clamp(b.X, 0, w);
+        double y1 = Math.Clamp(b.Y, 0, h);
+        double x2 = Math.Clamp(b.Right, x1, w);
+        double y2 = Math.Clamp(b.Bottom, y1, h);
+        double selH = Math.Max(0, y2 - y1);
+
+        // Top strip
+        Canvas.SetLeft(DimTop, 0);
+        Canvas.SetTop(DimTop, 0);
+        DimTop.Width = w;
+        DimTop.Height = y1;
+        DimTop.Visibility = y1 > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // Bottom strip
+        double bottomH = Math.Max(0, h - y2);
+        Canvas.SetLeft(DimBottom, 0);
+        Canvas.SetTop(DimBottom, y2);
+        DimBottom.Width = w;
+        DimBottom.Height = bottomH;
+        DimBottom.Visibility = bottomH > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // Left strip
+        Canvas.SetLeft(DimLeft, 0);
+        Canvas.SetTop(DimLeft, y1);
+        DimLeft.Width = x1;
+        DimLeft.Height = selH;
+        DimLeft.Visibility = x1 > 0 && selH > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // Right strip
+        double rightW = Math.Max(0, w - x2);
+        Canvas.SetLeft(DimRight, x2);
+        Canvas.SetTop(DimRight, y1);
+        DimRight.Width = rightW;
+        DimRight.Height = selH;
+        DimRight.Visibility = rightW > 0 && selH > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -77,7 +146,7 @@ public partial class ScreenshotOverlayWindow : Window
         Top = _virtualBoundsPx.Top / dpi.DpiScaleY;
         Width = _virtualBoundsPx.Width / dpi.DpiScaleX;
         Height = _virtualBoundsPx.Height / dpi.DpiScaleY;
-        FullScreenGeo.Rect = new Rect(0, 0, Width, Height);
+        SyncFullScreenGeometry(Width, Height);
 
         var primaryLeftDip = (0 - _virtualBoundsPx.Left) / dpi.DpiScaleX;
         var primaryTopDip = (0 - _virtualBoundsPx.Top) / dpi.DpiScaleY;
@@ -91,25 +160,22 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void OnContentRendered(object? sender, EventArgs e)
     {
-        // Hide 502Clip silently now that our pixel-identical frozen screen is already covering the display
         _onOverlayVisible?.Invoke();
 
-        // Silky 125ms dim-veil fade + top hint glide-in (zero flash, zero crash feel)
         var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
-        DimOverlayPath.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(125))
+        DimOverlayLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(110))
         {
             EasingFunction = ease
         });
-        InitialHintPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(170))
+        InitialHintPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150))
         {
             EasingFunction = ease
         });
-        HintPillTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-10, 0, TimeSpan.FromMilliseconds(190))
+        HintPillTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-10, 0, TimeSpan.FromMilliseconds(160))
         {
             EasingFunction = ease
         });
 
-        // Show precision guide lines immediately at current cursor position
         if (Win32WindowStyles.GetCursorPos(out var pt))
         {
             var local = PointFromScreen(new System.Windows.Point(pt.X, pt.Y));
@@ -151,10 +217,12 @@ public partial class ScreenshotOverlayWindow : Window
         _dragMode = hit;
         _startDip = pt;
         _dragOrigin = _selection;
+        _commitGeneration++;
 
         if (_dragMode == SelectionDragMode.NewSelection)
         {
             _hasSelection = false;
+            CopiedToClipboard = false;
             _selection = new SelectionBounds(pt.X, pt.Y, 0, 0);
         }
 
@@ -201,25 +269,47 @@ public partial class ScreenshotOverlayWindow : Window
         if (!_selection.IsValid)
         {
             _hasSelection = false;
-            SelectionCutoutGeo.Rect = Rect.Empty;
+            CopiedToClipboard = false;
+            ResetDimFullScreen(ActualWidth, ActualHeight);
             SelectionBorder.Visibility = Visibility.Collapsed;
             SizeBadge.Visibility = Visibility.Collapsed;
             ActionToolbar.Visibility = Visibility.Collapsed;
             SetHandlesVisibility(Visibility.Collapsed);
             InitialHintPill.Visibility = Visibility.Visible;
-            RootGrid.Cursor = _crosshairCursor;
+            SetGridCursor(_crosshairCursor);
             UpdateAimingGuides(e.GetPosition(OverlayCanvas));
             return;
         }
 
         _hasSelection = true;
         SelectedRegionPx = ConvertDipToPhysicalCrop(_selection);
-        CopiedToClipboard = _onSelectionCommitted?.Invoke(SelectedRegionPx) ?? false;
+        CopiedToClipboard = false;
 
-        UpdateSelectionVisuals(_selection, showCopiedSuffix: CopiedToClipboard, showHandles: true);
+        // Present handles + ActionToolbar with 0ms latency while PNG/DIB encodes off the UI thread
+        UpdateSelectionVisuals(_selection, showCopiedSuffix: false, showHandles: true);
         PositionActionToolbar(_selection);
         AnimateToolbarEntrance();
         UpdateHoverCursor(e.GetPosition(OverlayCanvas));
+
+        int gen = ++_commitGeneration;
+        var region = SelectedRegionPx;
+        _ = CommitSelectionInBackgroundAsync(region, gen);
+    }
+
+    private async Task CommitSelectionInBackgroundAsync(Rectangle region, int generation)
+    {
+        if (_onSelectionCommittedAsync is null) return;
+
+        bool copied = await _onSelectionCommittedAsync(region);
+        if (generation != _commitGeneration || !IsLoaded)
+            return;
+
+        CopiedToClipboard = copied;
+        if (copied && _hasSelection && _dragMode == SelectionDragMode.None)
+        {
+            var pxRect = ConvertDipToPhysicalCrop(_selection);
+            SizeBadgeText.Text = AppLocalization.F("Str_ShotCopiedBadge", pxRect.Width, pxRect.Height);
+        }
     }
 
     private void RootGrid_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
@@ -235,25 +325,22 @@ public partial class ScreenshotOverlayWindow : Window
         double x = Math.Clamp(pt.X, 0, ActualWidth);
         double y = Math.Clamp(pt.Y, 0, ActualHeight);
 
-        HorizontalGuideLine.X1 = 0;
-        HorizontalGuideLine.Y1 = y;
-        HorizontalGuideLine.X2 = ActualWidth;
-        HorizontalGuideLine.Y2 = y;
-        HorizontalGuideLine.Visibility = Visibility.Visible;
-
-        VerticalGuideLine.X1 = x;
-        VerticalGuideLine.Y1 = 0;
-        VerticalGuideLine.X2 = x;
-        VerticalGuideLine.Y2 = ActualHeight;
-        VerticalGuideLine.Visibility = Visibility.Visible;
+        HorizontalGuideTransform.Y = y;
+        VerticalGuideTransform.X = x;
+        if (HorizontalGuideLine.Visibility != Visibility.Visible)
+        {
+            HorizontalGuideLine.Visibility = Visibility.Visible;
+            VerticalGuideLine.Visibility = Visibility.Visible;
+        }
 
         int px = (int)Math.Round(x * (_virtualBoundsPx.Width / ActualWidth));
         int py = (int)Math.Round(y * (_virtualBoundsPx.Height / ActualHeight));
-        var sample = Win32ScreenCapture.SamplePixelColor(_desktop.Bitmap, px, py);
+        var sample = _desktop.SamplePixel(px, py);
 
         _swatchBrush.Color = MediaColor.FromRgb(sample.R, sample.G, sample.B);
         CursorInfoText.Text = $"{px}, {py} · #{sample.R:X2}{sample.G:X2}{sample.B:X2}";
-        CursorInfoPill.Visibility = Visibility.Visible;
+        if (CursorInfoPill.Visibility != Visibility.Visible)
+            CursorInfoPill.Visibility = Visibility.Visible;
 
         double pillLeft = x + 18 + 168 <= ActualWidth ? x + 18 : Math.Max(8, x - 178);
         double pillTop = y + 18 + 30 <= ActualHeight ? y + 18 : Math.Max(8, y - 38);
@@ -272,17 +359,26 @@ public partial class ScreenshotOverlayWindow : Window
     {
         if (ActionToolbar.IsVisible && ActionToolbar.IsMouseOver)
         {
-            RootGrid.Cursor = Cursors.Arrow;
+            SetGridCursor(Cursors.Arrow);
             return;
         }
 
         if (!_hasSelection)
         {
-            RootGrid.Cursor = _crosshairCursor;
+            SetGridCursor(_crosshairCursor);
             return;
         }
 
-        RootGrid.Cursor = GetCursorForMode(ScreenshotSelectionGeometry.HitTest(_selection, pt.X, pt.Y));
+        SetGridCursor(GetCursorForMode(ScreenshotSelectionGeometry.HitTest(_selection, pt.X, pt.Y)));
+    }
+
+    private void SetGridCursor(Cursor cursor)
+    {
+        if (ReferenceEquals(_lastAppliedCursor, cursor))
+            return;
+
+        _lastAppliedCursor = cursor;
+        RootGrid.Cursor = cursor;
     }
 
     private Cursor GetCursorForMode(SelectionDragMode mode) => mode switch
@@ -299,14 +395,14 @@ public partial class ScreenshotOverlayWindow : Window
     {
         if (bounds.Width < 1 || bounds.Height < 1)
         {
-            SelectionCutoutGeo.Rect = Rect.Empty;
+            ResetDimFullScreen(ActualWidth, ActualHeight);
             SelectionBorder.Visibility = Visibility.Collapsed;
             SizeBadge.Visibility = Visibility.Collapsed;
             SetHandlesVisibility(Visibility.Collapsed);
             return;
         }
 
-        SelectionCutoutGeo.Rect = new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+        UpdateDimStrips(bounds);
         SelectionBorder.Visibility = Visibility.Visible;
         Canvas.SetLeft(SelectionBorder, bounds.X - 2);
         Canvas.SetTop(SelectionBorder, bounds.Y - 2);
@@ -385,11 +481,11 @@ public partial class ScreenshotOverlayWindow : Window
     {
         ActionToolbar.Visibility = Visibility.Visible;
         var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
-        ActionToolbar.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
+        ActionToolbar.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(130))
         {
             EasingFunction = ease
         });
-        ToolbarTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(6, 0, TimeSpan.FromMilliseconds(160))
+        ToolbarTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(6, 0, TimeSpan.FromMilliseconds(140))
         {
             EasingFunction = ease
         });
@@ -421,8 +517,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _commitGeneration++;
         DesktopImage.Source = null;
-        if (!ReferenceEquals(_crosshairCursor, Cursors.Cross))
-            _crosshairCursor.Dispose();
     }
 }

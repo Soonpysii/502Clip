@@ -71,6 +71,17 @@ public static class Win32CursorHelper
         protected override bool ReleaseHandle() => DestroyIcon(handle);
     }
 
+    private static WpfCursor? _cachedCrosshair;
+
+    /// <summary>
+    /// Returns a process-wide cached hardware crosshair cursor so Alt+A screenshot launch
+    /// never pays GDI+ drawing / CreateDIBSection / CreateIconIndirect overhead more than once.
+    /// </summary>
+    public static WpfCursor? GetSharedColorfulCrosshairCursor()
+    {
+        return _cachedCrosshair ??= TryCreateColorfulCrosshairCursor();
+    }
+
     public static WpfCursor? TryCreateColorfulCrosshairCursor()
     {
         const int size = 40;

@@ -12,10 +12,10 @@ using AgyClip.ViewModels;
 namespace AgyClip.Views.Controllers;
 
 /// <summary>
-/// Deep controller orchestrating the zero-flash screenshot workflow:
-/// Exclude 502Clip via DWM (instant, no crash-like vanish pause) -> capture virtual screen ->
-/// present pixel-identical overlay with smooth veil fade + colorful crosshair -> auto-copy selection ->
-/// restore 502Clip with smooth entrance animation.
+/// Deep controller orchestrating the zero-flash, ultra-low-latency screenshot workflow:
+/// Exclude 502Clip via DWM -> single-copy BitBlt virtual screen capture ->
+/// hardware-accelerated 4-strip overlay with cached colorful crosshair -> async non-blocking PNG/DIB auto-copy ->
+/// instant 502Clip restore + delayed background working-set trim.
 /// </summary>
 public sealed class ScreenshotController
 {
@@ -56,7 +56,6 @@ public sealed class ScreenshotController
 
             if (wasVisible && hostHwnd != IntPtr.Zero)
             {
-                // Prefer DWM capture exclusion: zero 150ms blank void, zero "app crashed" feel!
                 excludedViaDwm = Win32ScreenCapture.TrySetExcludeFromCapture(hostHwnd, exclude: true);
                 if (excludedViaDwm)
                 {
@@ -65,19 +64,28 @@ public sealed class ScreenshotController
                 else
                 {
                     _hostWindow.Hide();
-                    await Task.Delay(45);
+                    await Task.Delay(35);
                 }
             }
 
             using var desktop = Win32ScreenCapture.CaptureVirtualDesktop();
-            Win32ScreenCapture.CroppedImageData? latestCropped = null;
+            Task<Win32ScreenCapture.CroppedImageData>? latestCropTask = null;
             Rectangle latestRegionPx = Rectangle.Empty;
 
-            bool CommitSelectionToClipboard(Rectangle regionPx)
+            async Task<bool> CommitSelectionToClipboardAsync(Rectangle regionPx)
             {
-                var cropped = Win32ScreenCapture.CropToPngAndDib(desktop.Bitmap, regionPx);
-                latestCropped = cropped;
+                var pixels = desktop.Pixels;
+                int pw = desktop.PixelWidth;
+                int ph = desktop.PixelHeight;
+                int stride = desktop.Stride;
+                var cropTask = Task.Run(() => Win32ScreenCapture.CropToPngAndDib(pixels, pw, ph, stride, regionPx));
+                latestCropTask = cropTask;
                 latestRegionPx = regionPx;
+
+                var cropped = await cropTask;
+                if (latestRegionPx != regionPx)
+                    return false;
+
                 return _clipboardCoordinator.WriteImageToClipboard(cropped.PngBytes, cropped.DibBytes);
             }
 
@@ -93,7 +101,7 @@ public sealed class ScreenshotController
                 }
             }
 
-            var overlay = new ScreenshotOverlayWindow(desktop, initialDpi, CommitSelectionToClipboard, OnOverlayVisible);
+            var overlay = new ScreenshotOverlayWindow(desktop, initialDpi, CommitSelectionToClipboardAsync, OnOverlayVisible);
             overlay.ShowDialog();
 
             if (overlay.ChosenAction == ScreenshotAction.Cancel ||
@@ -103,9 +111,15 @@ public sealed class ScreenshotController
                 return;
             }
 
-            var finalCropped = latestCropped.HasValue && latestRegionPx == overlay.SelectedRegionPx
-                ? latestCropped.Value
-                : Win32ScreenCapture.CropToPngAndDib(desktop.Bitmap, overlay.SelectedRegionPx);
+            Win32ScreenCapture.CroppedImageData finalCropped;
+            if (latestCropTask is not null && latestRegionPx == overlay.SelectedRegionPx)
+            {
+                finalCropped = await latestCropTask;
+            }
+            else
+            {
+                finalCropped = await Task.Run(() => Win32ScreenCapture.CropToPngAndDib(desktop, overlay.SelectedRegionPx));
+            }
 
             ExecuteAction(overlay.ChosenAction, finalCropped, overlay.CopiedToClipboard);
         }
@@ -121,7 +135,11 @@ public sealed class ScreenshotController
 
             IsCapturing = false;
             _restoreHostWindow();
-            Win32MemoryHelper.TrimWorkingSet(compactLargeObjectHeap: true);
+
+            // Reclaim screenshot LOH buffers asynchronously so closing overlay feels 0ms instant
+            _ = Task.Delay(500).ContinueWith(
+                _ => Win32MemoryHelper.TrimWorkingSet(compactLargeObjectHeap: true),
+                TaskScheduler.Default);
         }
     }
 

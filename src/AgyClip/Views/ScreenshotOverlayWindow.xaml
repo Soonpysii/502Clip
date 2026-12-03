@@ -30,38 +30,47 @@
           MouseLeftButtonUp="RootGrid_MouseLeftButtonUp"
           MouseRightButtonUp="RootGrid_MouseRightButtonUp">
 
-        <!-- Frozen full-virtual-screen image (matches live desktop pixel-for-pixel on frame 0) -->
-        <Image x:Name="DesktopImage" Stretch="Fill" SnapsToDevicePixels="True" />
+        <!-- Frozen full-virtual-screen image (opaque Bgr32, zero alpha blending overhead) -->
+        <Image x:Name="DesktopImage"
+               Stretch="Fill"
+               SnapsToDevicePixels="True"
+               RenderOptions.BitmapScalingMode="NearestNeighbor" />
 
-        <!-- Smoothly faded dimmed veil with crisp cutout for selected rectangle -->
-        <Path x:Name="DimOverlayPath" Fill="#66000000" Opacity="0" IsHitTestVisible="False">
-            <Path.Data>
-                <CombinedGeometry GeometryCombineMode="Exclude">
-                    <CombinedGeometry.Geometry1>
-                        <RectangleGeometry x:Name="FullScreenGeo" />
-                    </CombinedGeometry.Geometry1>
-                    <CombinedGeometry.Geometry2>
-                        <RectangleGeometry x:Name="SelectionCutoutGeo" Rect="0,0,0,0" />
-                    </CombinedGeometry.Geometry2>
-                </CombinedGeometry>
-            </Path.Data>
-        </Path>
+        <!-- Ultra-fast 4-rectangle dim veil (zero CombinedGeometry tessellation on MouseMove) -->
+        <Canvas x:Name="DimOverlayLayer" Opacity="0" IsHitTestVisible="False">
+            <Rectangle x:Name="DimTop" Fill="#66000000" />
+            <Rectangle x:Name="DimBottom" Fill="#66000000" Visibility="Collapsed" />
+            <Rectangle x:Name="DimLeft" Fill="#66000000" Visibility="Collapsed" />
+            <Rectangle x:Name="DimRight" Fill="#66000000" Visibility="Collapsed" />
+        </Canvas>
 
         <!-- Interactive overlay layer -->
         <Canvas x:Name="OverlayCanvas">
-            <!-- Vivid 100% opaque dual-tone full-screen precision alignment guides -->
+            <!-- Vivid 100% opaque dual-tone alignment guides moved via pure TranslateTransform (zero geometry rebuild) -->
             <Line x:Name="HorizontalGuideLine"
+                  X1="0" Y1="0" X2="1920" Y2="0"
                   Stroke="#FFFF4400"
                   StrokeThickness="1.5"
                   StrokeDashArray="5,3"
+                  RenderOptions.EdgeMode="Aliased"
                   IsHitTestVisible="False"
-                  Visibility="Collapsed" />
+                  Visibility="Collapsed">
+                <Line.RenderTransform>
+                    <TranslateTransform x:Name="HorizontalGuideTransform" />
+                </Line.RenderTransform>
+            </Line>
             <Line x:Name="VerticalGuideLine"
+                  X1="0" Y1="0" X2="0" Y2="1080"
                   Stroke="#FF00C6FF"
                   StrokeThickness="1.5"
                   StrokeDashArray="5,3"
+                  RenderOptions.EdgeMode="Aliased"
                   IsHitTestVisible="False"
-                  Visibility="Collapsed" />
+                  Visibility="Collapsed">
+                <Line.RenderTransform>
+                    <TranslateTransform x:Name="VerticalGuideTransform" />
+                </Line.RenderTransform>
+            </Line>
 
             <!-- Live cursor coordinates + sampled pixel HEX badge -->
             <Border x:Name="CursorInfoPill"

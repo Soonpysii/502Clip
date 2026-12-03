@@ -17,12 +17,6 @@ namespace AgyClip;
 /// </summary>
 public partial class App : System.Windows.Application
 {
-    static App()
-    {
-        // Set BEFORE WPF's MIL core initializes so Direct3D9 driver DLLs & shader compiler threads are never loaded
-        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
-    }
-
     private SingleInstanceGuard? _singleInstance;
     private IClipRepository? _repository;
     private IAppSettingsStore? _settingsStore;

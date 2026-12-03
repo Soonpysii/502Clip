@@ -126,4 +126,41 @@ public sealed class ScreenCaptureTests
         using var cursor = Win32CursorHelper.TryCreateColorfulCrosshairCursor();
         Assert.NotNull(cursor);
     }
+
+    [Fact]
+    public void RawBgraBuffer_SampleAndCrop_ProduceValidPngAnd24BitDib()
+    {
+        const int w = 64;
+        const int h = 48;
+        const int stride = w * 4;
+        var bgra = new byte[stride * h];
+        // Fill with BGR = (0, 107, 255) -> RGB(255, 107, 0) brand orange
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            bgra[i] = 0;
+            bgra[i + 1] = 107;
+            bgra[i + 2] = 255;
+            bgra[i + 3] = 255;
+        }
+
+        var sampled = Win32ScreenCapture.SamplePixelColor(bgra, w, h, stride, 10, 12);
+        Assert.Equal(255, sampled.R);
+        Assert.Equal(107, sampled.G);
+        Assert.Equal(0, sampled.B);
+
+        var cropped = Win32ScreenCapture.CropToPngAndDib(bgra, w, h, stride, new Rectangle(8, 6, 33, 25));
+        Assert.Equal(33, cropped.Width);
+        Assert.Equal(25, cropped.Height);
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, cropped.PngBytes[..8]);
+        Assert.NotNull(cropped.DibBytes);
+        Assert.Equal(40, BitConverter.ToInt32(cropped.DibBytes!, 0));
+        Assert.Equal(33, BitConverter.ToInt32(cropped.DibBytes!, 4));
+        Assert.Equal(25, BitConverter.ToInt32(cropped.DibBytes!, 8));
+        Assert.Equal((ushort)24, BitConverter.ToUInt16(cropped.DibBytes!, 14));
+
+        var shared1 = Win32CursorHelper.GetSharedColorfulCrosshairCursor();
+        var shared2 = Win32CursorHelper.GetSharedColorfulCrosshairCursor();
+        Assert.NotNull(shared1);
+        Assert.Same(shared1, shared2);
+    }
 }

@@ -27,6 +27,8 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_NOOWNERZORDER = 0x0200;
+    private const uint SWP_ASYNCWINDOWPOS = 0x4000;
+    private const int VK_LBUTTON = 0x01;
 
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     private const uint GA_ROOT = 2;
@@ -78,6 +80,11 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    public static bool IsLeftMouseButtonDown() => (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
 
     public static IntPtr GetRootWindow(IntPtr hwnd)
     {
@@ -136,11 +143,13 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
         if (hwnd == 0 || !IsWindow((IntPtr)hwnd))
             return false;
 
+        // SWP_ASYNCWINDOWPOS prevents deadlocking 502Clip's UI thread when the target foreign window
+        // is still unwinding its modal drag loop (WM_EXITSIZEMOVE) or waiting on DWM.
         return SetWindowPos(
             (IntPtr)hwnd,
             topmost ? HWND_TOPMOST : HWND_NOTOPMOST,
             0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
     }
 
     public static void EnsureWindowOnTop(IntPtr hwnd)
@@ -208,7 +217,7 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
             desiredVisTop - invisibleTopMargin,
             0,
             0,
-            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
     }
 
     public void RaiseTopmost(nint hwnd) => EnsureWindowOnTop((IntPtr)hwnd);

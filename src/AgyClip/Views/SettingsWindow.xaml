@@ -305,7 +305,7 @@
                             <StackPanel>
                                 <Grid Margin="0,2,0,9">
                                     <TextBlock Text="{DynamicResource Str_AboutAuthorLabel}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12.5" />
-                                    <TextBlock Text="NiZhiTing" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12.5" />
+                                    <TextBlock Text="SoonpySii" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12.5" />
                                 </Grid>
                                 <Border Height="1" Background="#E9E9EE" Margin="0,0,0,9" />
                                 <Grid Margin="0,0,0,9">
@@ -332,7 +332,7 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Text="© 2026 NiZhiTing · 502Clip"
+                        <TextBlock Text="© 2026 SoonpySii · 502Clip"
                                    FontSize="11"
                                    Foreground="{StaticResource TextMutedBrush}"
                                    HorizontalAlignment="Center"

@@ -71,19 +71,28 @@ public sealed class ScreenshotController
             using var desktop = Win32ScreenCapture.CaptureVirtualDesktop();
             Task<Win32ScreenCapture.CroppedImageData>? latestCropTask = null;
             Rectangle latestRegionPx = Rectangle.Empty;
+            int latestAnnotationCount = -1;
+            int latestGeneration = 0;
 
-            async Task<bool> CommitSelectionToClipboardAsync(Rectangle regionPx)
+            async Task<bool> CommitSelectionToClipboardAsync(
+                Rectangle regionPx,
+                IReadOnlyList<ScreenshotAnnotation> annotations,
+                double scaleX,
+                double scaleY)
             {
+                int gen = ++latestGeneration;
                 var pixels = desktop.Pixels;
                 int pw = desktop.PixelWidth;
                 int ph = desktop.PixelHeight;
                 int stride = desktop.Stride;
-                var cropTask = Task.Run(() => Win32ScreenCapture.CropToPngAndDib(pixels, pw, ph, stride, regionPx));
+                var cropTask = Task.Run(() =>
+                    Win32ScreenCapture.CropToPngAndDib(pixels, pw, ph, stride, regionPx, annotations, scaleX, scaleY));
                 latestCropTask = cropTask;
                 latestRegionPx = regionPx;
+                latestAnnotationCount = annotations.Count;
 
                 var cropped = await cropTask;
-                if (latestRegionPx != regionPx)
+                if (gen != latestGeneration)
                     return false;
 
                 return _clipboardCoordinator.WriteImageToClipboard(cropped.PngBytes, cropped.DibBytes);
@@ -111,14 +120,25 @@ public sealed class ScreenshotController
                 return;
             }
 
+            var finalAnnotations = overlay.Annotations;
             Win32ScreenCapture.CroppedImageData finalCropped;
-            if (latestCropTask is not null && latestRegionPx == overlay.SelectedRegionPx)
+            if (latestCropTask is not null &&
+                latestRegionPx == overlay.SelectedRegionPx &&
+                latestAnnotationCount == finalAnnotations.Count)
             {
                 finalCropped = await latestCropTask;
             }
             else
             {
-                finalCropped = await Task.Run(() => Win32ScreenCapture.CropToPngAndDib(desktop, overlay.SelectedRegionPx));
+                var pixels = desktop.Pixels;
+                int pw = desktop.PixelWidth;
+                int ph = desktop.PixelHeight;
+                int stride = desktop.Stride;
+                var region = overlay.SelectedRegionPx;
+                double sx = overlay.CaptureScaleX;
+                double sy = overlay.CaptureScaleY;
+                finalCropped = await Task.Run(() =>
+                    Win32ScreenCapture.CropToPngAndDib(pixels, pw, ph, stride, region, finalAnnotations, sx, sy));
             }
 
             ExecuteAction(overlay.ChosenAction, finalCropped, overlay.CopiedToClipboard);

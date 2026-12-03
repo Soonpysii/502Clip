@@ -129,6 +129,14 @@ public static class AppLocalization
         ["Str_ShotCloseTooltip"] = ("关闭  Esc", "Close  Esc"),
         ["Str_ShotSaveDialogTitle"] = ("保存截图", "Save Screenshot"),
         ["Str_ShotCopiedBadge"] = ("{0} × {1} px · 已复制 ✓", "{0} × {1} px · Copied ✓"),
+        ["Str_ShotToolRect"] = ("矩形", "Rectangle"),
+        ["Str_ShotToolEllipse"] = ("椭圆", "Ellipse"),
+        ["Str_ShotToolArrow"] = ("箭头", "Arrow"),
+        ["Str_ShotToolPen"] = ("画笔", "Pen"),
+        ["Str_ShotToolMosaic"] = ("马赛克", "Mosaic"),
+        ["Str_ShotToolText"] = ("文字", "Text"),
+        ["Str_ShotToolUndo"] = ("撤销  Ctrl+Z", "Undo  Ctrl+Z"),
+        ["Str_ShotTextHint"] = ("输入文字，Enter 确认", "Type text, Enter to commit"),
 
         // Context Menus & Tray
         ["Str_MenuAutoFollowChecked"] = ("✓ 自动跟随前台软件", "✓ Auto-follow active app"),

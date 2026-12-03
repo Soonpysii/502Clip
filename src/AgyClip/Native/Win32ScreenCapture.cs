@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Forms;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using AgyClip.Models;
 using Color = System.Drawing.Color;
 using PixelFormat = System.Drawing.Imaging.PixelFormat;
 
@@ -253,7 +254,10 @@ public static class Win32ScreenCapture
         int srcWidth,
         int srcHeight,
         int srcStride,
-        Rectangle cropPx)
+        Rectangle cropPx,
+        IReadOnlyList<ScreenshotAnnotation>? annotations = null,
+        double scaleX = 1.0,
+        double scaleY = 1.0)
     {
         int x = Math.Clamp(cropPx.X, 0, Math.Max(0, srcWidth - 1));
         int y = Math.Clamp(cropPx.Y, 0, Math.Max(0, srcHeight - 1));
@@ -268,6 +272,11 @@ public static class Win32ScreenCapture
             int srcOffset = (y + row) * srcStride + (x << 2);
             int dstOffset = row * dstStride;
             Buffer.BlockCopy(bgraPixels, srcOffset, croppedPixels, dstOffset, dstStride);
+        }
+
+        if (annotations is { Count: > 0 })
+        {
+            ScreenshotAnnotationRenderer.RenderOntoBgra(croppedPixels, w, h, dstStride, annotations, scaleX, scaleY);
         }
 
         // Fast native WIC PNG encoder (faster than GDI+ Bitmap.Save(Png), thread-safe)

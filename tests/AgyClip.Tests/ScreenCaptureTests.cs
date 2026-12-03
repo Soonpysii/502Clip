@@ -163,4 +163,48 @@ public sealed class ScreenCaptureTests
         Assert.NotNull(shared1);
         Assert.Same(shared1, shared2);
     }
+
+    [Fact]
+    public void ScreenshotAnnotationRenderer_BurnsAllAnnotationToolsIntoCroppedPngAndDib()
+    {
+        const int w = 240;
+        const int h = 160;
+        const int stride = w * 4;
+        var bgra = new byte[stride * h];
+
+        // Fill with distinct checkerboard so Mosaic visibly averages neighboring pixels
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int idx = y * stride + (x << 2);
+                bool dark = ((x / 2) + (y / 2)) % 2 == 0;
+                bgra[idx] = dark ? (byte)20 : (byte)230;
+                bgra[idx + 1] = dark ? (byte)20 : (byte)230;
+                bgra[idx + 2] = dark ? (byte)20 : (byte)230;
+                bgra[idx + 3] = 255;
+            }
+        }
+
+        var annotations = new ScreenshotAnnotation[]
+        {
+            new(AnnotationTool.Rectangle, 0xFFFF3B30, 3.5, new(10, 10), new(80, 60)),
+            new(AnnotationTool.Ellipse, 0xFF007AFF, 3.5, new(90, 10), new(160, 60)),
+            new(AnnotationTool.Arrow, 0xFFFF6B00, 4.0, new(15, 90), new(120, 130)),
+            new(AnnotationTool.Freehand, 0xFF34C759, 3.0, new(130, 80), new(180, 110),
+                Points: [new(130, 80), new(150, 95), new(180, 110)]),
+            new(AnnotationTool.Mosaic, 0xFFFF3B30, 4.0, new(170, 10), new(220, 60)),
+            new(AnnotationTool.Text, 0xFFFFCC00, 3.5, new(20, 125), new(20, 125), Text: "502Clip")
+        };
+
+        var plain = Win32ScreenCapture.CropToPngAndDib(bgra, w, h, stride, new Rectangle(0, 0, w, h));
+        var annotated = Win32ScreenCapture.CropToPngAndDib(bgra, w, h, stride, new Rectangle(0, 0, w, h), annotations, 1.0, 1.0);
+
+        Assert.Equal(w, annotated.Width);
+        Assert.Equal(h, annotated.Height);
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, annotated.PngBytes[..8]);
+        Assert.NotNull(annotated.DibBytes);
+        Assert.False(plain.PngBytes.AsSpan().SequenceEqual(annotated.PngBytes));
+        Assert.False(plain.DibBytes.AsSpan().SequenceEqual(annotated.DibBytes));
+    }
 }

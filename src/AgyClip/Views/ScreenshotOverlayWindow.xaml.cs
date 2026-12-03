@@ -1,15 +1,19 @@
 using System.Drawing;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
+using AgyClip.Views.Controllers;
 using Cursor = System.Windows.Input.Cursor;
 using Cursors = System.Windows.Input.Cursors;
 using MediaColor = System.Windows.Media.Color;
+using RadioButton = System.Windows.Controls.RadioButton;
 
 namespace AgyClip.Views;
 
@@ -19,11 +23,13 @@ public partial class ScreenshotOverlayWindow : Window
 
     private readonly Win32ScreenCapture.CapturedDesktop _desktop;
     private readonly Rectangle _virtualBoundsPx;
-    private readonly Func<Rectangle, Task<bool>>? _onSelectionCommittedAsync;
+    private readonly Func<Rectangle, IReadOnlyList<ScreenshotAnnotation>, double, double, Task<bool>>? _onSelectionCommittedAsync;
     private readonly Action? _onOverlayVisible;
     private readonly Border[] _handles;
+    private readonly ToggleButton[] _toolButtons;
     private readonly Cursor _crosshairCursor;
     private readonly SolidColorBrush _swatchBrush = new(MediaColor.FromRgb(255, 255, 255));
+    private readonly ScreenshotAnnotationCanvasController _annotationController;
 
     private SelectionDragMode _dragMode = SelectionDragMode.None;
     private SelectionBounds _dragOrigin;
@@ -36,11 +42,14 @@ public partial class ScreenshotOverlayWindow : Window
     public ScreenshotAction ChosenAction { get; private set; } = ScreenshotAction.Cancel;
     public Rectangle SelectedRegionPx { get; private set; }
     public bool CopiedToClipboard { get; private set; }
+    public double CaptureScaleX => ActualWidth > 0 ? _virtualBoundsPx.Width / ActualWidth : 1.0;
+    public double CaptureScaleY => ActualHeight > 0 ? _virtualBoundsPx.Height / ActualHeight : 1.0;
+    public IReadOnlyList<ScreenshotAnnotation> Annotations => _annotationController.SnapshotAnnotations();
 
     public ScreenshotOverlayWindow(
         Win32ScreenCapture.CapturedDesktop desktop,
         DpiScale initialDpi,
-        Func<Rectangle, Task<bool>>? onSelectionCommittedAsync = null,
+        Func<Rectangle, IReadOnlyList<ScreenshotAnnotation>, double, double, Task<bool>>? onSelectionCommittedAsync = null,
         Action? onOverlayVisible = null)
     {
         InitializeComponent();
@@ -51,13 +60,14 @@ public partial class ScreenshotOverlayWindow : Window
         DesktopImage.Source = desktop.FrozenSource;
         ColorSwatchDot.Background = _swatchBrush;
         _handles = [HandleNW, HandleN, HandleNE, HandleE, HandleSE, HandleS, HandleSW, HandleW];
+        _toolButtons = [RectToolBtn, EllipseToolBtn, ArrowToolBtn, PenToolBtn, MosaicToolBtn, TextToolBtn];
+        _annotationController = new ScreenshotAnnotationCanvasController(AnnotationCanvas, desktop, OnAnnotationsChanged);
 
         // Process-cached colorful hardware crosshair cursor (zero per-launch GDI+ build latency)
         _crosshairCursor = Win32CursorHelper.GetSharedColorfulCrosshairCursor() ?? Cursors.Cross;
         Cursor = _crosshairCursor;
         SetGridCursor(_crosshairCursor);
 
-        // Pre-position before Show() to eliminate frame-0 jump or black flash
         double sx = initialDpi.DpiScaleX > 0 ? initialDpi.DpiScaleX : 1.0;
         double sy = initialDpi.DpiScaleY > 0 ? initialDpi.DpiScaleY : 1.0;
         Left = _virtualBoundsPx.Left / sx;
@@ -68,7 +78,7 @@ public partial class ScreenshotOverlayWindow : Window
 
         Loaded += OnLoaded;
         ContentRendered += OnContentRendered;
-        KeyDown += OnKeyDown;
+        PreviewKeyDown += OnPreviewKeyDown;
         Closed += OnClosed;
     }
 
@@ -108,14 +118,12 @@ public partial class ScreenshotOverlayWindow : Window
         double y2 = Math.Clamp(b.Bottom, y1, h);
         double selH = Math.Max(0, y2 - y1);
 
-        // Top strip
         Canvas.SetLeft(DimTop, 0);
         Canvas.SetTop(DimTop, 0);
         DimTop.Width = w;
         DimTop.Height = y1;
         DimTop.Visibility = y1 > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        // Bottom strip
         double bottomH = Math.Max(0, h - y2);
         Canvas.SetLeft(DimBottom, 0);
         Canvas.SetTop(DimBottom, y2);
@@ -123,14 +131,12 @@ public partial class ScreenshotOverlayWindow : Window
         DimBottom.Height = bottomH;
         DimBottom.Visibility = bottomH > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        // Left strip
         Canvas.SetLeft(DimLeft, 0);
         Canvas.SetTop(DimLeft, y1);
         DimLeft.Width = x1;
         DimLeft.Height = selH;
         DimLeft.Visibility = x1 > 0 && selH > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        // Right strip
         double rightW = Math.Max(0, w - x2);
         Canvas.SetLeft(DimRight, x2);
         Canvas.SetTop(DimRight, y1);
@@ -183,8 +189,18 @@ public partial class ScreenshotOverlayWindow : Window
         }
     }
 
-    private void OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (e.Key == Key.Z && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && !_annotationController.IsEditingText)
+        {
+            if (_annotationController.Undo())
+                e.Handled = true;
+            return;
+        }
+
+        if (_annotationController.IsEditingText)
+            return;
+
         if (e.Key == Key.Escape)
         {
             Complete(_hasSelection ? ScreenshotAction.CopyToClipboard : ScreenshotAction.Cancel);
@@ -203,11 +219,27 @@ public partial class ScreenshotOverlayWindow : Window
             return;
 
         var pt = e.GetPosition(OverlayCanvas);
+
+        // When an annotation tool is active inside an existing selection, draw/type annotations
+        if (_hasSelection && _annotationController.ActiveTool != AnnotationTool.None)
+        {
+            if (_annotationController.TryBeginInteraction(pt))
+            {
+                if (_annotationController.IsDrawing)
+                    RootGrid.CaptureMouse();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        if (_annotationController.IsEditingText)
+            _annotationController.CommitPendingText();
+
         var hit = _hasSelection
             ? ScreenshotSelectionGeometry.HitTest(_selection, pt.X, pt.Y)
             : SelectionDragMode.NewSelection;
 
-        if (e.ClickCount == 2 && hit == SelectionDragMode.MoveSelection)
+        if (e.ClickCount == 2 && hit == SelectionDragMode.MoveSelection && _annotationController.ActiveTool == AnnotationTool.None)
         {
             Complete(ScreenshotAction.CopyToClipboard);
             e.Handled = true;
@@ -224,6 +256,9 @@ public partial class ScreenshotOverlayWindow : Window
             _hasSelection = false;
             CopiedToClipboard = false;
             _selection = new SelectionBounds(pt.X, pt.Y, 0, 0);
+            _annotationController.Clear();
+            SetActiveTool(AnnotationTool.None);
+            UndoBtn.IsEnabled = false;
         }
 
         HideAimingGuides();
@@ -236,6 +271,12 @@ public partial class ScreenshotOverlayWindow : Window
     private void RootGrid_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         var cur = e.GetPosition(OverlayCanvas);
+
+        if (_annotationController.IsDrawing)
+        {
+            _annotationController.UpdateDrawing(cur);
+            return;
+        }
 
         if (_dragMode == SelectionDragMode.None)
         {
@@ -260,6 +301,14 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void RootGrid_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_annotationController.IsDrawing)
+        {
+            if (RootGrid.IsMouseCaptured)
+                RootGrid.ReleaseMouseCapture();
+            _annotationController.FinishDrawing(e.GetPosition(OverlayCanvas));
+            return;
+        }
+
         if (_dragMode == SelectionDragMode.None) return;
 
         _dragMode = SelectionDragMode.None;
@@ -272,6 +321,7 @@ public partial class ScreenshotOverlayWindow : Window
             CopiedToClipboard = false;
             ResetDimFullScreen(ActualWidth, ActualHeight);
             SelectionBorder.Visibility = Visibility.Collapsed;
+            AnnotationCanvas.Visibility = Visibility.Collapsed;
             SizeBadge.Visibility = Visibility.Collapsed;
             ActionToolbar.Visibility = Visibility.Collapsed;
             SetHandlesVisibility(Visibility.Collapsed);
@@ -285,22 +335,46 @@ public partial class ScreenshotOverlayWindow : Window
         SelectedRegionPx = ConvertDipToPhysicalCrop(_selection);
         CopiedToClipboard = false;
 
-        // Present handles + ActionToolbar with 0ms latency while PNG/DIB encodes off the UI thread
         UpdateSelectionVisuals(_selection, showCopiedSuffix: false, showHandles: true);
         PositionActionToolbar(_selection);
         AnimateToolbarEntrance();
         UpdateHoverCursor(e.GetPosition(OverlayCanvas));
 
-        int gen = ++_commitGeneration;
-        var region = SelectedRegionPx;
-        _ = CommitSelectionInBackgroundAsync(region, gen);
+        TriggerAsyncClipboardCommit();
     }
 
-    private async Task CommitSelectionInBackgroundAsync(Rectangle region, int generation)
+    private void OnAnnotationsChanged()
+    {
+        UndoBtn.IsEnabled = _annotationController.HasAnnotations;
+        if (!_hasSelection || _dragMode != SelectionDragMode.None)
+            return;
+
+        CopiedToClipboard = false;
+        var pxRect = ConvertDipToPhysicalCrop(_selection);
+        SizeBadgeText.Text = $"{pxRect.Width} × {pxRect.Height} px";
+        TriggerAsyncClipboardCommit();
+    }
+
+    private void TriggerAsyncClipboardCommit()
+    {
+        int gen = ++_commitGeneration;
+        var region = SelectedRegionPx;
+        var annotations = _annotationController.SnapshotAnnotations();
+        double sx = CaptureScaleX;
+        double sy = CaptureScaleY;
+        _ = CommitSelectionInBackgroundAsync(region, annotations, sx, sy, gen);
+    }
+
+    private async Task CommitSelectionInBackgroundAsync(
+        Rectangle region,
+        IReadOnlyList<ScreenshotAnnotation> annotations,
+        double scaleX,
+        double scaleY,
+        int generation)
     {
         if (_onSelectionCommittedAsync is null) return;
 
-        bool copied = await _onSelectionCommittedAsync(region);
+        bool copied = await _onSelectionCommittedAsync(region, annotations, scaleX, scaleY);
         if (generation != _commitGeneration || !IsLoaded)
             return;
 
@@ -314,8 +388,67 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void RootGrid_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_annotationController.IsEditingText)
+        {
+            _annotationController.CancelPendingText();
+            e.Handled = true;
+            return;
+        }
+
         Complete(_hasSelection ? ScreenshotAction.CopyToClipboard : ScreenshotAction.Cancel);
         e.Handled = true;
+    }
+
+    private void ToolButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton btn || btn.Tag is not string tag)
+            return;
+
+        if (!Enum.TryParse<AnnotationTool>(tag, out var tool))
+            return;
+
+        SetActiveTool(btn.IsChecked == true ? tool : AnnotationTool.None);
+        if (_hasSelection)
+            PositionActionToolbar(_selection);
+    }
+
+    private void SetActiveTool(AnnotationTool tool)
+    {
+        if (_annotationController.IsEditingText)
+            _annotationController.CommitPendingText();
+
+        _annotationController.ActiveTool = tool;
+        foreach (var tb in _toolButtons)
+        {
+            bool match = tb.Tag is string s && Enum.TryParse<AnnotationTool>(s, out var t) && t == tool;
+            tb.IsChecked = match;
+        }
+
+        AnnotationStyleBar.Visibility = tool != AnnotationTool.None ? Visibility.Visible : Visibility.Collapsed;
+        ColorSwatchesPanel.Visibility = tool == AnnotationTool.Mosaic ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void StrokeSize_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton rb && rb.Tag is string s &&
+            double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double size))
+        {
+            _annotationController.ActiveStrokeWidth = size;
+        }
+    }
+
+    private void ColorSwatch_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton rb && rb.Tag is string hex &&
+            uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint argb))
+        {
+            _annotationController.ActiveArgbColor = argb;
+        }
+    }
+
+    private void UndoButton_Click(object sender, RoutedEventArgs e)
+    {
+        _annotationController.Undo();
     }
 
     private void UpdateAimingGuides(System.Windows.Point pt)
@@ -369,6 +502,17 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
 
+        if (_annotationController.ActiveTool != AnnotationTool.None)
+        {
+            bool inside = pt.X >= _selection.X && pt.X <= _selection.Right &&
+                          pt.Y >= _selection.Y && pt.Y <= _selection.Bottom;
+            if (inside)
+            {
+                SetGridCursor(_annotationController.ActiveTool == AnnotationTool.Text ? Cursors.IBeam : Cursors.Cross);
+                return;
+            }
+        }
+
         SetGridCursor(GetCursorForMode(ScreenshotSelectionGeometry.HitTest(_selection, pt.X, pt.Y)));
     }
 
@@ -397,12 +541,15 @@ public partial class ScreenshotOverlayWindow : Window
         {
             ResetDimFullScreen(ActualWidth, ActualHeight);
             SelectionBorder.Visibility = Visibility.Collapsed;
+            AnnotationCanvas.Visibility = Visibility.Collapsed;
             SizeBadge.Visibility = Visibility.Collapsed;
             SetHandlesVisibility(Visibility.Collapsed);
             return;
         }
 
         UpdateDimStrips(bounds);
+        _annotationController.UpdateSelectionFrame(bounds.X, bounds.Y, bounds.Width, bounds.Height, CaptureScaleX, CaptureScaleY);
+
         SelectionBorder.Visibility = Visibility.Visible;
         Canvas.SetLeft(SelectionBorder, bounds.X - 2);
         Canvas.SetTop(SelectionBorder, bounds.Y - 2);
@@ -461,7 +608,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void PositionActionToolbar(SelectionBounds b)
     {
         ActionToolbar.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
-        double tbWidth = ActionToolbar.DesiredSize.Width > 0 ? ActionToolbar.DesiredSize.Width : 260;
+        double tbWidth = ActionToolbar.DesiredSize.Width > 0 ? ActionToolbar.DesiredSize.Width : 480;
         double tbHeight = ActionToolbar.DesiredSize.Height > 0 ? ActionToolbar.DesiredSize.Height : 42;
 
         double left = Math.Clamp(b.Right - tbWidth, 8, Math.Max(8, ActualWidth - tbWidth - 8));
@@ -493,8 +640,8 @@ public partial class ScreenshotOverlayWindow : Window
 
     private Rectangle ConvertDipToPhysicalCrop(SelectionBounds bounds)
     {
-        double scaleX = ActualWidth > 0 ? _virtualBoundsPx.Width / ActualWidth : 1.0;
-        double scaleY = ActualHeight > 0 ? _virtualBoundsPx.Height / ActualHeight : 1.0;
+        double scaleX = CaptureScaleX;
+        double scaleY = CaptureScaleY;
 
         int x = (int)Math.Round(bounds.X * scaleX);
         int y = (int)Math.Round(bounds.Y * scaleY);
@@ -510,6 +657,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void Complete(ScreenshotAction action)
     {
+        _annotationController.CommitPendingText();
         ChosenAction = action;
         DialogResult = action != ScreenshotAction.Cancel;
         Close();

@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.0.0"
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -9,6 +9,15 @@ $csproj = Join-Path $repoRoot "src\AgyClip\AgyClip.csproj"
 $issPath = Join-Path $PSScriptRoot "502Clip.iss"
 $stagingDir = Join-Path $PSScriptRoot "staging"
 $outputDir = Join-Path $PSScriptRoot "output"
+
+# Single Source of Truth: read <Version> from AgyClip.csproj when -Version is omitted
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    [xml]$projXml = Get-Content -Path $csproj -Raw -Encoding UTF8
+    $Version = ($projXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+    if ([string]::IsNullOrWhiteSpace($Version)) {
+        throw "未能在 $csproj 中读取 <Version> 字段。"
+    }
+}
 
 # Ensure Inno Setup script has UTF-8 BOM so Chinese messages render accurately
 $issRaw = Get-Content -Path $issPath -Raw -Encoding UTF8
@@ -57,8 +66,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $setupFile = Join-Path $outputDir "$outputName.exe"
+$zipFile = Join-Path $outputDir "502Clip-Portable-$Version-win-x64.zip"
+if (Test-Path $zipFile) { Remove-Item $zipFile -Force }
+Compress-Archive -Path (Join-Path $stagingDir "*") -DestinationPath $zipFile -CompressionLevel Optimal
+
 $sizeMb = [math]::Round((Get-Item $setupFile).Length / 1MB, 2)
+$zipMb = [math]::Round((Get-Item $zipFile).Length / 1MB, 2)
 Write-Host ""
-Write-Host "安装包生成成功！" -ForegroundColor Green
-Write-Host "路径: $setupFile" -ForegroundColor Green
-Write-Host "大小: $sizeMb MB" -ForegroundColor Green
+Write-Host "发布产物生成成功（v$Version）！" -ForegroundColor Green
+Write-Host "安装包: $setupFile ($sizeMb MB)" -ForegroundColor Green
+Write-Host "便携包: $zipFile ($zipMb MB)" -ForegroundColor Green

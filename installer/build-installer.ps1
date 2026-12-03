@@ -1,6 +1,6 @@
 ﻿param(
     [string]$Version = "1.0.0",
-    [switch]$FrameworkDependent
+    [switch]$SelfContained
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,8 +35,9 @@ if (Test-Path $stagingDir) { Remove-Item $stagingDir -Recurse -Force }
 New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
 New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 
-$selfContainedArg = if ($FrameworkDependent) { "--no-self-contained" } else { "--self-contained" }
-$modeLabel = if ($FrameworkDependent) { "依赖 .NET 10 运行时（轻量版）" } else { "独立自包含（无需预装 .NET 运行时）" }
+$selfContainedArg = if ($SelfContained) { "--self-contained" } else { "--no-self-contained" }
+$suffix = if ($SelfContained) { "-Standalone" } else { "" }
+$modeLabel = if ($SelfContained) { "离线独立版（内置 .NET 10）" } else { "极简标准版（约 3MB）" }
 Write-Host "==> [2/3] 发布 502Clip v$Version ($modeLabel)..." -ForegroundColor Cyan
 
 dotnet publish $csproj `
@@ -46,6 +47,7 @@ dotnet publish $csproj `
     -p:Version=$Version `
     -p:DebugType=none `
     -p:DebugSymbols=false `
+    -p:SatelliteResourceLanguages=en `
     -o $stagingDir `
     --verbosity minimal
 
@@ -53,13 +55,20 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish 失败，退出码: $LASTEXITCODE"
 }
 
+# Remove non-runtime diagnostic binaries if present in self-contained mode
+foreach ($bloat in @("createdump.exe", "Microsoft.DiaSymReader.Native.amd64.dll")) {
+    $p = Join-Path $stagingDir $bloat
+    if (Test-Path $p) { Remove-Item $p -Force }
+}
+
 Write-Host "==> [3/3] 使用 Inno Setup 编译安装包..." -ForegroundColor Cyan
-& $iscc "/DMyAppVersion=$Version" "/DStagingDir=$stagingDir" $issPath
+$baseName = "502Clip-Setup-$Version$suffix"
+& $iscc "/DMyAppVersion=$Version" "/DStagingDir=$stagingDir" "/DOutputName=$baseName" $issPath
 if ($LASTEXITCODE -ne 0) {
     throw "ISCC 编译安装包失败，退出码: $LASTEXITCODE"
 }
 
-$installerExe = Join-Path $outputDir "502Clip-Setup-$Version.exe"
+$installerExe = Join-Path $outputDir "$baseName.exe"
 $sizeMb = [Math]::Round((Get-Item $installerExe).Length / 1MB, 2)
 Write-Host ""
 Write-Host "安装包生成成功！" -ForegroundColor Green

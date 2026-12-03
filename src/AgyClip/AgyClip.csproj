@@ -15,6 +15,14 @@
     <Product>502Clip</Product>
     <Description>502Clip — Apple 极简风格、按应用自动切换的全格式剪贴板管理器</Description>
     <ApplicationIcon>Resources\502Clip.ico</ApplicationIcon>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 
   <ItemGroup>

@@ -9,6 +9,7 @@ public sealed class ForegroundTrackerService : IDisposable
     private readonly IClipLibraryService _library;
     private readonly IAppSettingsStore _settingsStore;
     private readonly int _ownProcessId;
+    private readonly HashSet<string> _persistedApps = new(StringComparer.OrdinalIgnoreCase);
 
     private IntPtr _hookHandle;
     private Win32WindowHook.WinEventDelegate? _hookDelegate;
@@ -85,13 +86,17 @@ public sealed class ForegroundTrackerService : IDisposable
 
         CurrentApp = resolved;
 
-        try
+        // Avoid redundant SQLite disk writes on every focus switch for already-recorded apps
+        if (changed && _persistedApps.Add(resolved.AppKey))
         {
-            _library.UpsertApp(resolved);
-        }
-        catch (Exception ex)
-        {
-            AppLogger.LogError("ForegroundTrackerService.UpsertApp", ex);
+            try
+            {
+                _library.UpsertApp(resolved);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("ForegroundTrackerService.UpsertApp", ex);
+            }
         }
 
         if (changed)

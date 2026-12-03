@@ -21,11 +21,6 @@
             <Setter Property="CornerRadius" Value="4.5" />
             <Setter Property="IsHitTestVisible" Value="False" />
             <Setter Property="Visibility" Value="Collapsed" />
-            <Setter Property="Effect">
-                <Setter.Value>
-                    <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.32" Color="Black" />
-                </Setter.Value>
-            </Setter>
         </Style>
     </Window.Resources>
 
@@ -105,9 +100,6 @@
                 <Border.RenderTransform>
                     <TranslateTransform x:Name="HintPillTranslate" Y="-10" />
                 </Border.RenderTransform>
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.28" Color="Black" />
-                </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse Width="7" Height="7" Fill="{StaticResource BrandOrangeBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
                     <TextBlock Text="{DynamicResource Str_ShotHint}"
@@ -165,9 +157,6 @@
                 <Border.RenderTransform>
                     <TranslateTransform x:Name="ToolbarTranslate" Y="0" />
                 </Border.RenderTransform>
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="20" ShadowDepth="5" Opacity="0.26" Color="Black" />
-                </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="{DynamicResource Str_ShotSaveToClip}"
                             Background="{StaticResource BrandOrangeBrush}"

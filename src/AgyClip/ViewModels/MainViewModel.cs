@@ -360,11 +360,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
             : $"{app.DisplayName} · {app.ProfileKey}";
 
         ActiveAppDisplayName = label;
-        ActiveAppIcon = ImageHelper.FromPngBytes(app.IconPng);
+        ActiveAppIcon = ImageHelper.FromPngBytes(app.IconPng, decodePixelWidth: 32);
 
         if (changed)
         {
-            RefreshApps();
+            if (!KnownApps.Any(a => string.Equals(a.AppKey, app.AppKey, StringComparison.OrdinalIgnoreCase)))
+                RefreshApps();
             RefreshItems();
         }
     }
@@ -379,7 +380,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public void RefreshItems()
     {
-        var appLookup = _library.GetAllApps()
+        if (KnownApps.Count == 0)
+            RefreshApps();
+
+        var appLookup = KnownApps
             .ToDictionary(a => a.AppKey, a => a.DisplayName, StringComparer.OrdinalIgnoreCase);
 
         var rows = _library.QueryItems(

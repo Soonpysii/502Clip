@@ -4,6 +4,9 @@
 #ifndef StagingDir
   #define StagingDir "staging"
 #endif
+#ifndef OutputName
+  #define OutputName "502Clip-Setup-" + MyAppVersion
+#endif
 
 [Setup]
 AppId={{7E8B1A92-4F55-4E6D-9B2C-502C119A0001}
@@ -24,10 +27,10 @@ SetupIconFile=..\src\AgyClip\Resources\502Clip.ico
 UninstallDisplayIcon={app}\502Clip.exe
 UninstallDisplayName=502Clip
 WizardStyle=modern
-Compression=lzma2/max
+Compression=lzma2/ultra64
 SolidCompression=yes
 OutputDir=output
-OutputBaseFilename=502Clip-Setup-{#MyAppVersion}
+OutputBaseFilename={#OutputName}
 CloseApplications=force
 CloseApplicationsFilter=502Clip.exe
 RestartApplications=no
@@ -91,3 +94,46 @@ Type: files; Name: "{app}\502clip-error.log"
 
 [Run]
 Filename: "{app}\502Clip.exe"; Description: "立即启动 502Clip"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function HasDotNet10DesktopRuntime(): Boolean;
+var
+  Names: TArrayOfString;
+  I: Integer;
+  SubKey: String;
+  FindRec: TFindRec;
+begin
+  Result := False;
+  SubKey := 'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App';
+  if RegGetValueNames(HKLM, SubKey, Names) then
+  begin
+    for I := 0 to GetArrayLength(Names) - 1 do
+    begin
+      if Pos('10.', Names[I]) = 1 then
+      begin
+        Result := True;
+        Exit;
+      end;
+    end;
+  end;
+  if DirExists(ExpandConstant('{pf64}\dotnet\shared\Microsoft.WindowsDesktop.App')) then
+  begin
+    if FindFirst(ExpandConstant('{pf64}\dotnet\shared\Microsoft.WindowsDesktop.App\10.*'), FindRec) then
+    begin
+      FindClose(FindRec);
+      Result := True;
+    end;
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+var
+  ErrorCode: Integer;
+begin
+  Result := True;
+  if not HasDotNet10DesktopRuntime() then
+  begin
+    if MsgBox('运行 502Clip 需要 Microsoft .NET 10 Desktop Runtime (x64)。是否立即打开官方下载页面？', mbConfirmation, MB_YESNO) = IDYES then
+      ShellExec('open', 'https://dotnet.microsoft.com/download/dotnet/10.0', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
+  end;
+end;

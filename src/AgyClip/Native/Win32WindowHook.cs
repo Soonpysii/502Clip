@@ -17,6 +17,7 @@ public static class Win32WindowHook
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
     private static readonly ConcurrentDictionary<string, byte[]?> IconCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, string> DisplayNameCache = new(StringComparer.OrdinalIgnoreCase);
 
     public delegate void WinEventDelegate(
         IntPtr hWinEventHook,
@@ -180,20 +181,23 @@ public static class Win32WindowHook
 
     private static string ResolveFriendlyDisplayName(string exePath, string fallbackExeName)
     {
-        try
+        return DisplayNameCache.GetOrAdd(exePath, path =>
         {
-            var info = FileVersionInfo.GetVersionInfo(exePath);
-            if (!string.IsNullOrWhiteSpace(info.FileDescription))
-                return info.FileDescription.Trim();
-            if (!string.IsNullOrWhiteSpace(info.ProductName))
-                return info.ProductName.Trim();
-        }
-        catch
-        {
-            // Ignore metadata read errors
-        }
+            try
+            {
+                var info = FileVersionInfo.GetVersionInfo(path);
+                if (!string.IsNullOrWhiteSpace(info.FileDescription))
+                    return info.FileDescription.Trim();
+                if (!string.IsNullOrWhiteSpace(info.ProductName))
+                    return info.ProductName.Trim();
+            }
+            catch
+            {
+                // Ignore metadata read errors
+            }
 
-        return Path.GetFileNameWithoutExtension(fallbackExeName);
+            return Path.GetFileNameWithoutExtension(fallbackExeName);
+        });
     }
 
     private static byte[]? ExtractIconPngCached(string exePath)

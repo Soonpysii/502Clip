@@ -212,29 +212,50 @@
             </DockPanel>
         </StackPanel>
 
-        <!-- Row 4: Clean White Elevated Cards List -->
+        <!-- Row 4: UI-Virtualized Clean White Cards List -->
         <Grid Grid.Row="4">
-            <ScrollViewer VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled"
-                          PanningMode="VerticalOnly">
-                <ItemsControl ItemsSource="{Binding Items}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate DataType="{x:Type vm:ClipItemViewModel}">
-                            <Border x:Name="CardBorder"
-                                    Background="{StaticResource BgCardBrush}"
-                                    BorderBrush="{StaticResource BorderSubtleBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="11"
-                                    Margin="0,1,2,7"
-                                    Cursor="Hand"
-                                    ToolTip="{Binding TooltipSummary}"
-                                    ToolTipService.InitialShowDelay="500"
-                                    MouseLeftButtonUp="Card_MouseLeftButtonUp"
-                                    MouseRightButtonUp="Card_MouseRightButtonUp">
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.045" Color="Black" />
-                                </Border.Effect>
-                                <Grid Margin="11,9,10,9">
+            <ListBox ItemsSource="{Binding Items}"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     Padding="0"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.CanContentScroll="True"
+                     ScrollViewer.PanningMode="VerticalOnly"
+                     VirtualizingStackPanel.IsVirtualizing="True"
+                     VirtualizingStackPanel.VirtualizationMode="Recycling"
+                     VirtualizingStackPanel.ScrollUnit="Pixel">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="Focusable" Value="False" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ContentPresenter />
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate DataType="{x:Type vm:ClipItemViewModel}">
+                        <Border x:Name="CardBorder"
+                                Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="11"
+                                Margin="0,1,2,7"
+                                Cursor="Hand"
+                                ToolTip="{Binding TooltipSummary}"
+                                ToolTipService.InitialShowDelay="500"
+                                MouseLeftButtonUp="Card_MouseLeftButtonUp"
+                                MouseRightButtonUp="Card_MouseRightButtonUp">
+                            <Grid Margin="11,9,10,9">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
@@ -309,11 +330,6 @@
                                 <Trigger SourceName="CardBorder" Property="IsMouseOver" Value="True">
                                     <Setter TargetName="CardBorder" Property="Background" Value="{StaticResource BgCardHoverBrush}" />
                                     <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
-                                    <Setter TargetName="CardBorder" Property="Effect">
-                                        <Setter.Value>
-                                            <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.08" Color="Black" />
-                                        </Setter.Value>
-                                    </Setter>
                                     <Setter TargetName="EditBtn" Property="Visibility" Value="Visible" />
                                     <Setter TargetName="DelBtn" Property="Visibility" Value="Visible" />
                                 </Trigger>
@@ -323,9 +339,8 @@
                                 </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
+                </ListBox.ItemTemplate>
+            </ListBox>
 
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24"
                         Visibility="{Binding IsEmptyState, Converter={StaticResource BoolToVis}}">
@@ -368,9 +383,6 @@
                         </Style.Triggers>
                     </Style>
                 </Border.Style>
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.24" Color="Black" />
-                </Border.Effect>
                 <TextBlock Text="{Binding ToastText}" Foreground="#FFFFFF" FontSize="12" FontWeight="Medium" />
             </Border>
         </Grid>

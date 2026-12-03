@@ -121,6 +121,7 @@ public sealed class ScreenshotController
 
             IsCapturing = false;
             _restoreHostWindow();
+            Win32MemoryHelper.TrimWorkingSet(compactLargeObjectHeap: true);
         }
     }
 

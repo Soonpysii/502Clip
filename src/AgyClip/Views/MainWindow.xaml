@@ -18,21 +18,25 @@
         UseLayoutRounding="True"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
 
-    <Border x:Name="RootShell"
-            Background="{StaticResource ShellSurfaceBrush}"
-            BorderBrush="{StaticResource BorderStrongBrush}"
-            BorderThickness="1"
-            CornerRadius="15"
-            Margin="12"
-            RenderTransformOrigin="0.5,0.5">
-        <Border.RenderTransform>
+    <!-- Pure 2D layered Apple ambient shadow (zero DropShadowEffect / zero D3D9 GPU driver load) -->
+    <Grid x:Name="RootShell"
+          Margin="8"
+          RenderTransformOrigin="0.5,0.5">
+        <Grid.RenderTransform>
             <ScaleTransform x:Name="ShellScale" ScaleX="1" ScaleY="1" />
-        </Border.RenderTransform>
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="14" ShadowDepth="2.5" Opacity="0.14" Color="Black" />
-        </Border.Effect>
+        </Grid.RenderTransform>
 
-        <Grid>
+        <!-- Soft concentric ambient shadow rings -->
+        <Border Margin="0,2,0,-2" CornerRadius="19" BorderBrush="#06000000" BorderThickness="2" IsHitTestVisible="False" />
+        <Border Margin="1.5,3,1.5,-1" CornerRadius="17.5" BorderBrush="#0B000000" BorderThickness="1.5" IsHitTestVisible="False" />
+        <Border Margin="3,4,3,0" CornerRadius="16" BorderBrush="#13000000" BorderThickness="1" IsHitTestVisible="False" />
+
+        <Border Margin="4"
+                Background="{StaticResource ShellSurfaceBrush}"
+                BorderBrush="{StaticResource BorderStrongBrush}"
+                BorderThickness="1"
+                CornerRadius="15">
+            <Grid>
             <!-- Subtle macOS glass specular inner rim -->
             <Border BorderBrush="{StaticResource ShellInnerHighlightBrush}"
                     BorderThickness="1"
@@ -94,5 +98,6 @@
                 </Grid>
             </Border>
         </Grid>
-    </Border>
+        </Border>
+    </Grid>
 </Window>

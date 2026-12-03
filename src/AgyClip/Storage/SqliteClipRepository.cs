@@ -17,6 +17,7 @@ public sealed class SqliteClipRepository : IClipRepository
     private readonly object _lock = new();
     private readonly string _dbPath;
     private readonly string _connectionString;
+    private SqliteConnection? _persistentConn;
     private bool _disposed;
 
     public string DatabasePath => _dbPath;
@@ -41,7 +42,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 PRAGMA journal_mode = DELETE;
@@ -120,21 +121,35 @@ public sealed class SqliteClipRepository : IClipRepository
         cmd.ExecuteNonQuery();
     }
 
-    private SqliteConnection OpenConnection()
+    private SqliteConnection GetConnection()
     {
+        if (_persistentConn is not null && _persistentConn.State == System.Data.ConnectionState.Open)
+            return _persistentConn;
+
+        _persistentConn?.Dispose();
         var conn = new SqliteConnection(_connectionString);
         conn.Open();
         using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;";
+        pragma.CommandText = "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -2000;";
         pragma.ExecuteNonQuery();
+        _persistentConn = conn;
         return conn;
+    }
+
+    private void ClosePersistentConnection()
+    {
+        if (_persistentConn is not null)
+        {
+            try { _persistentConn.Close(); _persistentConn.Dispose(); } catch { }
+            _persistentConn = null;
+        }
     }
 
     public void UpsertApp(AppProfile app)
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO apps (app_key, display_name, exe_path, icon_png, profile_key, last_seen_at)
@@ -159,7 +174,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT app_key, display_name, exe_path, icon_png, profile_key, last_seen_at
@@ -188,7 +203,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT app_key, display_name, exe_path, icon_png, profile_key, last_seen_at
@@ -216,7 +231,7 @@ public sealed class SqliteClipRepository : IClipRepository
 
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var tx = conn.BeginTransaction();
 
             using (var cmd = conn.CreateCommand())
@@ -258,7 +273,7 @@ public sealed class SqliteClipRepository : IClipRepository
 
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var tx = conn.BeginTransaction();
 
             // Deduplicate within same profile_key
@@ -337,7 +352,7 @@ public sealed class SqliteClipRepository : IClipRepository
 
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var tx = conn.BeginTransaction();
             var id = InsertItemWithFormats(conn, tx, item, formats);
             tx.Commit();
@@ -470,7 +485,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
 
             var conditions = new List<string>();
@@ -525,7 +540,8 @@ public sealed class SqliteClipRepository : IClipRepository
                     : "ORDER BY updated_at DESC";
 
             cmd.CommandText = $"""
-                SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
+                SELECT id, app_key, profile_key, content_type, title, note, preview_text,
+                       CASE WHEN plain_text IS NOT NULL AND LENGTH(plain_text) > 700 THEN SUBSTR(plain_text, 1, 700) ELSE plain_text END,
                        thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
                        created_at, updated_at, use_count
                 FROM clip_items
@@ -549,7 +565,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
@@ -568,7 +584,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT id, item_id, format_id, format_name, is_custom, raw_data
@@ -605,7 +621,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var tx = conn.BeginTransaction();
 
             var existing = GetItemByIdInTx(conn, tx, id);
@@ -715,7 +731,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "UPDATE clip_items SET pin_scope = $scope, updated_at = $now WHERE id = $id;";
             cmd.Parameters.AddWithValue("$scope", (int)scope);
@@ -729,7 +745,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "UPDATE clip_items SET use_count = use_count + 1 WHERE id = $id;";
             cmd.Parameters.AddWithValue("$id", id);
@@ -741,7 +757,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "DELETE FROM clip_items WHERE id = $id;";
             cmd.Parameters.AddWithValue("$id", id);
@@ -753,7 +769,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             if (string.IsNullOrWhiteSpace(profileKey))
             {
@@ -772,7 +788,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT value FROM settings WHERE key = 'app_settings';";
             var json = cmd.ExecuteScalar() as string;
@@ -795,7 +811,7 @@ public sealed class SqliteClipRepository : IClipRepository
         var json = JsonSerializer.Serialize(settings, SettingsJsonOptions);
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO settings (key, value) VALUES ('app_settings', $val)
@@ -810,7 +826,7 @@ public sealed class SqliteClipRepository : IClipRepository
     {
         lock (_lock)
         {
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT COUNT(*), COALESCE(SUM(CASE WHEN pin_scope > 0 THEN 1 ELSE 0 END), 0) FROM clip_items;";
             using var reader = cmd.ExecuteReader();
@@ -841,7 +857,7 @@ public sealed class SqliteClipRepository : IClipRepository
             if (File.Exists(fullDest))
                 File.Delete(fullDest);
 
-            using var conn = OpenConnection();
+            var conn = GetConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "VACUUM INTO $dest;";
             cmd.Parameters.AddWithValue("$dest", fullDest);
@@ -861,6 +877,7 @@ public sealed class SqliteClipRepository : IClipRepository
         {
             lock (_lock)
             {
+                ClosePersistentConnection();
                 SqliteConnection.ClearAllPools();
                 var walPath = _dbPath + "-wal";
                 var shmPath = _dbPath + "-shm";
@@ -885,7 +902,7 @@ public sealed class SqliteClipRepository : IClipRepository
             using var srcConn = new SqliteConnection(srcConnStr);
             srcConn.Open();
 
-            using var dstConn = OpenConnection();
+            var dstConn = GetConnection();
             using var tx = dstConn.BeginTransaction();
 
             // Merge apps
@@ -992,7 +1009,7 @@ public sealed class SqliteClipRepository : IClipRepository
         {
             try
             {
-                using var conn = OpenConnection();
+                var conn = GetConnection();
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;";
                 cmd.ExecuteNonQuery();
@@ -1003,6 +1020,7 @@ public sealed class SqliteClipRepository : IClipRepository
             }
             finally
             {
+                ClosePersistentConnection();
                 SqliteConnection.ClearAllPools();
             }
         }

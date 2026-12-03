@@ -1,5 +1,8 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
 using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Native;
@@ -14,6 +17,12 @@ namespace AgyClip;
 /// </summary>
 public partial class App : System.Windows.Application
 {
+    static App()
+    {
+        // Set BEFORE WPF's MIL core initializes so Direct3D9 driver DLLs & shader compiler threads are never loaded
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+    }
+
     private SingleInstanceGuard? _singleInstance;
     private IClipRepository? _repository;
     private IAppSettingsStore? _settingsStore;
@@ -76,6 +85,15 @@ public partial class App : System.Windows.Application
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => _trayController.SyncAutoCaptureChecked(enabled);
         _settingsStore.SettingsChanged += (_, s) => _trayController.SyncAutoPasteChecked(s.AutoPasteOnClick);
         _mainWindow.Show();
+
+        // Trim one-time cold-start pages shortly after initial render completes
+        var trimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        trimTimer.Tick += (_, _) =>
+        {
+            trimTimer.Stop();
+            Win32MemoryHelper.TrimWorkingSet(compactLargeObjectHeap: false);
+        };
+        trimTimer.Start();
     }
 
     private void ExitApplication()

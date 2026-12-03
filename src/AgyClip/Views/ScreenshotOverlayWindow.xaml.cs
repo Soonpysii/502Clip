@@ -23,6 +23,7 @@ public partial class ScreenshotOverlayWindow : Window
     private readonly Action? _onOverlayVisible;
     private readonly Border[] _handles;
     private readonly Cursor _crosshairCursor;
+    private readonly SolidColorBrush _swatchBrush = new(MediaColor.FromRgb(255, 255, 255));
 
     private SelectionDragMode _dragMode = SelectionDragMode.None;
     private SelectionBounds _dragOrigin;
@@ -46,6 +47,7 @@ public partial class ScreenshotOverlayWindow : Window
         _onSelectionCommitted = onSelectionCommitted;
         _onOverlayVisible = onOverlayVisible;
         DesktopImage.Source = desktop.FrozenSource;
+        ColorSwatchDot.Background = _swatchBrush;
         _handles = [HandleNW, HandleN, HandleNE, HandleE, HandleSE, HandleS, HandleSW, HandleW];
 
         // Colorful high-contrast hardware cursor (falls back cleanly to Cross if Win32 fails)
@@ -249,7 +251,7 @@ public partial class ScreenshotOverlayWindow : Window
         int py = (int)Math.Round(y * (_virtualBoundsPx.Height / ActualHeight));
         var sample = Win32ScreenCapture.SamplePixelColor(_desktop.Bitmap, px, py);
 
-        ColorSwatchDot.Background = new SolidColorBrush(MediaColor.FromRgb(sample.R, sample.G, sample.B));
+        _swatchBrush.Color = MediaColor.FromRgb(sample.R, sample.G, sample.B);
         CursorInfoText.Text = $"{px}, {py} · #{sample.R:X2}{sample.G:X2}{sample.B:X2}";
         CursorInfoPill.Visibility = Visibility.Visible;
 
@@ -419,6 +421,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        DesktopImage.Source = null;
         if (!ReferenceEquals(_crosshairCursor, Cursors.Cross))
             _crosshairCursor.Dispose();
     }

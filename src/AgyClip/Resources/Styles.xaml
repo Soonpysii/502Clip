@@ -64,9 +64,6 @@
                             Background="{TemplateBinding Background}"
                             CornerRadius="8.5"
                             RenderTransformOrigin="0.5,0.5">
-                        <Border.Effect>
-                            <DropShadowEffect BlurRadius="6" ShadowDepth="1.5" Opacity="0.14" Color="Black" />
-                        </Border.Effect>
                         <Grid>
                             <!-- Top specular highlight rim -->
                             <Border CornerRadius="8.5"
@@ -121,9 +118,6 @@
                             BorderThickness="{TemplateBinding BorderThickness}"
                             CornerRadius="8.5"
                             RenderTransformOrigin="0.5,0.5">
-                        <Border.Effect>
-                            <DropShadowEffect BlurRadius="5" ShadowDepth="1" Opacity="0.06" Color="Black" />
-                        </Border.Effect>
                         <Grid>
                             <Border x:Name="HoverLayer"
                                     Background="#0A000000"
@@ -208,11 +202,8 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="#FFFFFF" />
-                            <Setter TargetName="Bd" Property="Effect">
-                                <Setter.Value>
-                                    <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.11" Color="Black" />
-                                </Setter.Value>
-                            </Setter>
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="#DCDCE2" />
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="1" />
                             <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
                             <Setter Property="FontWeight" Value="SemiBold" />
                         </Trigger>
@@ -287,19 +278,11 @@
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
                             CornerRadius="9">
-                        <Border.Effect>
-                            <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.04" Color="Black" />
-                        </Border.Effect>
                         <ScrollViewer x:Name="PART_ContentHost" Margin="0" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Bd" Property="BorderBrush" Value="#7E7E85" />
-                            <Setter TargetName="Bd" Property="Effect">
-                                <Setter.Value>
-                                    <DropShadowEffect BlurRadius="8" ShadowDepth="0" Opacity="0.12" Color="#1D1D1F" />
-                                </Setter.Value>
-                            </Setter>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -349,15 +332,14 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">
-                    <Border Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="11"
-                            Padding="{TemplateBinding Padding}">
-                        <Border.Effect>
-                            <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.15" Color="Black" />
-                        </Border.Effect>
-                        <StackPanel IsItemsHost="True" />
+                    <Border BorderBrush="#14000000" BorderThickness="1.5" CornerRadius="12.5" Margin="2">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="11"
+                                Padding="{TemplateBinding Padding}">
+                            <StackPanel IsItemsHost="True" />
+                        </Border>
                     </Border>
                 </ControlTemplate>
             </Setter.Value>
@@ -380,11 +362,10 @@
                             <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" />
                             <TextBlock x:Name="Arrow" Grid.Column="1" Text="›" FontSize="14" Margin="14,0,0,0" Foreground="#8E8E93" Visibility="Collapsed" VerticalAlignment="Center" />
                             <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Right" IsOpen="{TemplateBinding IsSubmenuOpen}" Focusable="False">
-                                <Border Background="#FCFFFFFF" BorderBrush="#DCDCE2" BorderThickness="1" CornerRadius="11" Padding="4">
-                                    <Border.Effect>
-                                        <DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.14" Color="Black" />
-                                    </Border.Effect>
-                                    <StackPanel IsItemsHost="True" />
+                                <Border BorderBrush="#14000000" BorderThickness="1.5" CornerRadius="12.5" Margin="2">
+                                    <Border Background="#FCFFFFFF" BorderBrush="#DCDCE2" BorderThickness="1" CornerRadius="11" Padding="4">
+                                        <StackPanel IsItemsHost="True" />
+                                    </Border>
                                 </Border>
                             </Popup>
                         </Grid>
@@ -436,11 +417,8 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="#FFFFFF" />
-                            <Setter TargetName="Bd" Property="Effect">
-                                <Setter.Value>
-                                    <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.10" Color="Black" />
-                                </Setter.Value>
-                            </Setter>
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="#E2E2E8" />
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="1" />
                             <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
                             <Setter Property="FontWeight" Value="SemiBold" />
                         </Trigger>

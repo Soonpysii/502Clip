@@ -1,6 +1,6 @@
 # 502Clip — Apple 极简风格、按软件自动切换的全格式剪贴板管理器
 
-基于 **.NET 10 WPF + Win32 原生 API + 单文件 SQLite** 构建的轻量级、绿色便携 Windows 剪贴板工具。
+基于 **.NET Framework 4.8 WPF + Win32 原生 API + 单文件 SQLite** 构建的轻量级、绿色便携 Windows 剪贴板工具（Windows 10 / Windows 11 系统自带运行库，开箱即用、无需额外安装 .NET 运行时）。
 
 ## 核心特性
 
@@ -40,9 +40,9 @@
 dotnet test AgyClip.sln --verbosity normal
 
 # 发布绿色便携版到 publish 目录
-dotnet publish src\AgyClip\AgyClip.csproj -c Release -r win-x64 --no-self-contained -o publish
+dotnet publish src\AgyClip\AgyClip.csproj -c Release -o publish
 
-# 生成独立自包含 Windows 安装包（无需目标电脑预装 .NET 10）
+# 生成极简 Windows 安装包（Win10/11 开箱即用，免装运行库）
 powershell -ExecutionPolicy Bypass -File .\installer\build-installer.ps1
 # 输出位置：installer\output\502Clip-Setup-1.0.0.exe
 ```

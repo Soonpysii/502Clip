@@ -22,7 +22,7 @@ public sealed class ForegroundTrackerService : IDisposable
     {
         _library = library;
         _settingsStore = settingsStore;
-        _ownProcessId = Environment.ProcessId;
+        _ownProcessId = Net48Compat.CurrentProcessId;
         _settingsStore.SettingsChanged += OnSettingsChanged;
     }
 

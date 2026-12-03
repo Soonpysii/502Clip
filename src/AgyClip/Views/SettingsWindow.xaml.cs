@@ -40,7 +40,7 @@ public partial class SettingsWindow : Window
         var versionText = ver is not null ? $"{ver.Major}.{ver.Minor}.{ver.Build}" : "1.0.0";
         AboutVersionBadge.Text = $"v{versionText}";
         AboutVersionValue.Text = versionText;
-        AboutRuntimeValue.Text = $".NET {Environment.Version.Major} · Windows {RuntimeInformation.ProcessArchitecture}";
+        AboutRuntimeValue.Text = $".NET Framework 4.8 · Windows {RuntimeInformation.ProcessArchitecture}";
     }
 
     private void LoadUiFromSettings()
@@ -59,7 +59,7 @@ public partial class SettingsWindow : Window
             ShowTopmostBorderCheckBox.IsChecked = settings.ShowTopmostBorder;
             UnpinOnExitCheckBox.IsChecked = settings.UnpinWindowsOnExit;
             CollapseDelayBox.Text = settings.CollapseDelayMs.ToString();
-            OpacitySlider.Value = Math.Clamp(settings.WindowOpacity, 0.25, 1.0);
+            OpacitySlider.Value = Net48Compat.Clamp(settings.WindowOpacity, 0.25, 1.0);
             OpacityValueText.Text = $"{(int)Math.Round(OpacitySlider.Value * 100)}%";
             OpacitySlider.ValueChanged += (_, _) =>
             {
@@ -169,7 +169,7 @@ public partial class SettingsWindow : Window
             if (int.TryParse(CollapseDelayBox.Text.Trim(), out int delay) && delay >= 80 && delay <= 5000)
                 s.CollapseDelayMs = delay;
 
-            s.WindowOpacity = Math.Clamp(OpacitySlider.Value, 0.25, 1.0);
+            s.WindowOpacity = Net48Compat.Clamp(OpacitySlider.Value, 0.25, 1.0);
             s.RunAtStartup = runStartup;
 
             if (uint.TryParse((HotkeyModComboBox.SelectedItem as ComboBoxItem)?.Tag as string, out uint mods))
@@ -185,7 +185,9 @@ public partial class SettingsWindow : Window
                 s.MaxItemSizeMb = maxMb;
 
             s.IgnoredProcesses = IgnoredProcessesBox.Text
-                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => p.Trim())
+                .Where(p => p.Length > 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
         });

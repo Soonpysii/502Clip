@@ -6,8 +6,12 @@ using AgyClip.Models;
 
 namespace AgyClip.Services;
 
-public static partial class ClipContentHelper
+public static class ClipContentHelper
 {
+    private static readonly Regex CodeKeywordPattern = new(
+        @"\b(function|class|public|private|protected|import|export|const|let|var|return|async|await|def|SELECT|INSERT|UPDATE|DELETE|namespace|using|struct|interface|template|std::)\b",
+        RegexOptions.Compiled);
+
     public readonly record struct TextPayloadResult(
         ClipContentType ContentType,
         string PreviewText,
@@ -19,7 +23,7 @@ public static partial class ClipContentHelper
     public static string ComputeTextHash(string text)
     {
         var bytes = Encoding.UTF8.GetBytes(text);
-        return Convert.ToHexString(SHA256.HashData(bytes));
+        return Net48Compat.ToHexString(Net48Compat.Sha256Hash(bytes));
     }
 
     public static string ComputeFormatsHash(IReadOnlyList<ClipFormatData> formats)
@@ -32,7 +36,7 @@ public static partial class ClipContentHelper
             hasher.AppendData(fmt.RawData);
         }
 
-        return Convert.ToHexString(hasher.GetHashAndReset());
+        return Net48Compat.ToHexString(hasher.GetHashAndReset());
     }
 
     public static bool LooksLikeCode(string text)
@@ -47,7 +51,7 @@ public static partial class ClipContentHelper
         if (text.Contains("=>") || text.Contains("->") || text.Contains("::")) score += 2;
         if (text.Contains(";\n") || text.Contains(";\r\n") || text.TrimEnd().EndsWith(';')) score += 1;
         if (text.Contains('{') && text.Contains('}')) score += 2;
-        if (CodeKeywordRegex().IsMatch(text)) score += 2;
+        if (CodeKeywordPattern.IsMatch(text)) score += 2;
         if (text.Contains("    ") || text.Contains('\t')) score += 1;
         return score >= 3;
     }
@@ -170,7 +174,4 @@ public static partial class ClipContentHelper
         if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
         return $"{bytes / (1024.0 * 1024.0):F2} MB";
     }
-
-    [GeneratedRegex(@"\b(function|class|public|private|protected|import|export|const|let|var|return|async|await|def|SELECT|INSERT|UPDATE|DELETE|namespace|using|struct|interface|template|std::)\b")]
-    private static partial Regex CodeKeywordRegex();
 }

@@ -66,7 +66,7 @@ public sealed class ClipboardCoordinatorService
             return;
 
         uint seq = Win32Clipboard.GetClipboardSequenceNumber();
-        long nowTick = Environment.TickCount64;
+        long nowTick = Net48Compat.TickCount64;
         if (seq == _lastSelfWriteSeq && (nowTick - _lastSelfWriteTick) < 1200)
             return;
 
@@ -151,7 +151,7 @@ public sealed class ClipboardCoordinatorService
             if (ok)
             {
                 _lastSelfWriteSeq = Win32Clipboard.GetClipboardSequenceNumber();
-                _lastSelfWriteTick = Environment.TickCount64;
+                _lastSelfWriteTick = Net48Compat.TickCount64;
             }
             return ok;
         }
@@ -265,7 +265,7 @@ public sealed class ClipboardCoordinatorService
             if (ok)
             {
                 _lastSelfWriteSeq = Win32Clipboard.GetClipboardSequenceNumber();
-                _lastSelfWriteTick = Environment.TickCount64;
+                _lastSelfWriteTick = Net48Compat.TickCount64;
                 _library.IncrementUseCount(itemId);
             }
             return ok;
@@ -278,7 +278,7 @@ public sealed class ClipboardCoordinatorService
 
     private AppProfile ResolveOriginApp()
     {
-        int ownPid = Environment.ProcessId;
+        int ownPid = Net48Compat.CurrentProcessId;
 
         IntPtr fgHwnd = Win32WindowHook.GetForegroundWindow();
         if (fgHwnd != IntPtr.Zero && !Win32WindowHook.IsIgnoredSystemShellWindow(fgHwnd))

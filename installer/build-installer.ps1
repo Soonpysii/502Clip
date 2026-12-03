@@ -1,6 +1,5 @@
 ﻿param(
-    [string]$Version = "1.0.0",
-    [switch]$SelfContained
+    [string]$Version = "1.0.0"
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,15 +34,10 @@ if (Test-Path $stagingDir) { Remove-Item $stagingDir -Recurse -Force }
 New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
 New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 
-$selfContainedArg = if ($SelfContained) { "--self-contained" } else { "--no-self-contained" }
-$suffix = if ($SelfContained) { "-Standalone" } else { "" }
-$modeLabel = if ($SelfContained) { "离线独立版（内置 .NET 10）" } else { "极简标准版（约 3MB）" }
-Write-Host "==> [2/3] 发布 502Clip v$Version ($modeLabel)..." -ForegroundColor Cyan
+Write-Host "==> [2/3] 发布 502Clip v$Version (.NET Framework 4.8 — Win10/11 开箱即用，免装运行库)..." -ForegroundColor Cyan
 
 dotnet publish $csproj `
     -c Release `
-    -r win-x64 `
-    $selfContainedArg `
     -p:Version=$Version `
     -p:DebugType=none `
     -p:DebugSymbols=false `
@@ -55,22 +49,16 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish 失败，退出码: $LASTEXITCODE"
 }
 
-# Remove non-runtime diagnostic binaries if present in self-contained mode
-foreach ($bloat in @("createdump.exe", "Microsoft.DiaSymReader.Native.amd64.dll")) {
-    $p = Join-Path $stagingDir $bloat
-    if (Test-Path $p) { Remove-Item $p -Force }
-}
-
+$outputName = "502Clip-Setup-$Version"
 Write-Host "==> [3/3] 使用 Inno Setup 编译安装包..." -ForegroundColor Cyan
-$baseName = "502Clip-Setup-$Version$suffix"
-& $iscc "/DMyAppVersion=$Version" "/DStagingDir=$stagingDir" "/DOutputName=$baseName" $issPath
+& $iscc "/DMyAppVersion=$Version" "/DStagingDir=$stagingDir" "/DOutputName=$outputName" $issPath
 if ($LASTEXITCODE -ne 0) {
     throw "ISCC 编译安装包失败，退出码: $LASTEXITCODE"
 }
 
-$installerExe = Join-Path $outputDir "$baseName.exe"
-$sizeMb = [Math]::Round((Get-Item $installerExe).Length / 1MB, 2)
+$setupFile = Join-Path $outputDir "$outputName.exe"
+$sizeMb = [math]::Round((Get-Item $setupFile).Length / 1MB, 2)
 Write-Host ""
 Write-Host "安装包生成成功！" -ForegroundColor Green
-Write-Host "路径: $installerExe" -ForegroundColor Green
+Write-Host "路径: $setupFile" -ForegroundColor Green
 Write-Host "大小: $sizeMb MB" -ForegroundColor Green

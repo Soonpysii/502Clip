@@ -27,7 +27,7 @@ public sealed class ScreenCaptureTests
         Assert.NotNull(cropped.PngBytes);
         Assert.True(cropped.PngBytes.Length > 8);
         // PNG magic signature: 89 50 4E 47 0D 0A 1A 0A
-        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, cropped.PngBytes[..8]);
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, cropped.PngBytes.Take(8).ToArray());
 
         Assert.NotNull(cropped.DibBytes);
         Assert.True(cropped.DibBytes!.Length >= 40);
@@ -151,7 +151,7 @@ public sealed class ScreenCaptureTests
         var cropped = Win32ScreenCapture.CropToPngAndDib(bgra, w, h, stride, new Rectangle(8, 6, 33, 25));
         Assert.Equal(33, cropped.Width);
         Assert.Equal(25, cropped.Height);
-        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, cropped.PngBytes[..8]);
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, cropped.PngBytes.Take(8).ToArray());
         Assert.NotNull(cropped.DibBytes);
         Assert.Equal(40, BitConverter.ToInt32(cropped.DibBytes!, 0));
         Assert.Equal(33, BitConverter.ToInt32(cropped.DibBytes!, 4));
@@ -202,7 +202,7 @@ public sealed class ScreenCaptureTests
 
         Assert.Equal(w, annotated.Width);
         Assert.Equal(h, annotated.Height);
-        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, annotated.PngBytes[..8]);
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, annotated.PngBytes.Take(8).ToArray());
         Assert.NotNull(annotated.DibBytes);
         Assert.False(plain.PngBytes.AsSpan().SequenceEqual(annotated.PngBytes));
         Assert.False(plain.DibBytes.AsSpan().SequenceEqual(annotated.DibBytes));

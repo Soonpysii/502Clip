@@ -232,7 +232,7 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
 
     public string GetProcessName(nint hwnd)
     {
-        var profile = Win32WindowHook.ResolveAppFromWindow((IntPtr)hwnd, Environment.ProcessId);
+        var profile = Win32WindowHook.ResolveAppFromWindow((IntPtr)hwnd, Net48Compat.CurrentProcessId);
         return profile?.DisplayName ?? profile?.AppKey ?? "窗口";
     }
 }

@@ -37,7 +37,7 @@ public static class EdgeDockController
     {
         double clampedTop = Clamp(currentTop, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - windowSize.Height));
         double clampedLeft = Clamp(currentLeft, workArea.Left, Math.Max(workArea.Left, workArea.Right - windowSize.Width));
-        double safeStrip = Math.Clamp(stripThickness, 8, 28) + Math.Max(0, outerShadowMargin);
+        double safeStrip = Net48Compat.Clamp(stripThickness, 8, 28) + Math.Max(0, outerShadowMargin);
 
         return edge switch
         {

@@ -33,7 +33,8 @@ public sealed class AppSettingsStore : IAppSettingsStore
 
     public void Update(Action<AppSettings> mutator)
     {
-        ArgumentNullException.ThrowIfNull(mutator);
+        if (mutator is null)
+            throw new ArgumentNullException(nameof(mutator));
 
         AppSettings snapshot;
         lock (_sync)
@@ -73,8 +74,8 @@ public sealed class AppSettingsStore : IAppSettingsStore
         settings.CompactVerticalLeft = SanitizeCoord(settings.CompactVerticalLeft);
         settings.CompactVerticalTop = SanitizeCoord(settings.CompactVerticalTop);
         settings.Language = AppLocalization.NormalizeLanguage(settings.Language);
-        settings.WindowOpacity = Math.Clamp(double.IsNaN(settings.WindowOpacity) ? 0.80 : settings.WindowOpacity, 0.25, 1.0);
-        settings.EdgeStripThickness = Math.Clamp(settings.EdgeStripThickness, 10, 28);
+        settings.WindowOpacity = Net48Compat.Clamp(double.IsNaN(settings.WindowOpacity) ? 0.80 : settings.WindowOpacity, 0.25, 1.0);
+        settings.EdgeStripThickness = Net48Compat.Clamp(settings.EdgeStripThickness, 10, 28);
         return settings;
     }
 }

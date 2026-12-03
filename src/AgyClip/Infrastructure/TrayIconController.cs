@@ -165,7 +165,7 @@ public sealed class TrayIconController : IDisposable
 
         try
         {
-            var exe = Environment.ProcessPath;
+            var exe = Net48Compat.CurrentProcessPath;
             if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
             {
                 var extracted = Icon.ExtractAssociatedIcon(exe);

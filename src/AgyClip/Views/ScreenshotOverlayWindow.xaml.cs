@@ -112,10 +112,10 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
 
-        double x1 = Math.Clamp(b.X, 0, w);
-        double y1 = Math.Clamp(b.Y, 0, h);
-        double x2 = Math.Clamp(b.Right, x1, w);
-        double y2 = Math.Clamp(b.Bottom, y1, h);
+        double x1 = Net48Compat.Clamp(b.X, 0, w);
+        double y1 = Net48Compat.Clamp(b.Y, 0, h);
+        double x2 = Net48Compat.Clamp(b.Right, x1, w);
+        double y2 = Net48Compat.Clamp(b.Bottom, y1, h);
         double selH = Math.Max(0, y2 - y1);
 
         Canvas.SetLeft(DimTop, 0);
@@ -455,8 +455,8 @@ public partial class ScreenshotOverlayWindow : Window
     {
         if (ActualWidth <= 0 || ActualHeight <= 0) return;
 
-        double x = Math.Clamp(pt.X, 0, ActualWidth);
-        double y = Math.Clamp(pt.Y, 0, ActualHeight);
+        double x = Net48Compat.Clamp(pt.X, 0, ActualWidth);
+        double y = Net48Compat.Clamp(pt.Y, 0, ActualHeight);
 
         HorizontalGuideTransform.Y = y;
         VerticalGuideTransform.X = x;
@@ -573,7 +573,7 @@ public partial class ScreenshotOverlayWindow : Window
         SizeBadge.Visibility = Visibility.Visible;
 
         double badgeTop = bounds.Y >= 32 ? bounds.Y - 30 : bounds.Y + 6;
-        double badgeLeft = Math.Clamp(bounds.X, 4, Math.Max(4, ActualWidth - 200));
+        double badgeLeft = Net48Compat.Clamp(bounds.X, 4, Math.Max(4, ActualWidth - 200));
         Canvas.SetLeft(SizeBadge, badgeLeft);
         Canvas.SetTop(SizeBadge, badgeTop);
     }
@@ -611,7 +611,7 @@ public partial class ScreenshotOverlayWindow : Window
         double tbWidth = ActionToolbar.DesiredSize.Width > 0 ? ActionToolbar.DesiredSize.Width : 480;
         double tbHeight = ActionToolbar.DesiredSize.Height > 0 ? ActionToolbar.DesiredSize.Height : 42;
 
-        double left = Math.Clamp(b.Right - tbWidth, 8, Math.Max(8, ActualWidth - tbWidth - 8));
+        double left = Net48Compat.Clamp(b.Right - tbWidth, 8, Math.Max(8, ActualWidth - tbWidth - 8));
         double top;
         if (b.Bottom + 10 + tbHeight <= ActualHeight - 8)
             top = b.Bottom + 10;

@@ -33,7 +33,7 @@ public static class StartupService
 
             if (enabled)
             {
-                var exePath = Environment.ProcessPath;
+                var exePath = Net48Compat.CurrentProcessPath;
                 if (!string.IsNullOrWhiteSpace(exePath))
                 {
                     key.SetValue(AppValueName, $"\"{exePath}\"");

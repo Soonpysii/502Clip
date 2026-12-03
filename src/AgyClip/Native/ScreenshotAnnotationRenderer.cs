@@ -144,7 +144,7 @@ public static class ScreenshotAnnotationRenderer
     {
         float dx = x2 - x1;
         float dy = y2 - y1;
-        float len = MathF.Sqrt(dx * dx + dy * dy);
+        float len = (float)Math.Sqrt(dx * dx + dy * dy);
         if (len < 2f) return;
 
         float ux = dx / len;
@@ -152,7 +152,7 @@ public static class ScreenshotAnnotationRenderer
         float px = -uy;
         float py = ux;
 
-        float headLen = Math.Clamp(strokePx * 4.4f, 12f, Math.Max(12f, len * 0.55f));
+        float headLen = Net48Compat.Clamp(strokePx * 4.4f, 12f, Math.Max(12f, len * 0.55f));
         float headHalfW = headLen * 0.48f;
         float shaftEndX = x2 - ux * (headLen * 0.72f);
         float shaftEndY = y2 - uy * (headLen * 0.72f);
@@ -184,10 +184,10 @@ public static class ScreenshotAnnotationRenderer
         double sy,
         double avgScale)
     {
-        int x0 = Math.Clamp((int)Math.Round(Math.Min(ann.Start.X, ann.End.X) * sx), 0, width);
-        int y0 = Math.Clamp((int)Math.Round(Math.Min(ann.Start.Y, ann.End.Y) * sy), 0, height);
-        int x1 = Math.Clamp((int)Math.Round(Math.Max(ann.Start.X, ann.End.X) * sx), 0, width);
-        int y1 = Math.Clamp((int)Math.Round(Math.Max(ann.Start.Y, ann.End.Y) * sy), 0, height);
+        int x0 = Net48Compat.Clamp((int)Math.Round(Math.Min(ann.Start.X, ann.End.X) * sx), 0, width);
+        int y0 = Net48Compat.Clamp((int)Math.Round(Math.Min(ann.Start.Y, ann.End.Y) * sy), 0, height);
+        int x1 = Net48Compat.Clamp((int)Math.Round(Math.Max(ann.Start.X, ann.End.X) * sx), 0, width);
+        int y1 = Net48Compat.Clamp((int)Math.Round(Math.Max(ann.Start.Y, ann.End.Y) * sy), 0, height);
         if (x1 <= x0 || y1 <= y0) return;
 
         int block = Math.Max(8, (int)Math.Round(ann.StrokeWidth * 3.0 * avgScale));

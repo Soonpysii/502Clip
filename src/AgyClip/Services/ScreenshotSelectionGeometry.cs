@@ -72,15 +72,15 @@ public static class ScreenshotSelectionGeometry
         double maxWidth,
         double maxHeight)
     {
-        double clampedX = Math.Clamp(curX, 0, Math.Max(0, maxWidth));
-        double clampedY = Math.Clamp(curY, 0, Math.Max(0, maxHeight));
+        double clampedX = Net48Compat.Clamp(curX, 0, Math.Max(0, maxWidth));
+        double clampedY = Net48Compat.Clamp(curY, 0, Math.Max(0, maxHeight));
 
         if (mode == SelectionDragMode.NewSelection)
         {
-            double x1 = Math.Clamp(Math.Min(startX, clampedX), 0, maxWidth);
-            double y1 = Math.Clamp(Math.Min(startY, clampedY), 0, maxHeight);
-            double x2 = Math.Clamp(Math.Max(startX, clampedX), 0, maxWidth);
-            double y2 = Math.Clamp(Math.Max(startY, clampedY), 0, maxHeight);
+            double x1 = Net48Compat.Clamp(Math.Min(startX, clampedX), 0, maxWidth);
+            double y1 = Net48Compat.Clamp(Math.Min(startY, clampedY), 0, maxHeight);
+            double x2 = Net48Compat.Clamp(Math.Max(startX, clampedX), 0, maxWidth);
+            double y2 = Net48Compat.Clamp(Math.Max(startY, clampedY), 0, maxHeight);
             return new SelectionBounds(x1, y1, x2 - x1, y2 - y1);
         }
 
@@ -88,8 +88,8 @@ public static class ScreenshotSelectionGeometry
         {
             double dx = curX - startX;
             double dy = curY - startY;
-            double newX = Math.Clamp(origin.X + dx, 0, Math.Max(0, maxWidth - origin.Width));
-            double newY = Math.Clamp(origin.Y + dy, 0, Math.Max(0, maxHeight - origin.Height));
+            double newX = Net48Compat.Clamp(origin.X + dx, 0, Math.Max(0, maxWidth - origin.Width));
+            double newY = Net48Compat.Clamp(origin.Y + dy, 0, Math.Max(0, maxHeight - origin.Height));
             return new SelectionBounds(newX, newY, origin.Width, origin.Height);
         }
 

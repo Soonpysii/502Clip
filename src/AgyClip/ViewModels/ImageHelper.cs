@@ -16,7 +16,14 @@ public static class ImageHelper
         int cacheKey = 0;
         if (decodePixelWidth > 0 && pngBytes.Length <= 32768)
         {
-            cacheKey = HashCode.Combine(decodePixelWidth, pngBytes.Length, pngBytes[0], pngBytes[pngBytes.Length / 2], pngBytes[^1]);
+            unchecked
+            {
+                cacheKey = decodePixelWidth;
+                cacheKey = (cacheKey * 397) ^ pngBytes.Length;
+                cacheKey = (cacheKey * 397) ^ pngBytes[0];
+                cacheKey = (cacheKey * 397) ^ pngBytes[pngBytes.Length / 2];
+                cacheKey = (cacheKey * 397) ^ pngBytes[pngBytes.Length - 1];
+            }
             if (IconDecodeCache.TryGetValue(cacheKey, out var weak) && weak.TryGetTarget(out var cached))
                 return cached;
         }

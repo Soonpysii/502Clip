@@ -112,8 +112,8 @@ public static class Win32ScreenCapture
 
     public static Color SamplePixelColor(Bitmap bitmap, int px, int py)
     {
-        int x = Math.Clamp(px, 0, Math.Max(0, bitmap.Width - 1));
-        int y = Math.Clamp(py, 0, Math.Max(0, bitmap.Height - 1));
+        int x = Net48Compat.Clamp(px, 0, Math.Max(0, bitmap.Width - 1));
+        int y = Net48Compat.Clamp(py, 0, Math.Max(0, bitmap.Height - 1));
         return bitmap.GetPixel(x, y);
     }
 
@@ -125,8 +125,8 @@ public static class Win32ScreenCapture
         if (bgraPixels.Length == 0 || width <= 0 || height <= 0)
             return Color.Black;
 
-        int x = Math.Clamp(px, 0, width - 1);
-        int y = Math.Clamp(py, 0, height - 1);
+        int x = Net48Compat.Clamp(px, 0, width - 1);
+        int y = Net48Compat.Clamp(py, 0, height - 1);
         int idx = y * stride + (x << 2);
         if (idx + 2 >= bgraPixels.Length)
             return Color.Black;
@@ -259,10 +259,10 @@ public static class Win32ScreenCapture
         double scaleX = 1.0,
         double scaleY = 1.0)
     {
-        int x = Math.Clamp(cropPx.X, 0, Math.Max(0, srcWidth - 1));
-        int y = Math.Clamp(cropPx.Y, 0, Math.Max(0, srcHeight - 1));
-        int w = Math.Clamp(cropPx.Width, 1, srcWidth - x);
-        int h = Math.Clamp(cropPx.Height, 1, srcHeight - y);
+        int x = Net48Compat.Clamp(cropPx.X, 0, Math.Max(0, srcWidth - 1));
+        int y = Net48Compat.Clamp(cropPx.Y, 0, Math.Max(0, srcHeight - 1));
+        int w = Net48Compat.Clamp(cropPx.Width, 1, srcWidth - x);
+        int h = Net48Compat.Clamp(cropPx.Height, 1, srcHeight - y);
 
         int dstStride = w * 4;
         var croppedPixels = new byte[dstStride * h];
@@ -299,10 +299,10 @@ public static class Win32ScreenCapture
 
     public static CroppedImageData CropToPngAndDib(Bitmap source, Rectangle cropPx)
     {
-        int x = Math.Clamp(cropPx.X, 0, Math.Max(0, source.Width - 1));
-        int y = Math.Clamp(cropPx.Y, 0, Math.Max(0, source.Height - 1));
-        int w = Math.Clamp(cropPx.Width, 1, source.Width - x);
-        int h = Math.Clamp(cropPx.Height, 1, source.Height - y);
+        int x = Net48Compat.Clamp(cropPx.X, 0, Math.Max(0, source.Width - 1));
+        int y = Net48Compat.Clamp(cropPx.Y, 0, Math.Max(0, source.Height - 1));
+        int w = Net48Compat.Clamp(cropPx.Width, 1, source.Width - x);
+        int h = Net48Compat.Clamp(cropPx.Height, 1, source.Height - y);
 
         var safeRect = new Rectangle(x, y, w, h);
         using var cropped = new Bitmap(w, h, PixelFormat.Format32bppArgb);
@@ -340,13 +340,13 @@ public static class Win32ScreenCapture
         int imageBytes = dstStride * height;
         var dib = new byte[headerSize + imageBytes];
 
-        BitConverter.TryWriteBytes(dib.AsSpan(0, 4), headerSize);
-        BitConverter.TryWriteBytes(dib.AsSpan(4, 4), width);
-        BitConverter.TryWriteBytes(dib.AsSpan(8, 4), height); // Positive = standard bottom-up CF_DIB
-        BitConverter.TryWriteBytes(dib.AsSpan(12, 2), (ushort)1); // biPlanes
-        BitConverter.TryWriteBytes(dib.AsSpan(14, 2), (ushort)24); // biBitCount (universally opaque)
-        BitConverter.TryWriteBytes(dib.AsSpan(16, 4), 0); // BI_RGB
-        BitConverter.TryWriteBytes(dib.AsSpan(20, 4), imageBytes);
+        Net48Compat.WriteInt32LE(dib, 0, headerSize);
+        Net48Compat.WriteInt32LE(dib, 4, width);
+        Net48Compat.WriteInt32LE(dib, 8, height); // Positive = standard bottom-up CF_DIB
+        Net48Compat.WriteUInt16LE(dib, 12, 1); // biPlanes
+        Net48Compat.WriteUInt16LE(dib, 14, 24); // biBitCount (universally opaque)
+        Net48Compat.WriteInt32LE(dib, 16, 0); // BI_RGB
+        Net48Compat.WriteInt32LE(dib, 20, imageBytes);
 
         for (int row = 0; row < height; row++)
         {

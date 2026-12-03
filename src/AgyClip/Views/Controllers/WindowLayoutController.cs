@@ -31,18 +31,18 @@ public sealed class WindowLayoutController
         switch (mode)
         {
             case WindowDisplayMode.CompactHorizontal:
-                _window.Width = Math.Clamp(s.CompactHorizontalWidth, 240, 1200);
+                _window.Width = Net48Compat.Clamp(s.CompactHorizontalWidth, 240, 1200);
                 _window.Height = CompactHorizontalHeight;
                 break;
 
             case WindowDisplayMode.CompactVertical:
                 _window.Width = CompactVerticalWidth;
-                _window.Height = Math.Clamp(s.CompactVerticalHeight, 200, 960);
+                _window.Height = Net48Compat.Clamp(s.CompactVerticalHeight, 200, 960);
                 break;
 
             default:
-                _window.Width = Math.Clamp(s.WindowWidth, 290, 700);
-                _window.Height = Math.Clamp(s.WindowHeight, 360, 1000);
+                _window.Width = Net48Compat.Clamp(s.WindowWidth, 290, 700);
+                _window.Height = Net48Compat.Clamp(s.WindowHeight, 360, 1000);
                 break;
         }
     }
@@ -104,8 +104,8 @@ public sealed class WindowLayoutController
     public void ResizeStandard(double dx, double dy, DockEdge currentEdge)
     {
         IsResizing = true;
-        double newWidth = Math.Clamp(_window.Width + dx, 290, 700);
-        double newHeight = Math.Clamp(_window.Height + dy, 360, 1000);
+        double newWidth = Net48Compat.Clamp(_window.Width + dx, 290, 700);
+        double newHeight = Net48Compat.Clamp(_window.Height + dy, 360, 1000);
         if (currentEdge == DockEdge.Right)
             _window.Left -= (newWidth - _window.Width);
 
@@ -116,13 +116,13 @@ public sealed class WindowLayoutController
     public void ResizeHorizontalWidth(double dx)
     {
         IsResizing = true;
-        _window.Width = Math.Clamp(_window.Width + dx, 240, 1200);
+        _window.Width = Net48Compat.Clamp(_window.Width + dx, 240, 1200);
     }
 
     public void ResizeVerticalHeight(double dy)
     {
         IsResizing = true;
-        _window.Height = Math.Clamp(_window.Height + dy, 200, 960);
+        _window.Height = Net48Compat.Clamp(_window.Height + dy, 200, 960);
     }
 
     public void CompleteResize(WindowDisplayMode mode, bool isCollapsed)
@@ -166,5 +166,5 @@ public sealed class WindowLayoutController
     }
 
     private static double ClampVisible(double val, double min, double max) =>
-        double.IsNaN(val) || double.IsInfinity(val) || max < min ? min : Math.Clamp(val, min, max);
+        double.IsNaN(val) || double.IsInfinity(val) || max < min ? min : Net48Compat.Clamp(val, min, max);
 }

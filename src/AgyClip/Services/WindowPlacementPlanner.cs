@@ -70,7 +70,7 @@ public static class WindowPlacementPlanner
         int available = max - min;
         if (size >= available)
             return min;
-        return Math.Clamp(pos, min, max - size);
+        return Net48Compat.Clamp(pos, min, max - size);
     }
 
     private static double ComputeVisibleRatio(ScreenRect rect, ScreenRect bounds)

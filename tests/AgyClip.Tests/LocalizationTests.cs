@@ -9,7 +9,8 @@ public sealed class LocalizationTests
 {
     private static string ResolveSrcRoot()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        var start = Path.GetDirectoryName(typeof(LocalizationTests).Assembly.Location) ?? AppContext.BaseDirectory;
+        var dir = new DirectoryInfo(start);
         while (dir is not null)
         {
             var candidate = Path.Combine(dir.FullName, "src", "AgyClip");

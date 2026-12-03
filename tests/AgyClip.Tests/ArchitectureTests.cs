@@ -82,7 +82,7 @@ public sealed class ArchitectureTests
                 continue;
 
             var content = File.ReadAllText(file);
-            if (content.Contains(".SaveSettings(", StringComparison.Ordinal))
+            if (content.IndexOf(".SaveSettings(", StringComparison.Ordinal) >= 0)
                 callers.Add(name);
         }
 
@@ -144,7 +144,8 @@ public sealed class ArchitectureTests
 
     private static string FindRepoRoot()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        var start = Path.GetDirectoryName(typeof(ArchitectureTests).Assembly.Location) ?? AppContext.BaseDirectory;
+        var dir = new DirectoryInfo(start);
         while (dir is not null)
         {
             if (File.Exists(Path.Combine(dir.FullName, "AgyClip.sln")))

@@ -227,7 +227,7 @@ public sealed class EdgeDockBehavior : IDisposable
             return;
         }
 
-        long now = Environment.TickCount64;
+        long now = Net48Compat.TickCount64;
         if (_cursorLeftSinceTick == 0)
         {
             _cursorLeftSinceTick = now;
@@ -315,7 +315,7 @@ public sealed class EdgeDockBehavior : IDisposable
 
     private void ApplyCollapsedOpacity(bool collapsed)
     {
-        double target = collapsed ? Math.Clamp(_settingsStore.Current.WindowOpacity, 0.25, 1.0) : 1.0;
+        double target = collapsed ? Net48Compat.Clamp(_settingsStore.Current.WindowOpacity, 0.25, 1.0) : 1.0;
         if (Math.Abs(_window.Opacity - target) < 0.01) return;
         _window.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(target, TimeSpan.FromMilliseconds(160))
         {

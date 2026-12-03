@@ -181,8 +181,8 @@ public sealed class ScreenshotAnnotationCanvasController
         if (!_isDrawing || _previewElement is null)
             return;
 
-        double localX = Math.Clamp(overlayPt.X - _selectionX, 0, _canvas.Width);
-        double localY = Math.Clamp(overlayPt.Y - _selectionY, 0, _canvas.Height);
+        double localX = Net48Compat.Clamp(overlayPt.X - _selectionX, 0, _canvas.Width);
+        double localY = Net48Compat.Clamp(overlayPt.Y - _selectionY, 0, _canvas.Height);
 
         switch (ActiveTool)
         {
@@ -223,8 +223,8 @@ public sealed class ScreenshotAnnotationCanvasController
             return;
 
         _isDrawing = false;
-        double localX = Math.Clamp(overlayPt.X - _selectionX, 0, _canvas.Width);
-        double localY = Math.Clamp(overlayPt.Y - _selectionY, 0, _canvas.Height);
+        double localX = Net48Compat.Clamp(overlayPt.X - _selectionX, 0, _canvas.Width);
+        double localY = Net48Compat.Clamp(overlayPt.Y - _selectionY, 0, _canvas.Height);
         var endPt = new AnnotationPoint(localX, localY);
 
         var preview = _previewElement;
@@ -369,8 +369,8 @@ public sealed class ScreenshotAnnotationCanvasController
     private void BeginInlineTextInput(double localX, double localY)
     {
         double fontDip = Math.Max(14.0, 12.0 + ActiveStrokeWidth * 2.5);
-        double clampedX = Math.Clamp(localX, 2, Math.Max(2, _canvas.Width - 110));
-        double clampedY = Math.Clamp(localY - fontDip * 0.5, 2, Math.Max(2, _canvas.Height - fontDip - 10));
+        double clampedX = Net48Compat.Clamp(localX, 2, Math.Max(2, _canvas.Width - 110));
+        double clampedY = Net48Compat.Clamp(localY - fontDip * 0.5, 2, Math.Max(2, _canvas.Height - fontDip - 10));
         _activeTextPos = new AnnotationPoint(clampedX, clampedY);
 
         var tb = new TextBox
@@ -422,10 +422,10 @@ public sealed class ScreenshotAnnotationCanvasController
         double hDip = Math.Abs(ann.End.Y - ann.Start.Y);
         if (wDip < 2 || hDip < 2) return null;
 
-        int srcX = Math.Clamp((int)Math.Round((_selectionX + leftDip) * _scaleX), 0, Math.Max(0, _desktop.PixelWidth - 1));
-        int srcY = Math.Clamp((int)Math.Round((_selectionY + topDip) * _scaleY), 0, Math.Max(0, _desktop.PixelHeight - 1));
-        int pxW = Math.Clamp((int)Math.Round(wDip * _scaleX), 1, _desktop.PixelWidth - srcX);
-        int pxH = Math.Clamp((int)Math.Round(hDip * _scaleY), 1, _desktop.PixelHeight - srcY);
+        int srcX = Net48Compat.Clamp((int)Math.Round((_selectionX + leftDip) * _scaleX), 0, Math.Max(0, _desktop.PixelWidth - 1));
+        int srcY = Net48Compat.Clamp((int)Math.Round((_selectionY + topDip) * _scaleY), 0, Math.Max(0, _desktop.PixelHeight - 1));
+        int pxW = Net48Compat.Clamp((int)Math.Round(wDip * _scaleX), 1, _desktop.PixelWidth - srcX);
+        int pxH = Net48Compat.Clamp((int)Math.Round(hDip * _scaleY), 1, _desktop.PixelHeight - srcY);
 
         int dstStride = pxW * 4;
         var patch = new byte[dstStride * pxH];
@@ -480,7 +480,7 @@ public sealed class ScreenshotAnnotationCanvasController
         double px = -uy;
         double py = ux;
 
-        double headLen = Math.Clamp(stroke * 4.4, 12.0, Math.Max(12.0, len * 0.55));
+        double headLen = Net48Compat.Clamp(stroke * 4.4, 12.0, Math.Max(12.0, len * 0.55));
         double headHalfW = headLen * 0.48;
         double halfStroke = stroke * 0.5;
         double shaftEndX = x2 - ux * (headLen * 0.72);

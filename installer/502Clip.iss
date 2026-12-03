@@ -96,33 +96,15 @@ Type: files; Name: "{app}\502clip-error.log"
 Filename: "{app}\502Clip.exe"; Description: "立即启动 502Clip"; Flags: nowait postinstall skipifsilent
 
 [Code]
-function HasDotNet10DesktopRuntime(): Boolean;
+function HasDotNet48(): Boolean;
 var
-  Names: TArrayOfString;
-  I: Integer;
-  SubKey: String;
-  FindRec: TFindRec;
+  ReleaseVer: Cardinal;
 begin
   Result := False;
-  SubKey := 'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App';
-  if RegGetValueNames(HKLM, SubKey, Names) then
+  if RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full', 'Release', ReleaseVer) then
   begin
-    for I := 0 to GetArrayLength(Names) - 1 do
-    begin
-      if Pos('10.', Names[I]) = 1 then
-      begin
-        Result := True;
-        Exit;
-      end;
-    end;
-  end;
-  if DirExists(ExpandConstant('{pf64}\dotnet\shared\Microsoft.WindowsDesktop.App')) then
-  begin
-    if FindFirst(ExpandConstant('{pf64}\dotnet\shared\Microsoft.WindowsDesktop.App\10.*'), FindRec) then
-    begin
-      FindClose(FindRec);
-      Result := True;
-    end;
+    // 528040 = .NET Framework 4.8 (pre-installed on Windows 10 1903+ and all Windows 11)
+    Result := ReleaseVer >= 528040;
   end;
 end;
 
@@ -131,9 +113,9 @@ var
   ErrorCode: Integer;
 begin
   Result := True;
-  if not HasDotNet10DesktopRuntime() then
+  if not HasDotNet48() then
   begin
-    if MsgBox('运行 502Clip 需要 Microsoft .NET 10 Desktop Runtime (x64)。是否立即打开官方下载页面？', mbConfirmation, MB_YESNO) = IDYES then
-      ShellExec('open', 'https://dotnet.microsoft.com/download/dotnet/10.0', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
+    if MsgBox('运行 502Clip 需要 Microsoft .NET Framework 4.8（Win10 1903+ / Win11 已内置）。是否立即打开官方下载页面？', mbConfirmation, MB_YESNO) = IDYES then
+      ShellExec('open', 'https://dotnet.microsoft.com/download/dotnet-framework/net48', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
   end;
 end;

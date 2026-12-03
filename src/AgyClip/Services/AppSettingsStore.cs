@@ -72,6 +72,7 @@ public sealed class AppSettingsStore : IAppSettingsStore
         settings.CompactHorizontalTop = SanitizeCoord(settings.CompactHorizontalTop);
         settings.CompactVerticalLeft = SanitizeCoord(settings.CompactVerticalLeft);
         settings.CompactVerticalTop = SanitizeCoord(settings.CompactVerticalTop);
+        settings.Language = AppLocalization.NormalizeLanguage(settings.Language);
         settings.WindowOpacity = Math.Clamp(double.IsNaN(settings.WindowOpacity) ? 0.80 : settings.WindowOpacity, 0.25, 1.0);
         settings.EdgeStripThickness = Math.Clamp(settings.EdgeStripThickness, 10, 28);
         return settings;

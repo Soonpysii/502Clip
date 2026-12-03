@@ -47,12 +47,12 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
 
     public string TypeBadgeText => Model.ContentType switch
     {
-        ClipContentType.Code => "代码",
-        ClipContentType.Image => "图片",
-        ClipContentType.Files => "文件",
-        ClipContentType.RichText => "富文本",
-        ClipContentType.Custom => "自定义",
-        _ => "文本"
+        ClipContentType.Code => AppLocalization.T("Str_TypeCode"),
+        ClipContentType.Image => AppLocalization.T("Str_TypeImage"),
+        ClipContentType.Files => AppLocalization.T("Str_TypeFiles"),
+        ClipContentType.RichText => AppLocalization.T("Str_TypeRichText"),
+        ClipContentType.Custom => AppLocalization.T("Str_TypeCustom"),
+        _ => AppLocalization.T("Str_TypeText")
     };
 
     public SolidColorBrush TypeBadgeBrush => NeutralPillBg;
@@ -74,9 +74,9 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
 
     public string PinTooltip => Model.PinScope switch
     {
-        PinScope.GlobalPinned => "取消全局置顶",
-        PinScope.AppPinned => "取消软件置顶",
-        _ => "置顶到当前软件顶部"
+        PinScope.GlobalPinned => AppLocalization.T("Str_PinGlobalUnpin"),
+        PinScope.AppPinned => AppLocalization.T("Str_PinAppUnpin"),
+        _ => AppLocalization.T("Str_PinToApp")
     };
 
     public string MetaSummary { get; }
@@ -209,10 +209,10 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
     {
         var dt = DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToLocalTime();
         var diff = DateTimeOffset.Now - dt;
-        if (diff.TotalSeconds < 45) return "刚刚";
-        if (diff.TotalMinutes < 60) return $"{(int)diff.TotalMinutes}分钟前";
+        if (diff.TotalSeconds < 45) return AppLocalization.T("Str_TimeJustNow");
+        if (diff.TotalMinutes < 60) return AppLocalization.F("Str_TimeMinAgo", (int)diff.TotalMinutes);
         if (dt.Date == DateTime.Today) return dt.ToString("HH:mm");
-        if (dt.Date == DateTime.Today.AddDays(-1)) return "昨天 " + dt.ToString("HH:mm");
+        if (dt.Date == DateTime.Today.AddDays(-1)) return AppLocalization.F("Str_TimeYesterday", dt.ToString("HH:mm"));
         return dt.ToString("MM-dd HH:mm");
     }
 

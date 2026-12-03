@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Media.Imaging;
 using AgyClip.Models;
+using AgyClip.Services;
 
 namespace AgyClip.ViewModels;
 
@@ -90,8 +91,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsCompactVerticalMode => _displayMode == WindowDisplayMode.CompactVertical;
 
     public string SaveButtonLabel => _scopeMode == ViewScopeMode.GlobalSnippets
-        ? "＋ 存入当前剪贴板到全局"
-        : "＋ 存入当前剪贴板";
+        ? AppLocalization.T("Str_SaveClipGlobalBtn")
+        : AppLocalization.T("Str_SaveClipBtn");
 
     public ClipContentType? TypeFilter
     {
@@ -138,8 +139,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public string AutoFollowIcon => _isAutoFollowEnabled ? "⇄" : "⊘";
     public string AutoFollowTooltip => _isAutoFollowEnabled
-        ? "自动跟随前台软件"
-        : "已锁定当前软件";
+        ? AppLocalization.T("Str_AutoFollowOn")
+        : AppLocalization.T("Str_AutoFollowOff");
 
     public bool IsAutoCaptureEnabled
     {
@@ -200,8 +201,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public string LockExpandIcon => _isLockedExpanded ? "■" : "◧";
     public string LockExpandTooltip => _isLockedExpanded
-        ? "常驻展开"
-        : "贴边自动收缩";
+        ? AppLocalization.T("Str_LockExpandOn")
+        : AppLocalization.T("Str_LockExpandOff");
 
     public string ActiveAppKey => _activeAppKey;
     public string ActiveProfileKey => _activeProfileKey;
@@ -298,6 +299,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _isAutoCaptureEnabled = settings.AutoCaptureClipboard;
         _isAutoPasteEnabled = settings.AutoPasteOnClick;
         _isLockedExpanded = !settings.AutoHideWhenDocked;
+        _activeAppDisplayName = AppLocalization.T("Str_GlobalScope");
+    }
+
+    public void RefreshLocalization()
+    {
+        if (string.Equals(_activeAppKey, AppProfile.GlobalKey, StringComparison.OrdinalIgnoreCase))
+            ActiveAppDisplayName = AppLocalization.T("Str_GlobalScope");
+
+        OnPropertyChanged(nameof(SaveButtonLabel));
+        OnPropertyChanged(nameof(AutoFollowTooltip));
+        OnPropertyChanged(nameof(LockExpandTooltip));
+        RefreshItems();
     }
 
     public bool ToggleAutoFollow()
@@ -392,13 +405,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void RefreshFooter()
     {
-        var clickMode = _isAutoPasteEnabled ? "单击直贴" : "单击复制";
-        FooterSummary = _scopeMode switch
+        var clickMode = _isAutoPasteEnabled
+            ? AppLocalization.T("Str_FooterAutoPaste")
+            : AppLocalization.T("Str_FooterCopyOnly");
+        var scopeName = _scopeMode switch
         {
-            ViewScopeMode.CurrentApp => $"{ActiveAppDisplayName} · {Items.Count} 条 · {clickMode}",
-            ViewScopeMode.GlobalSnippets => $"全局通用 · {Items.Count} 条 · {clickMode}",
-            _ => $"全部软件 · {Items.Count} 条 · {clickMode}"
+            ViewScopeMode.CurrentApp => ActiveAppDisplayName,
+            ViewScopeMode.GlobalSnippets => AppLocalization.T("Str_GlobalScope"),
+            _ => AppLocalization.T("Str_AllRecords")
         };
+        FooterSummary = AppLocalization.F("Str_FooterCountFormat", scopeName, Items.Count, clickMode);
     }
 
     public void ShowToast(string message)

@@ -2,19 +2,32 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using AgyClip.Models;
+using AgyClip.Services;
 using Forms = System.Windows.Forms;
 
 namespace AgyClip.Infrastructure;
 
 /// <summary>
-/// Manages the 502Clip Windows system tray icon and context menu lifecycle.
+/// Manages the 502Clip Windows system tray icon and live-localized context menu lifecycle.
 /// </summary>
 public sealed class TrayIconController : IDisposable
 {
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly Icon _trayIcon;
-    private readonly Forms.ToolStripMenuItem _autoCaptureItem;
+
+    private readonly Forms.ToolStripMenuItem _toggleItem;
+    private readonly Forms.ToolStripMenuItem _saveNowItem;
+    private readonly Forms.ToolStripMenuItem _shotItem;
+    private readonly Forms.ToolStripMenuItem _unpinAllItem;
+    private readonly Forms.ToolStripMenuItem _modeMenu;
+    private readonly Forms.ToolStripMenuItem _stdMode;
+    private readonly Forms.ToolStripMenuItem _hMode;
+    private readonly Forms.ToolStripMenuItem _vMode;
     private readonly Forms.ToolStripMenuItem _autoPasteItem;
+    private readonly Forms.ToolStripMenuItem _autoCaptureItem;
+    private readonly Forms.ToolStripMenuItem _settingsItem;
+    private readonly Forms.ToolStripMenuItem _openFolderItem;
+    private readonly Forms.ToolStripMenuItem _exitItem;
 
     public TrayIconController(
         bool initialAutoCapture,
@@ -34,58 +47,50 @@ public sealed class TrayIconController : IDisposable
         _trayIcon = LoadAppIcon();
         var menu = new Forms.ContextMenuStrip();
 
-        var toggleItem = new Forms.ToolStripMenuItem("显示 / 隐藏") { ShortcutKeyDisplayString = "Alt+V" };
-        toggleItem.Click += (_, _) => onToggleShow();
-        menu.Items.Add(toggleItem);
+        _toggleItem = new Forms.ToolStripMenuItem { ShortcutKeyDisplayString = "Alt+V" };
+        _toggleItem.Click += (_, _) => onToggleShow();
+        menu.Items.Add(_toggleItem);
 
-        var saveNowItem = new Forms.ToolStripMenuItem("存入剪贴板") { ShortcutKeyDisplayString = "Alt+S" };
-        saveNowItem.Click += (_, _) => onQuickSave();
-        menu.Items.Add(saveNowItem);
+        _saveNowItem = new Forms.ToolStripMenuItem { ShortcutKeyDisplayString = "Alt+S" };
+        _saveNowItem.Click += (_, _) => onQuickSave();
+        menu.Items.Add(_saveNowItem);
 
-        var shotItem = new Forms.ToolStripMenuItem("屏幕截图") { ShortcutKeyDisplayString = "Alt+A" };
-        shotItem.Click += (_, _) => onScreenshot();
-        menu.Items.Add(shotItem);
+        _shotItem = new Forms.ToolStripMenuItem { ShortcutKeyDisplayString = "Alt+A" };
+        _shotItem.Click += (_, _) => onScreenshot();
+        menu.Items.Add(_shotItem);
 
-        var unpinAllItem = new Forms.ToolStripMenuItem("取消窗口置顶");
-        unpinAllItem.Click += (_, _) => onUnpinAllWindows();
-        menu.Items.Add(unpinAllItem);
+        _unpinAllItem = new Forms.ToolStripMenuItem();
+        _unpinAllItem.Click += (_, _) => onUnpinAllWindows();
+        menu.Items.Add(_unpinAllItem);
 
-        var modeMenu = new Forms.ToolStripMenuItem("窗口形态");
-        var stdMode = new Forms.ToolStripMenuItem("完整面板");
-        stdMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.Standard);
-        var hMode = new Forms.ToolStripMenuItem("横向工具条");
-        hMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.CompactHorizontal);
-        var vMode = new Forms.ToolStripMenuItem("纵向工具条");
-        vMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.CompactVertical);
-        modeMenu.DropDownItems.Add(stdMode);
-        modeMenu.DropDownItems.Add(hMode);
-        modeMenu.DropDownItems.Add(vMode);
-        menu.Items.Add(modeMenu);
+        _modeMenu = new Forms.ToolStripMenuItem();
+        _stdMode = new Forms.ToolStripMenuItem();
+        _stdMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.Standard);
+        _hMode = new Forms.ToolStripMenuItem();
+        _hMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.CompactHorizontal);
+        _vMode = new Forms.ToolStripMenuItem();
+        _vMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.CompactVertical);
+        _modeMenu.DropDownItems.Add(_stdMode);
+        _modeMenu.DropDownItems.Add(_hMode);
+        _modeMenu.DropDownItems.Add(_vMode);
+        menu.Items.Add(_modeMenu);
 
-        _autoPasteItem = new Forms.ToolStripMenuItem("点击直贴")
-        {
-            CheckOnClick = true,
-            Checked = initialAutoPaste
-        };
+        _autoPasteItem = new Forms.ToolStripMenuItem { CheckOnClick = true, Checked = initialAutoPaste };
         _autoPasteItem.Click += (_, _) => onToggleAutoPaste(_autoPasteItem.Checked);
         menu.Items.Add(_autoPasteItem);
 
-        _autoCaptureItem = new Forms.ToolStripMenuItem("自动监听剪贴板")
-        {
-            CheckOnClick = true,
-            Checked = initialAutoCapture
-        };
+        _autoCaptureItem = new Forms.ToolStripMenuItem { CheckOnClick = true, Checked = initialAutoCapture };
         _autoCaptureItem.Click += (_, _) => onToggleAutoCapture(_autoCaptureItem.Checked);
         menu.Items.Add(_autoCaptureItem);
 
         menu.Items.Add(new Forms.ToolStripSeparator());
 
-        var settingsItem = new Forms.ToolStripMenuItem("偏好设置...");
-        settingsItem.Click += (_, _) => onOpenSettings();
-        menu.Items.Add(settingsItem);
+        _settingsItem = new Forms.ToolStripMenuItem();
+        _settingsItem.Click += (_, _) => onOpenSettings();
+        menu.Items.Add(_settingsItem);
 
-        var openFolderItem = new Forms.ToolStripMenuItem("打开数据目录");
-        openFolderItem.Click += (_, _) =>
+        _openFolderItem = new Forms.ToolStripMenuItem();
+        _openFolderItem.Click += (_, _) =>
         {
             var dbPath = getDatabasePath();
             if (!string.IsNullOrEmpty(dbPath) && File.Exists(dbPath))
@@ -98,13 +103,16 @@ public sealed class TrayIconController : IDisposable
                 });
             }
         };
-        menu.Items.Add(openFolderItem);
+        menu.Items.Add(_openFolderItem);
 
         menu.Items.Add(new Forms.ToolStripSeparator());
 
-        var exitItem = new Forms.ToolStripMenuItem("退出");
-        exitItem.Click += (_, _) => onExit();
-        menu.Items.Add(exitItem);
+        _exitItem = new Forms.ToolStripMenuItem();
+        _exitItem.Click += (_, _) => onExit();
+        menu.Items.Add(_exitItem);
+
+        ApplyLocalizedLabels();
+        AppLocalization.LanguageChanged += OnLanguageChanged;
 
         _notifyIcon = new Forms.NotifyIcon
         {
@@ -118,6 +126,25 @@ public sealed class TrayIconController : IDisposable
             if (args.Button == Forms.MouseButtons.Left)
                 onShowOrExpand();
         };
+    }
+
+    private void OnLanguageChanged(object? sender, string lang) => ApplyLocalizedLabels();
+
+    private void ApplyLocalizedLabels()
+    {
+        _toggleItem.Text = AppLocalization.T("Str_TrayShowHide");
+        _saveNowItem.Text = AppLocalization.T("Str_TraySaveClip");
+        _shotItem.Text = AppLocalization.T("Str_TrayScreenshot");
+        _unpinAllItem.Text = AppLocalization.T("Str_TrayUnpinAll");
+        _modeMenu.Text = AppLocalization.T("Str_TrayDisplayMode");
+        _stdMode.Text = AppLocalization.T("Str_ModeStandard");
+        _hMode.Text = AppLocalization.T("Str_ModeHorizontal");
+        _vMode.Text = AppLocalization.T("Str_ModeVertical");
+        _autoPasteItem.Text = AppLocalization.T("Str_AutoPaste");
+        _autoCaptureItem.Text = AppLocalization.T("Str_TrayAutoCapture");
+        _settingsItem.Text = AppLocalization.T("Str_TraySettings");
+        _openFolderItem.Text = AppLocalization.T("Str_TrayOpenDataDir");
+        _exitItem.Text = AppLocalization.T("Str_TrayExit");
     }
 
     public void SyncAutoCaptureChecked(bool enabled) => _autoCaptureItem.Checked = enabled;
@@ -134,10 +161,7 @@ public sealed class TrayIconController : IDisposable
                 return new Icon(stream, new Size(32, 32));
             }
         }
-        catch
-        {
-            // Fallback below
-        }
+        catch { }
 
         try
         {
@@ -149,16 +173,14 @@ public sealed class TrayIconController : IDisposable
                     return extracted;
             }
         }
-        catch
-        {
-            // Fallback below
-        }
+        catch { }
 
         return (Icon)SystemIcons.Application.Clone();
     }
 
     public void Dispose()
     {
+        AppLocalization.LanguageChanged -= OnLanguageChanged;
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _trayIcon.Dispose();

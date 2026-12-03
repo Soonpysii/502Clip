@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using AgyClip.Models;
+using AgyClip.Services;
 using AgyClip.ViewModels;
 using ContextMenu = System.Windows.Controls.ContextMenu;
 using MenuItem = System.Windows.Controls.MenuItem;
@@ -27,21 +28,27 @@ public static class ClipContextMenuBuilder
 
         var autoItem = new MenuItem
         {
-            Header = viewModel.IsAutoFollowEnabled ? "✓ 自动跟随前台软件" : "自动跟随前台软件"
+            Header = viewModel.IsAutoFollowEnabled
+                ? AppLocalization.T("Str_MenuAutoFollowChecked")
+                : AppLocalization.T("Str_MenuAutoFollow")
         };
         autoItem.Click += (_, _) => onEnableAutoFollow();
         menu.Items.Add(autoItem);
 
         var globalViewItem = new MenuItem
         {
-            Header = viewModel.ScopeMode == ViewScopeMode.GlobalSnippets ? "✓ 全局通用" : "全局通用"
+            Header = viewModel.ScopeMode == ViewScopeMode.GlobalSnippets
+                ? AppLocalization.T("Str_MenuGlobalChecked")
+                : AppLocalization.T("Str_GlobalScope")
         };
         globalViewItem.Click += (_, _) => onSelectScope(ViewScopeMode.GlobalSnippets);
         menu.Items.Add(globalViewItem);
 
         var allViewItem = new MenuItem
         {
-            Header = viewModel.ScopeMode == ViewScopeMode.AllHistory ? "✓ 全部记录" : "全部记录"
+            Header = viewModel.ScopeMode == ViewScopeMode.AllHistory
+                ? AppLocalization.T("Str_MenuAllChecked")
+                : AppLocalization.T("Str_AllRecords")
         };
         allViewItem.Click += (_, _) => onSelectScope(ViewScopeMode.AllHistory);
         menu.Items.Add(allViewItem);
@@ -78,28 +85,38 @@ public static class ClipContextMenuBuilder
         menu.Opened += (_, _) => onOpenStateChanged(true);
         menu.Closed += (_, _) => onOpenStateChanged(false);
 
-        var copyAll = new MenuItem { Header = "复制原格式" };
+        var copyAll = new MenuItem { Header = AppLocalization.T("Str_MenuCopyFull") };
         copyAll.Click += (_, _) => onCopy(vm, false);
         menu.Items.Add(copyAll);
 
         if (vm.HasPlainText)
         {
-            var copyPlain = new MenuItem { Header = "复制纯文本" };
+            var copyPlain = new MenuItem { Header = AppLocalization.T("Str_MenuCopyPlain") };
             copyPlain.Click += (_, _) => onCopy(vm, true);
             menu.Items.Add(copyPlain);
         }
 
         menu.Items.Add(new Separator());
 
-        var pinApp = new MenuItem { Header = vm.PinScope == PinScope.AppPinned ? "取消软件置顶" : "置顶到当前软件" };
+        var pinApp = new MenuItem
+        {
+            Header = vm.PinScope == PinScope.AppPinned
+                ? AppLocalization.T("Str_PinAppUnpin")
+                : AppLocalization.T("Str_PinToApp")
+        };
         pinApp.Click += (_, _) => onSetPinScope(vm, vm.PinScope == PinScope.AppPinned ? PinScope.None : PinScope.AppPinned);
         menu.Items.Add(pinApp);
 
-        var pinGlobal = new MenuItem { Header = vm.PinScope == PinScope.GlobalPinned ? "取消全局置顶" : "存入全局通用" };
+        var pinGlobal = new MenuItem
+        {
+            Header = vm.PinScope == PinScope.GlobalPinned
+                ? AppLocalization.T("Str_PinGlobalUnpin")
+                : AppLocalization.T("Str_MenuPinGlobal")
+        };
         pinGlobal.Click += (_, _) => onSetPinScope(vm, vm.PinScope == PinScope.GlobalPinned ? PinScope.None : PinScope.GlobalPinned);
         menu.Items.Add(pinGlobal);
 
-        var editItem = new MenuItem { Header = "编辑..." };
+        var editItem = new MenuItem { Header = AppLocalization.T("Str_Edit") };
         editItem.Click += (_, _) => onEdit(vm);
         menu.Items.Add(editItem);
 
@@ -110,7 +127,7 @@ public static class ClipContextMenuBuilder
             .ToList();
         if (otherApps.Count > 0)
         {
-            var copyToMenu = new MenuItem { Header = "复制到" };
+            var copyToMenu = new MenuItem { Header = AppLocalization.T("Str_MenuCopyTo") };
             foreach (var app in otherApps)
             {
                 var target = app;
@@ -123,7 +140,7 @@ public static class ClipContextMenuBuilder
 
         menu.Items.Add(new Separator());
 
-        var delItem = new MenuItem { Header = "删除" };
+        var delItem = new MenuItem { Header = AppLocalization.T("Str_Delete") };
         delItem.Click += (_, _) => onDelete(vm);
         menu.Items.Add(delItem);
 

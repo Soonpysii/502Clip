@@ -112,7 +112,7 @@ public sealed class ScreenshotController
         catch (Exception ex)
         {
             AppLogger.LogError("ScreenshotController.StartCaptureAsync", ex);
-            _showToast("截图失败，请重试");
+            _showToast(AppLocalization.T("Str_ToastShotFailed"));
         }
         finally
         {
@@ -135,8 +135,8 @@ public sealed class ScreenshotController
                 bool copied = alreadyCopiedToClipboard ||
                               _clipboardCoordinator.WriteImageToClipboard(cropped.PngBytes, cropped.DibBytes);
                 _showToast(copied
-                    ? $"截图已复制到剪贴板 ({cropped.Width}×{cropped.Height}) ✓"
-                    : "写入剪贴板失败，请重试");
+                    ? AppLocalization.F("Str_ToastShotCopied", cropped.Width, cropped.Height)
+                    : AppLocalization.T("Str_ToastShotCopyFailed"));
                 break;
 
             case ScreenshotAction.SaveToLibraryAndCopy:
@@ -157,30 +157,30 @@ public sealed class ScreenshotController
                     _viewModel.RefreshApps();
                     _viewModel.RefreshItems();
                     _showToast(toGlobal
-                        ? "截图已复制并存入全局通用 ✓"
-                        : $"截图已复制并存入「{_viewModel.ActiveAppDisplayName}」✓");
+                        ? AppLocalization.T("Str_ToastShotSavedGlobal")
+                        : AppLocalization.F("Str_ToastShotSavedApp", _viewModel.ActiveAppDisplayName));
                 }
                 else
                 {
-                    _showToast("截图已复制到剪贴板 ✓");
+                    _showToast(AppLocalization.F("Str_ToastShotCopied", cropped.Width, cropped.Height));
                 }
                 break;
 
             case ScreenshotAction.SavePngFile:
                 var dialog = new Microsoft.Win32.SaveFileDialog
                 {
-                    Title = "保存截图为 PNG",
-                    Filter = "PNG 图片 (*.png)|*.png",
+                    Title = AppLocalization.T("Str_ShotSaveDialogTitle"),
+                    Filter = "PNG (*.png)|*.png",
                     FileName = $"502clip-shot-{DateTime.Now:yyyyMMdd-HHmmss}.png"
                 };
                 if (dialog.ShowDialog() == true)
                 {
                     File.WriteAllBytes(dialog.FileName, cropped.PngBytes);
-                    _showToast("已保存 PNG ✓");
+                    _showToast(AppLocalization.T("Str_ToastShotSavedPng"));
                 }
                 else if (alreadyCopiedToClipboard)
                 {
-                    _showToast($"截图已复制 {cropped.Width}×{cropped.Height} ✓");
+                    _showToast(AppLocalization.F("Str_ToastShotCopied", cropped.Width, cropped.Height));
                 }
                 break;
         }

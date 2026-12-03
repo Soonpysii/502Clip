@@ -75,7 +75,7 @@ public sealed class WindowPinDropController : IDisposable
         var fg = Win32TopmostWindow.GetRootWindow(Win32WindowHook.GetForegroundWindow());
         if (fg == IntPtr.Zero || fg == _ownHwnd)
         {
-            FeedbackToastRequested?.Invoke(this, "请先切换到需要置顶的目标窗口");
+            FeedbackToastRequested?.Invoke(this, AppLocalization.T("Str_ToastPinNeedTarget"));
             return;
         }
 
@@ -98,8 +98,8 @@ public sealed class WindowPinDropController : IDisposable
         FeedbackToastRequested?.Invoke(
             this,
             pinned.Count == 1
-                ? $"已取消置顶「{pinned[0].Title}」"
-                : $"已取消全部 {pinned.Count} 个置顶窗口");
+                ? AppLocalization.F("Str_ToastUnpinnedWindow", pinned[0].Title)
+                : AppLocalization.F("Str_ToastUnpinnedAll", pinned.Count));
     }
 
     private void OnMoveSizeWinEvent(
@@ -159,8 +159,8 @@ public sealed class WindowPinDropController : IDisposable
             var label = _pinService.GetDisplayLabel(_draggingForeignHwnd);
             bool alreadyPinned = _pinService.IsPinned(_draggingForeignHwnd);
             var hint = alreadyPinned
-                ? $"松开取消置顶 · {label}"
-                : $"松开即可置顶 · {label}";
+                ? AppLocalization.F("Str_DropHintUnpin", label)
+                : AppLocalization.F("Str_DropHintPin", label);
             SetDropHoverState(true, hint);
         }
         else
@@ -217,7 +217,7 @@ public sealed class WindowPinDropController : IDisposable
                     Win32TopmostWindow.EnsureWindowOnTop(_ownHwnd);
                     SyncOverlaysAndCount();
                 }
-                FeedbackToastRequested?.Invoke(this, $"已置顶「{info.Title}」📌");
+                FeedbackToastRequested?.Invoke(this, AppLocalization.F("Str_ToastPinnedWindow", info.Title));
                 break;
 
             case WindowPinResult.Unpinned when info is not null:
@@ -225,11 +225,11 @@ public sealed class WindowPinDropController : IDisposable
                 {
                     Win32TopmostWindow.PositionWindowAvoidingHost(targetHwnd, _ownHwnd, hostOuterShadowPx: shadowPx);
                 }
-                FeedbackToastRequested?.Invoke(this, $"已取消置顶「{info.Title}」");
+                FeedbackToastRequested?.Invoke(this, AppLocalization.F("Str_ToastUnpinnedWindow", info.Title));
                 break;
 
             case WindowPinResult.AccessDenied:
-                FeedbackToastRequested?.Invoke(this, "目标为管理员权限窗口，请以管理员运行 502Clip");
+                FeedbackToastRequested?.Invoke(this, AppLocalization.T("Str_ToastPinAdminRequired"));
                 break;
         }
     }

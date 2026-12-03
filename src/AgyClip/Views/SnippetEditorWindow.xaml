@@ -24,7 +24,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="标题" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
+            <TextBlock Text="{DynamicResource Str_EditorTitle}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
             <TextBox x:Name="TitleTextBox" Height="31" Style="{StaticResource AppleTextBoxStyle}" />
         </StackPanel>
 
@@ -36,30 +36,30 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0">
-                <TextBlock Text="归属范围" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
+                <TextBlock Text="{DynamicResource Str_EditorScope}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
                 <ComboBox x:Name="ScopeComboBox"
                           Height="31"
                           Background="#FFFFFF"
                           Foreground="#1D1D1F"
                           BorderBrush="{StaticResource BorderSubtleBrush}"
                           FontSize="12.5">
-                    <ComboBoxItem x:Name="CurrentAppScopeItem" Content="当前软件置顶" Tag="AppPinned" />
-                    <ComboBoxItem Content="全局通用" Tag="GlobalPinned" />
-                    <ComboBoxItem Content="当前软件" Tag="None" />
+                    <ComboBoxItem x:Name="CurrentAppScopeItem" Content="{DynamicResource Str_PinToApp}" Tag="AppPinned" />
+                    <ComboBoxItem Content="{DynamicResource Str_EditorScopeGlobal}" Tag="GlobalPinned" />
+                    <ComboBoxItem Content="{DynamicResource Str_EditorScopeApp}" Tag="None" />
                 </ComboBox>
             </StackPanel>
 
             <StackPanel Grid.Column="2">
-                <TextBlock Text="备注" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
+                <TextBlock Text="{DynamicResource Str_EditorNote}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
                 <TextBox x:Name="NoteTextBox" Height="31" Style="{StaticResource AppleTextBoxStyle}" />
             </StackPanel>
         </Grid>
 
         <DockPanel Grid.Row="2" Margin="0,0,0,5" LastChildFill="False">
-            <TextBlock DockPanel.Dock="Left" Text="内容" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
+            <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Str_EditorContent}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
             <TextBlock x:Name="BinaryHintText"
                        DockPanel.Dock="Right"
-                       Text="非纯文本条目仅支持修改元信息"
+                       Text="{DynamicResource Str_EditorBinaryHint}"
                        Foreground="{StaticResource WarningBrush}"
                        FontSize="11"
                        Visibility="Collapsed" />
@@ -82,8 +82,8 @@
                  Padding="10" />
 
         <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-            <Button Content="取消" Style="{StaticResource SecondaryButtonStyle}" Width="96" Height="34" Padding="0" Margin="0,0,8,0" Click="CancelButton_Click" />
-            <Button Content="保存" Style="{StaticResource PrimaryButtonStyle}" Width="96" Height="34" Padding="0" Click="SaveButton_Click" />
+            <Button Content="{DynamicResource Str_Cancel}" Style="{StaticResource SecondaryButtonStyle}" Width="96" Height="34" Padding="0" Margin="0,0,8,0" Click="CancelButton_Click" />
+            <Button Content="{DynamicResource Str_Save}" Style="{StaticResource PrimaryButtonStyle}" Width="96" Height="34" Padding="0" Click="SaveButton_Click" />
         </StackPanel>
     </Grid>
 </Window>

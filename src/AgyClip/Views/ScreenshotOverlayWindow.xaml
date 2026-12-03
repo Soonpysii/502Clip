@@ -1,7 +1,7 @@
 <Window x:Class="AgyClip.Views.ScreenshotOverlayWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="502Clip 截图"
+        Title="{DynamicResource Str_ShotWindowTitle}"
         WindowStyle="None"
         WindowStartupLocation="Manual"
         ResizeMode="NoResize"
@@ -110,7 +110,7 @@
                 </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse Width="7" Height="7" Fill="{StaticResource BrandOrangeBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
-                    <TextBlock Text="拖拽框选区域 · Esc 关闭"
+                    <TextBlock Text="{DynamicResource Str_ShotHint}"
                                Foreground="#FFFFFF"
                                FontSize="12"
                                FontWeight="Medium"
@@ -169,7 +169,7 @@
                     <DropShadowEffect BlurRadius="20" ShadowDepth="5" Opacity="0.26" Color="Black" />
                 </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="存入 502Clip"
+                    <Button Content="{DynamicResource Str_ShotSaveToClip}"
                             Background="{StaticResource BrandOrangeBrush}"
                             Foreground="#FFFFFF"
                             Style="{StaticResource PrimaryButtonStyle}"
@@ -178,24 +178,24 @@
                             Padding="12,0"
                             FontSize="12"
                             Margin="0,0,5,0"
-                            ToolTip="存入 502Clip"
+                            ToolTip="{DynamicResource Str_ShotSaveToClip}"
                             Click="SaveToClipButton_Click" />
-                    <Button Content="保存 PNG"
+                    <Button Content="{DynamicResource Str_ShotSavePng}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Height="30"
                             MinHeight="30"
                             Padding="12,0"
                             FontSize="12"
                             Margin="0,0,5,0"
-                            ToolTip="另存为 PNG"
+                            ToolTip="{DynamicResource Str_ShotSavePngTooltip}"
                             Click="SavePngButton_Click" />
-                    <Button Content="关闭"
+                    <Button Content="{DynamicResource Str_Close}"
                             Style="{StaticResource PrimaryButtonStyle}"
                             Height="30"
                             MinHeight="30"
                             Padding="14,0"
                             FontSize="12"
-                            ToolTip="关闭  Esc"
+                            ToolTip="{DynamicResource Str_ShotCloseTooltip}"
                             Click="CloseButton_Click" />
                 </StackPanel>
             </Border>

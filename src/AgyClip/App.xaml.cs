@@ -45,6 +45,7 @@ public partial class App : System.Windows.Application
         _repository.Initialize();
 
         _settingsStore = new AppSettingsStore(_repository);
+        LocalizationBridge.Initialize(_settingsStore.Current.Language);
         _libraryService = new ClipLibraryService(_repository, _settingsStore);
         _foregroundTracker = new ForegroundTrackerService(_libraryService, _settingsStore);
         _clipboardCoordinator = new ClipboardCoordinatorService(_libraryService, _foregroundTracker, _settingsStore);

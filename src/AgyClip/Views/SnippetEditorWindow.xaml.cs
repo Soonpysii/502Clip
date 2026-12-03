@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using AgyClip.Models;
+using AgyClip.Services;
 
 namespace AgyClip.Views;
 
@@ -20,17 +21,17 @@ public partial class SnippetEditorWindow : Window
     {
         InitializeComponent();
 
-        CurrentAppScopeItem.Content = $"固定到「{currentAppDisplayName}」";
+        CurrentAppScopeItem.Content = AppLocalization.F("Str_EditorScopeAppPinned", currentAppDisplayName);
 
         if (editingItem is null)
         {
-            Title = "新建常用片段";
+            Title = AppLocalization.T("Str_EditorTitleNew");
             _isContentEditable = true;
             SelectScope(defaultScope);
         }
         else
         {
-            Title = "编辑条目";
+            Title = AppLocalization.T("Str_EditorTitleEdit");
             TitleTextBox.Text = editingItem.Title ?? string.Empty;
             NoteTextBox.Text = editingItem.Note ?? string.Empty;
             _isContentEditable = editingItem.ContentType is ClipContentType.Text or ClipContentType.Code;
@@ -79,7 +80,7 @@ public partial class SnippetEditorWindow : Window
     {
         if (_isContentEditable && string.IsNullOrEmpty(ContentTextBox.Text))
         {
-            System.Windows.MessageBox.Show(this, "片段内容不能为空。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            System.Windows.MessageBox.Show(this, AppLocalization.T("Str_EditorEmptyContent"), AppLocalization.T("Str_PromptTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
             ContentTextBox.Focus();
             return;
         }

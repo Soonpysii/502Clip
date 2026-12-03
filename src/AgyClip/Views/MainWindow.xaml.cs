@@ -103,6 +103,7 @@ public partial class MainWindow : Window
         _clipboardCoordinator.ItemCaptured += (_, _) => Dispatcher.BeginInvoke(() => { _viewModel.RefreshApps(); _viewModel.RefreshItems(); });
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => Dispatcher.Invoke(() => _viewModel.IsAutoCaptureEnabled = enabled);
         _settingsStore.SettingsChanged += (_, s) => Dispatcher.BeginInvoke(() => _viewModel.SyncAutoPasteFromSettings(s.AutoPasteOnClick));
+        AppLocalization.LanguageChanged += (_, _) => Dispatcher.BeginInvoke(_viewModel.RefreshLocalization);
     }
 
     private void WireChildViews()
@@ -260,11 +261,11 @@ public partial class MainWindow : Window
         {
             _viewModel.RefreshApps();
             _viewModel.RefreshItems();
-            ShowToast(toGlobal ? "已存入全局通用 ✓" : $"已存入「{_viewModel.ActiveAppDisplayName}」✓");
+            ShowToast(toGlobal ? AppLocalization.T("Str_ToastSavedGlobal") : AppLocalization.F("Str_ToastSavedApp", _viewModel.ActiveAppDisplayName));
         }
         else
         {
-            ShowToast("当前系统剪贴板为空，请先复制内容");
+            ShowToast(AppLocalization.T("Str_ToastClipboardEmpty"));
         }
     }
 
@@ -316,7 +317,7 @@ public partial class MainWindow : Window
             onCopyToApp: (item, target) =>
             {
                 _library.DuplicateItemToProfile(item.Id, target.AppKey, target.ProfileKey, PinScope.AppPinned);
-                ShowToast($"已复制到「{target.DisplayName}」");
+                ShowToast(AppLocalization.F("Str_ToastCopiedToApp", target.DisplayName));
             },
             onDelete: _viewModel.DeleteItem,
             onOpenStateChanged: open => _isContextMenuOpen = open);
@@ -333,12 +334,12 @@ public partial class MainWindow : Window
         {
             vm.JustCopied = true;
             ShowToast(autoPasted
-                ? (plainTextOnly ? "已纯文本粘贴 ✓" : "已直接粘贴 ✓")
-                : (plainTextOnly ? "已写入纯文本到剪贴板 ✓" : "已写入剪贴板 ✓"));
+                ? AppLocalization.T(plainTextOnly ? "Str_ToastPastedPlain" : "Str_ToastPasted")
+                : AppLocalization.T(plainTextOnly ? "Str_ToastCopiedPlain" : "Str_ToastCopied"));
             await Task.Delay(550);
             vm.JustCopied = false;
         }
-        else ShowToast("剪贴板正忙，请重试");
+        else ShowToast(AppLocalization.T("Str_ToastClipboardBusy"));
     }
 
     private void OpenNewSnippetDialog()
@@ -354,7 +355,7 @@ public partial class MainWindow : Window
                 var targetProfile = dlg.ResultPinScope == PinScope.GlobalPinned ? AppProfile.GlobalKey : _viewModel.ActiveProfileKey;
                 _library.CreateManualSnippet(dlg.ResultContent, dlg.ResultTitle, dlg.ResultNote, targetApp, targetProfile, dlg.ResultPinScope);
                 _viewModel.RefreshItems();
-                ShowToast("已保存常用片段 ✓");
+                ShowToast(AppLocalization.T("Str_ToastSnippetSaved"));
             }
         }
         finally { _isDialogOpen = false; }
@@ -373,7 +374,7 @@ public partial class MainWindow : Window
                 string? newProfile = dlg.ResultPinScope == PinScope.GlobalPinned ? AppProfile.GlobalKey : fullItem.ProfileKey;
                 _library.UpdateItem(fullItem.Id, dlg.ResultTitle, dlg.ResultNote, dlg.ResultContent, dlg.ResultPinScope, newProfile);
                 _viewModel.RefreshItems();
-                ShowToast("已更新条目 ✓");
+                ShowToast(AppLocalization.T("Str_ToastItemUpdated"));
             }
         }
         finally { _isDialogOpen = false; }
@@ -384,16 +385,16 @@ public partial class MainWindow : Window
         if (_viewModel.ToggleAutoFollow() && _foregroundTracker.CurrentApp is not null)
         {
             _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true);
-            ShowToast("已开启：随软件自动切换");
+            ShowToast(AppLocalization.T("Str_ToastAutoFollowEnabled"));
         }
-        else ShowToast("已锁定当前软件视图");
+        else ShowToast(AppLocalization.T("Str_ToastAutoFollowLocked"));
     }
 
     private void ToggleLockExpand()
     {
         bool locked = _viewModel.ToggleLockExpand();
         _edgeDock.SyncPolling();
-        ShowToast(locked ? "已锁定常驻展开" : "已开启贴边自动收缩");
+        ShowToast(AppLocalization.T(locked ? "Str_ToastLockExpanded" : "Str_ToastAutoCollapse"));
     }
 
     private void ApplyUpdatedSettings()

@@ -29,6 +29,7 @@ public sealed class AppSettingsStoreTests : IDisposable
         store.Update(s =>
         {
             s.DisplayMode = WindowDisplayMode.CompactVertical;
+            s.Language = AppLocalization.EnUs;
             s.AutoPasteOnClick = true;
             s.ShowTopmostBorder = false;
             s.UnpinWindowsOnExit = false;
@@ -39,6 +40,7 @@ public sealed class AppSettingsStoreTests : IDisposable
         });
 
         Assert.Equal(1, changeEvents);
+        Assert.Equal(AppLocalization.EnUs, store.Current.Language);
         Assert.True(store.Current.AutoPasteOnClick);
         Assert.False(store.Current.ShowTopmostBorder);
         Assert.False(store.Current.UnpinWindowsOnExit);
@@ -50,6 +52,7 @@ public sealed class AppSettingsStoreTests : IDisposable
         // Reload in a brand new store to verify persistence
         var reloadedStore = new AppSettingsStore(_repo);
         Assert.Equal(WindowDisplayMode.CompactVertical, reloadedStore.Current.DisplayMode);
+        Assert.Equal(AppLocalization.EnUs, reloadedStore.Current.Language);
         Assert.True(reloadedStore.Current.AutoPasteOnClick);
         Assert.False(reloadedStore.Current.ShowTopmostBorder);
         Assert.False(reloadedStore.Current.UnpinWindowsOnExit);

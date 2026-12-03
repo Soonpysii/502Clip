@@ -1,8 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Navigation;
 using AgyClip.Models;
 using AgyClip.Services;
 
@@ -13,6 +16,9 @@ public partial class SettingsWindow : Window
     private readonly IClipLibraryService _library;
     private readonly IAppSettingsStore _settingsStore;
     private readonly ObservableCollection<AppMappingRow> _appMappings = new();
+    private readonly string _originalLanguage;
+    private bool _isLoadingUi;
+    private bool _saved;
 
     public bool DataWasModified { get; private set; }
 
@@ -21,62 +27,103 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         _library = library;
         _settingsStore = settingsStore;
+        _originalLanguage = AppLocalization.NormalizeLanguage(settingsStore.Current.Language);
 
         LoadUiFromSettings();
+        LoadAboutInfo();
+        Closed += OnClosed;
+    }
+
+    private void LoadAboutInfo()
+    {
+        var ver = Assembly.GetExecutingAssembly().GetName().Version;
+        var versionText = ver is not null ? $"{ver.Major}.{ver.Minor}.{ver.Build}" : "1.0.0";
+        AboutVersionBadge.Text = $"v{versionText}";
+        AboutVersionValue.Text = versionText;
+        AboutRuntimeValue.Text = $".NET {Environment.Version.Major} · Windows {RuntimeInformation.ProcessArchitecture}";
     }
 
     private void LoadUiFromSettings()
     {
-        var settings = _settingsStore.Current;
-        AutoPasteCheckBox.IsChecked = settings.AutoPasteOnClick;
-        AutoCaptureCheckBox.IsChecked = settings.AutoCaptureClipboard;
-        SelectComboByTag(DisplayModeComboBox, settings.DisplayMode.ToString());
-        SelectComboByTag(DockEdgeComboBox, settings.DefaultDockEdge.ToString());
-        AutoHideCheckBox.IsChecked = settings.AutoHideWhenDocked;
-        AutoFollowCheckBox.IsChecked = settings.AutoFollowForegroundApp;
-        ShowTopmostBorderCheckBox.IsChecked = settings.ShowTopmostBorder;
-        UnpinOnExitCheckBox.IsChecked = settings.UnpinWindowsOnExit;
-        CollapseDelayBox.Text = settings.CollapseDelayMs.ToString();
-        OpacitySlider.Value = Math.Clamp(settings.WindowOpacity, 0.25, 1.0);
-        OpacityValueText.Text = $"{(int)Math.Round(OpacitySlider.Value * 100)}%";
-        OpacitySlider.ValueChanged += (_, _) =>
+        _isLoadingUi = true;
+        try
         {
+            var settings = _settingsStore.Current;
+            AutoPasteCheckBox.IsChecked = settings.AutoPasteOnClick;
+            AutoCaptureCheckBox.IsChecked = settings.AutoCaptureClipboard;
+            SelectComboByTag(LanguageComboBox, AppLocalization.NormalizeLanguage(settings.Language));
+            SelectComboByTag(DisplayModeComboBox, settings.DisplayMode.ToString());
+            SelectComboByTag(DockEdgeComboBox, settings.DefaultDockEdge.ToString());
+            AutoHideCheckBox.IsChecked = settings.AutoHideWhenDocked;
+            AutoFollowCheckBox.IsChecked = settings.AutoFollowForegroundApp;
+            ShowTopmostBorderCheckBox.IsChecked = settings.ShowTopmostBorder;
+            UnpinOnExitCheckBox.IsChecked = settings.UnpinWindowsOnExit;
+            CollapseDelayBox.Text = settings.CollapseDelayMs.ToString();
+            OpacitySlider.Value = Math.Clamp(settings.WindowOpacity, 0.25, 1.0);
             OpacityValueText.Text = $"{(int)Math.Round(OpacitySlider.Value * 100)}%";
-        };
-
-        StartupCheckBox.IsChecked = StartupService.IsStartupEnabled();
-        SelectComboByTag(HotkeyModComboBox, settings.HotkeyModifiers.ToString());
-        SelectComboByTag(HotkeyKeyComboBox, settings.HotkeyVirtualKey.ToString());
-
-        _appMappings.Clear();
-        foreach (var app in _library.GetAllApps())
-        {
-            if (string.Equals(app.AppKey, AppProfile.GlobalKey, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            _appMappings.Add(new AppMappingRow
+            OpacitySlider.ValueChanged += (_, _) =>
             {
-                AppKey = app.AppKey,
-                DisplayName = app.DisplayName,
-                ProfileKey = settings.ResolveProfileKey(app.AppKey)
-            });
+                OpacityValueText.Text = $"{(int)Math.Round(OpacitySlider.Value * 100)}%";
+            };
+
+            StartupCheckBox.IsChecked = StartupService.IsStartupEnabled();
+            SelectComboByTag(HotkeyModComboBox, settings.HotkeyModifiers.ToString());
+            SelectComboByTag(HotkeyKeyComboBox, settings.HotkeyVirtualKey.ToString());
+
+            _appMappings.Clear();
+            foreach (var app in _library.GetAllApps())
+            {
+                if (string.Equals(app.AppKey, AppProfile.GlobalKey, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                _appMappings.Add(new AppMappingRow
+                {
+                    AppKey = app.AppKey,
+                    DisplayName = app.DisplayName,
+                    ProfileKey = settings.ResolveProfileKey(app.AppKey)
+                });
+            }
+            AppMappingGrid.ItemsSource = _appMappings;
+
+            IgnoredProcessesBox.Text = string.Join(Environment.NewLine, settings.IgnoredProcesses);
+
+            MaxPerAppBox.Text = settings.MaxHistoryPerApp.ToString();
+            MaxGlobalBox.Text = settings.MaxGlobalHistory.ToString();
+            MaxItemMbBox.Text = settings.MaxItemSizeMb.ToString();
+
+            RefreshDbStats();
+            RefreshLocalizedHeaders();
         }
-        AppMappingGrid.ItemsSource = _appMappings;
+        finally
+        {
+            _isLoadingUi = false;
+        }
+    }
 
-        IgnoredProcessesBox.Text = string.Join(Environment.NewLine, settings.IgnoredProcesses);
+    private void LanguageComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingUi) return;
+        var langTag = (LanguageComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (!string.IsNullOrWhiteSpace(langTag))
+        {
+            AppLocalization.SetLanguage(langTag);
+            RefreshDbStats();
+            RefreshLocalizedHeaders();
+        }
+    }
 
-        MaxPerAppBox.Text = settings.MaxHistoryPerApp.ToString();
-        MaxGlobalBox.Text = settings.MaxGlobalHistory.ToString();
-        MaxItemMbBox.Text = settings.MaxItemSizeMb.ToString();
-
-        RefreshDbStats();
+    private void RefreshLocalizedHeaders()
+    {
+        ColAppHeader.Header = AppLocalization.T("Str_ColApp");
+        ColProcHeader.Header = AppLocalization.T("Str_ColProcess");
+        ColGroupHeader.Header = AppLocalization.T("Str_ColGroup");
     }
 
     private void RefreshDbStats()
     {
         DbPathText.Text = _library.DatabasePath;
         var (total, pinned, bytes) = _library.GetStats();
-        DbStatsText.Text = $"{total} 条记录 · 置顶 {pinned} 条 · {ClipContentHelper.FormatBytes(bytes)}";
+        DbStatsText.Text = AppLocalization.F("Str_DbStatsFormat", total, pinned, ClipContentHelper.FormatBytes(bytes));
     }
 
     private static void SelectComboByTag(System.Windows.Controls.ComboBox combo, string tag)
@@ -98,8 +145,12 @@ public partial class SettingsWindow : Window
         bool runStartup = StartupCheckBox.IsChecked == true;
         StartupService.SetStartupEnabled(runStartup);
 
+        var selectedLang = AppLocalization.NormalizeLanguage((LanguageComboBox.SelectedItem as ComboBoxItem)?.Tag as string);
+
         _settingsStore.Update(s =>
         {
+            s.Language = selectedLang;
+
             var modeTag = (DisplayModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
             if (Enum.TryParse<WindowDisplayMode>(modeTag, out var parsedMode))
                 s.DisplayMode = parsedMode;
@@ -139,12 +190,15 @@ public partial class SettingsWindow : Window
                 .ToList();
         });
 
+        AppLocalization.SetLanguage(selectedLang);
+
         var mappings = _appMappings.ToDictionary(
             r => r.AppKey,
             r => string.IsNullOrWhiteSpace(r.ProfileKey) ? r.AppKey : r.ProfileKey.Trim().ToLowerInvariant(),
             StringComparer.OrdinalIgnoreCase);
         _library.ApplyAppGroupMappings(mappings);
 
+        _saved = true;
         DataWasModified = true;
         DialogResult = true;
         Close();
@@ -154,6 +208,29 @@ public partial class SettingsWindow : Window
     {
         DialogResult = false;
         Close();
+    }
+
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        if (!_saved)
+            AppLocalization.SetLanguage(_originalLanguage);
+    }
+
+    private void RepoHyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = e.Uri.AbsoluteUri,
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            // Ignore shell open error
+        }
+        e.Handled = true;
     }
 
     private void OpenDbFolder_Click(object sender, RoutedEventArgs e)
@@ -174,8 +251,8 @@ public partial class SettingsWindow : Window
     {
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
-            Title = "导出单份剪贴板数据库备份",
-            Filter = "502Clip 单文件数据库 (*.db)|*.db",
+            Title = AppLocalization.T("Str_BtnExport"),
+            Filter = "502Clip (*.db)|*.db",
             FileName = $"502clip-backup-{DateTime.Now:yyyyMMdd-HHmm}.db"
         };
 
@@ -184,11 +261,11 @@ public partial class SettingsWindow : Window
             try
             {
                 _library.ExportSingleFileBackup(dialog.FileName);
-                System.Windows.MessageBox.Show(this, $"已成功导出单份备份：\n{dialog.FileName}", "导出成功", MessageBoxButton.OK, MessageBoxImage.Information);
+                System.Windows.MessageBox.Show(this, AppLocalization.F("Str_MsgExportSuccess", dialog.FileName), AppLocalization.T("Str_PromptTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show(this, $"导出失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show(this, AppLocalization.F("Str_MsgExportFailed", ex.Message), AppLocalization.T("Str_ErrorTitle"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
     }
@@ -197,8 +274,8 @@ public partial class SettingsWindow : Window
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "选择要合并导入的 502Clip 备份文件",
-            Filter = "502Clip 数据库 (*.db)|*.db"
+            Title = AppLocalization.T("Str_BtnMergeImport"),
+            Filter = "502Clip (*.db)|*.db"
         };
 
         if (dialog.ShowDialog(this) == true)
@@ -208,11 +285,11 @@ public partial class SettingsWindow : Window
                 int added = _library.ImportBackup(dialog.FileName, merge: true);
                 DataWasModified = true;
                 RefreshDbStats();
-                System.Windows.MessageBox.Show(this, $"合并导入完成，新增 {added} 条不重复记录。", "导入成功", MessageBoxButton.OK, MessageBoxImage.Information);
+                System.Windows.MessageBox.Show(this, AppLocalization.F("Str_MsgMergeSuccess", added), AppLocalization.T("Str_PromptTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show(this, $"导入失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show(this, AppLocalization.F("Str_MsgImportFailed", ex.Message), AppLocalization.T("Str_ErrorTitle"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
     }
@@ -221,16 +298,16 @@ public partial class SettingsWindow : Window
     {
         var confirm = System.Windows.MessageBox.Show(
             this,
-            "覆盖恢复将用备份文件完全替换当前所有历史与固定片段，确定继续吗？",
-            "确认覆盖恢复",
+            AppLocalization.T("Str_MsgReplaceConfirm"),
+            AppLocalization.T("Str_BtnReplaceImport"),
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
         if (confirm != MessageBoxResult.Yes) return;
 
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "选择要覆盖恢复的 502Clip 备份文件",
-            Filter = "502Clip 数据库 (*.db)|*.db"
+            Title = AppLocalization.T("Str_BtnReplaceImport"),
+            Filter = "502Clip (*.db)|*.db"
         };
 
         if (dialog.ShowDialog(this) == true)
@@ -240,11 +317,11 @@ public partial class SettingsWindow : Window
                 int total = _library.ImportBackup(dialog.FileName, merge: false);
                 DataWasModified = true;
                 RefreshDbStats();
-                System.Windows.MessageBox.Show(this, $"已恢复备份，当前共 {total} 条记录。", "恢复成功", MessageBoxButton.OK, MessageBoxImage.Information);
+                System.Windows.MessageBox.Show(this, AppLocalization.F("Str_MsgReplaceSuccess", total), AppLocalization.T("Str_PromptTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show(this, $"恢复失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show(this, AppLocalization.F("Str_MsgImportFailed", ex.Message), AppLocalization.T("Str_ErrorTitle"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
     }
@@ -253,8 +330,8 @@ public partial class SettingsWindow : Window
     {
         var confirm = System.Windows.MessageBox.Show(
             this,
-            "确定清空所有未置顶的历史记录吗？已置顶片段将保留。",
-            "清空历史",
+            AppLocalization.T("Str_MsgClearConfirm"),
+            AppLocalization.T("Str_BtnClearHistory"),
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes) return;
@@ -262,7 +339,7 @@ public partial class SettingsWindow : Window
         int deleted = _library.ClearUnpinnedHistory();
         DataWasModified = true;
         RefreshDbStats();
-        System.Windows.MessageBox.Show(this, $"已清理 {deleted} 条未固定历史记录。", "清理完成", MessageBoxButton.OK, MessageBoxImage.Information);
+        System.Windows.MessageBox.Show(this, AppLocalization.F("Str_MsgClearSuccess", deleted), AppLocalization.T("Str_PromptTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     public sealed class AppMappingRow

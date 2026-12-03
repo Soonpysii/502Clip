@@ -323,7 +323,7 @@ public partial class ScreenshotOverlayWindow : Window
 
         var pxRect = ConvertDipToPhysicalCrop(bounds);
         SizeBadgeText.Text = showCopiedSuffix
-            ? $"{pxRect.Width} × {pxRect.Height} px · 已复制 ✓"
+            ? AppLocalization.F("Str_ShotCopiedBadge", pxRect.Width, pxRect.Height)
             : $"{pxRect.Width} × {pxRect.Height} px";
         SizeBadge.Visibility = Visibility.Visible;
 

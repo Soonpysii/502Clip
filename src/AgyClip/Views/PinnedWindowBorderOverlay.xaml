@@ -7,6 +7,10 @@
         Topmost="True"
         ShowInTaskbar="False"
         ShowActivated="False"
+        Left="-32000"
+        Top="-32000"
+        Width="10"
+        Height="10"
         ResizeMode="NoResize"
         IsHitTestVisible="False">
     <Border BorderBrush="{StaticResource BrandOrangeBrush}"

@@ -12,6 +12,8 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
 {
     public const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
     public const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
+    public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
+    public const int OBJID_WINDOW = 0;
 
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TRANSPARENT = 0x00000020;
@@ -108,6 +110,21 @@ public sealed class Win32TopmostWindow : IWindowTopmostPlatform
         long style = Win32WindowStyles.GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
         style |= WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         Win32WindowStyles.SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(style));
+    }
+
+    /// <summary>
+    /// Atomically moves (and optionally resizes) a border overlay in physical screen pixels
+    /// via a single Win32 SetWindowPos call, avoiding WPF's 4-step Left/Top/Width/Height layout churn.
+    /// </summary>
+    public static void MoveOverlayWindowPx(IntPtr overlayHwnd, int x, int y, int width, int height, bool sizeChanged)
+    {
+        if (overlayHwnd == IntPtr.Zero) return;
+
+        uint flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        if (!sizeChanged)
+            flags |= SWP_NOSIZE;
+
+        SetWindowPos(overlayHwnd, IntPtr.Zero, x, y, width, height, flags);
     }
 
     public bool IsValidWindow(nint hwnd) => hwnd != 0 && IsWindow((IntPtr)hwnd);

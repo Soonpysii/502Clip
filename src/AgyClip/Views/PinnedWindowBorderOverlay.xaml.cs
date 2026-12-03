@@ -1,17 +1,22 @@
 using System.Windows;
 using System.Windows.Interop;
-using System.Windows.Media;
 using AgyClip.Native;
 
 namespace AgyClip.Views;
 
 /// <summary>
-/// PowerToys Always-On-Top style 2px orange border overlay: 100% click-through (WS_EX_TRANSPARENT)
-/// and aligned pixel-accurately to the pinned window's DWM extended frame bounds.
+/// PowerToys Always-On-Top style 2px orange border overlay: 100% click-through (WS_EX_TRANSPARENT),
+/// synced frame-for-frame in physical pixels via single atomic Win32 SetWindowPos calls.
 /// </summary>
 public partial class PinnedWindowBorderOverlay : Window
 {
-    private const double BorderPaddingPx = 2.0;
+    private const int BorderPaddingPx = 2;
+
+    private IntPtr _hwnd;
+    private int _lastX = int.MinValue;
+    private int _lastY = int.MinValue;
+    private int _lastW = -1;
+    private int _lastH = -1;
 
     public PinnedWindowBorderOverlay()
     {
@@ -21,10 +26,10 @@ public partial class PinnedWindowBorderOverlay : Window
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd != IntPtr.Zero)
+        _hwnd = new WindowInteropHelper(this).Handle;
+        if (_hwnd != IntPtr.Zero)
         {
-            Win32TopmostWindow.ApplyClickThroughBorderStyles(hwnd);
+            Win32TopmostWindow.ApplyClickThroughBorderStyles(_hwnd);
         }
     }
 
@@ -42,18 +47,34 @@ public partial class PinnedWindowBorderOverlay : Window
             return;
         }
 
+        int targetX = rect.Left - BorderPaddingPx;
+        int targetY = rect.Top - BorderPaddingPx;
+        int targetW = rect.Width + BorderPaddingPx * 2;
+        int targetH = rect.Height + BorderPaddingPx * 2;
+
         if (!IsVisible)
+        {
             Show();
+            if (_hwnd == IntPtr.Zero)
+                _hwnd = new WindowInteropHelper(this).Handle;
 
-        var source = PresentationSource.FromVisual(this);
-        double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-        double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-        if (scaleX <= 0) scaleX = 1.0;
-        if (scaleY <= 0) scaleY = 1.0;
+            // Force full position + size sync after becoming visible
+            _lastX = int.MinValue;
+            _lastW = -1;
+        }
 
-        Left = (rect.Left - BorderPaddingPx) / scaleX;
-        Top = (rect.Top - BorderPaddingPx) / scaleY;
-        Width = (rect.Width + BorderPaddingPx * 2) / scaleX;
-        Height = (rect.Height + BorderPaddingPx * 2) / scaleY;
+        if (_hwnd == IntPtr.Zero)
+            _hwnd = new WindowInteropHelper(this).Handle;
+
+        if (targetX == _lastX && targetY == _lastY && targetW == _lastW && targetH == _lastH)
+            return;
+
+        bool sizeChanged = targetW != _lastW || targetH != _lastH;
+        _lastX = targetX;
+        _lastY = targetY;
+        _lastW = targetW;
+        _lastH = targetH;
+
+        Win32TopmostWindow.MoveOverlayWindowPx(_hwnd, targetX, targetY, targetW, targetH, sizeChanged);
     }
 }

@@ -25,6 +25,8 @@ public sealed class WindowPinDropController : IDisposable
     private IntPtr _ownHwnd;
     private IntPtr _moveHookHandle;
     private Win32WindowHook.WinEventDelegate? _moveHookDelegate;
+    private IntPtr _locationHookHandle;
+    private Win32WindowHook.WinEventDelegate? _locationHookDelegate;
 
     private IntPtr _draggingForeignHwnd;
     private bool _isDropHoverActive;
@@ -47,7 +49,8 @@ public sealed class WindowPinDropController : IDisposable
         _dragHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
         _dragHoverTimer.Tick += OnDragHoverTick;
 
-        _borderSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(55) };
+        // Low-frequency housekeeping fallback (closed/minimized windows); live drag movement is driven at native 0ms via EVENT_OBJECT_LOCATIONCHANGE
+        _borderSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _borderSyncTimer.Tick += OnBorderSyncTick;
 
         _pinService.PinnedWindowsChanged += (_, _) => _hostWindow.Dispatcher.BeginInvoke(SyncOverlaysAndCount);
@@ -267,11 +270,61 @@ public sealed class WindowPinDropController : IDisposable
             Win32TopmostWindow.EnsureWindowOnTop(_ownHwnd);
 
         if (pinned.Count > 0)
+        {
+            EnsureLocationHookInstalled();
             _borderSyncTimer.Start();
+        }
         else
+        {
+            UnhookLocationHook();
             _borderSyncTimer.Stop();
+        }
 
         PinnedCountChanged?.Invoke(this, pinned.Count);
+    }
+
+    private void EnsureLocationHookInstalled()
+    {
+        if (_locationHookHandle != IntPtr.Zero) return;
+
+        _locationHookDelegate = OnLocationChangeWinEvent;
+        _locationHookHandle = Win32WindowHook.SetWinEventHook(
+            Win32TopmostWindow.EVENT_OBJECT_LOCATIONCHANGE,
+            Win32TopmostWindow.EVENT_OBJECT_LOCATIONCHANGE,
+            IntPtr.Zero,
+            _locationHookDelegate,
+            0,
+            0,
+            Win32WindowHook.WINEVENT_OUTOFCONTEXT | Win32WindowHook.WINEVENT_SKIPOWNPROCESS);
+    }
+
+    private void UnhookLocationHook()
+    {
+        if (_locationHookHandle != IntPtr.Zero)
+        {
+            Win32WindowHook.UnhookWinEvent(_locationHookHandle);
+            _locationHookHandle = IntPtr.Zero;
+        }
+        _locationHookDelegate = null;
+    }
+
+    private void OnLocationChangeWinEvent(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        // Only handle top-level window moves/resizes for currently pinned windows (runs directly on UI thread, 0ms latency)
+        if (idObject != Win32TopmostWindow.OBJID_WINDOW || idChild != 0 || hwnd == IntPtr.Zero)
+            return;
+
+        if (_overlays.TryGetValue(hwnd, out var overlay))
+        {
+            overlay.SyncToTarget(hwnd, _settingsStore.Current.ShowTopmostBorder);
+        }
     }
 
     private void OnBorderSyncTick(object? sender, EventArgs e)
@@ -293,6 +346,7 @@ public sealed class WindowPinDropController : IDisposable
     {
         _dragHoverTimer.Stop();
         _borderSyncTimer.Stop();
+        UnhookLocationHook();
 
         if (_moveHookHandle != IntPtr.Zero)
         {

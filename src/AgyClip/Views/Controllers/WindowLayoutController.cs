@@ -11,8 +11,8 @@ namespace AgyClip.Views.Controllers;
 /// </summary>
 public sealed class WindowLayoutController
 {
-    public const double CompactHorizontalHeight = 70.0;
-    public const double CompactVerticalWidth = 124.0;
+    public const double CompactHorizontalHeight = 46.0;
+    public const double CompactVerticalWidth = 100.0;
 
     private readonly Window _window;
     private readonly IAppSettingsStore _settingsStore;

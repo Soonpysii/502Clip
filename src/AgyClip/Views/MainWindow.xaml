@@ -4,10 +4,10 @@
         xmlns:controls="clr-namespace:AgyClip.Views.Controls"
         Title="502Clip"
         Icon="pack://application:,,,/Resources/502Clip.ico"
-        Width="344"
-        Height="590"
-        MinWidth="100"
-        MinHeight="56"
+        Width="320"
+        Height="566"
+        MinWidth="96"
+        MinHeight="44"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -18,25 +18,18 @@
         UseLayoutRounding="True"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
 
-    <!-- Pure 2D layered Apple ambient shadow (zero DropShadowEffect / zero D3D9 GPU driver load) -->
-    <Grid x:Name="RootShell"
-          Margin="8"
-          RenderTransformOrigin="0.5,0.5">
-        <Grid.RenderTransform>
+    <Border x:Name="RootShell"
+            Background="{StaticResource ShellSurfaceBrush}"
+            BorderBrush="{StaticResource BorderStrongBrush}"
+            BorderThickness="1"
+            CornerRadius="15"
+            Margin="0"
+            RenderTransformOrigin="0.5,0.5">
+        <Border.RenderTransform>
             <ScaleTransform x:Name="ShellScale" ScaleX="1" ScaleY="1" />
-        </Grid.RenderTransform>
+        </Border.RenderTransform>
 
-        <!-- Soft concentric ambient shadow rings -->
-        <Border Margin="0,2,0,-2" CornerRadius="19" BorderBrush="#06000000" BorderThickness="2" IsHitTestVisible="False" />
-        <Border Margin="1.5,3,1.5,-1" CornerRadius="17.5" BorderBrush="#0B000000" BorderThickness="1.5" IsHitTestVisible="False" />
-        <Border Margin="3,4,3,0" CornerRadius="16" BorderBrush="#13000000" BorderThickness="1" IsHitTestVisible="False" />
-
-        <Border Margin="4"
-                Background="{StaticResource ShellSurfaceBrush}"
-                BorderBrush="{StaticResource BorderStrongBrush}"
-                BorderThickness="1"
-                CornerRadius="15">
-            <Grid>
+        <Grid>
             <!-- Subtle macOS glass specular inner rim -->
             <Border BorderBrush="{StaticResource ShellInnerHighlightBrush}"
                     BorderThickness="1"
@@ -98,6 +91,5 @@
                 </Grid>
             </Border>
         </Grid>
-        </Border>
-    </Grid>
+    </Border>
 </Window>

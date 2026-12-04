@@ -332,14 +332,12 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">
-                    <Border BorderBrush="#14000000" BorderThickness="1.5" CornerRadius="12.5" Margin="2">
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="11"
-                                Padding="{TemplateBinding Padding}">
-                            <StackPanel IsItemsHost="True" />
-                        </Border>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="11"
+                            Padding="{TemplateBinding Padding}">
+                        <StackPanel IsItemsHost="True" />
                     </Border>
                 </ControlTemplate>
             </Setter.Value>
@@ -362,10 +360,8 @@
                             <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" />
                             <TextBlock x:Name="Arrow" Grid.Column="1" Text="›" FontSize="14" Margin="14,0,0,0" Foreground="#8E8E93" Visibility="Collapsed" VerticalAlignment="Center" />
                             <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Right" IsOpen="{TemplateBinding IsSubmenuOpen}" Focusable="False">
-                                <Border BorderBrush="#14000000" BorderThickness="1.5" CornerRadius="12.5" Margin="2">
-                                    <Border Background="#FCFFFFFF" BorderBrush="#DCDCE2" BorderThickness="1" CornerRadius="11" Padding="4">
-                                        <StackPanel IsItemsHost="True" />
-                                    </Border>
+                                <Border Background="#FCFFFFFF" BorderBrush="#DCDCE2" BorderThickness="1" CornerRadius="11" Padding="4">
+                                    <StackPanel IsItemsHost="True" />
                                 </Border>
                             </Popup>
                         </Grid>

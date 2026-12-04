@@ -14,7 +14,7 @@ namespace AgyClip.Views.Controllers;
 /// </summary>
 public sealed class EdgeDockBehavior : IDisposable
 {
-    public const double OuterShadowMargin = 12.0;
+    public const double OuterShadowMargin = 0.0;
 
     private readonly Window _window;
     private readonly IAppSettingsStore _settingsStore;

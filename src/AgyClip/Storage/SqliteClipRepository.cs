@@ -75,7 +75,8 @@ public sealed class SqliteClipRepository : IClipRepository
                     total_bytes   INTEGER NOT NULL DEFAULT 0,
                     created_at    INTEGER NOT NULL,
                     updated_at    INTEGER NOT NULL,
-                    use_count     INTEGER NOT NULL DEFAULT 0
+                    use_count     INTEGER NOT NULL DEFAULT 0,
+                    is_favorite   INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS clip_formats (
@@ -103,9 +104,39 @@ public sealed class SqliteClipRepository : IClipRepository
                 """;
             cmd.ExecuteNonQuery();
 
+            // Ensure is_favorite column exists for databases created before v1.2.0
+            EnsureFavoriteColumnExists(conn);
+
             // Ensure built-in global app record exists
             EnsureGlobalAppExists(conn);
         }
+    }
+
+    private static void EnsureFavoriteColumnExists(SqliteConnection conn)
+    {
+        if (!TableHasColumn(conn, "clip_items", "is_favorite"))
+        {
+            using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE clip_items ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;";
+            alter.ExecuteNonQuery();
+        }
+
+        using var idx = conn.CreateCommand();
+        idx.CommandText = "CREATE INDEX IF NOT EXISTS idx_items_favorite ON clip_items(is_favorite, updated_at DESC);";
+        idx.ExecuteNonQuery();
+    }
+
+    private static bool TableHasColumn(SqliteConnection conn, string tableName, string columnName)
+    {
+        using var pragma = conn.CreateCommand();
+        pragma.CommandText = $"PRAGMA table_info({tableName});";
+        using var r = pragma.ExecuteReader();
+        while (r.Read())
+        {
+            if (string.Equals(r.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private static void EnsureGlobalAppExists(SqliteConnection conn)
@@ -372,12 +403,12 @@ public sealed class SqliteClipRepository : IClipRepository
             INSERT INTO clip_items (
                 app_key, profile_key, content_type, title, note, preview_text, plain_text,
                 thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
-                created_at, updated_at, use_count
+                created_at, updated_at, use_count, is_favorite
             )
             VALUES (
                 $appKey, $profileKey, $contentType, $title, $note, $preview, $plainText,
                 $thumb, $meta, $hash, $pinScope, $pinOrder, $totalBytes,
-                $createdAt, $updatedAt, $useCount
+                $createdAt, $updatedAt, $useCount, $isFavorite
             );
             SELECT last_insert_rowid();
             """;
@@ -397,6 +428,7 @@ public sealed class SqliteClipRepository : IClipRepository
         cmd.Parameters.AddWithValue("$createdAt", item.CreatedAtUtc);
         cmd.Parameters.AddWithValue("$updatedAt", item.UpdatedAtUtc);
         cmd.Parameters.AddWithValue("$useCount", item.UseCount);
+        cmd.Parameters.AddWithValue("$isFavorite", item.IsFavorite ? 1 : 0);
 
         var itemId = (long)cmd.ExecuteScalar()!;
         InsertFormats(conn, tx, itemId, formats);
@@ -448,7 +480,7 @@ public sealed class SqliteClipRepository : IClipRepository
                 DELETE FROM clip_items
                 WHERE id IN (
                     SELECT id FROM clip_items
-                    WHERE profile_key = $profileKey AND pin_scope = 0
+                    WHERE profile_key = $profileKey AND pin_scope = 0 AND is_favorite = 0
                     ORDER BY updated_at DESC
                     LIMIT -1 OFFSET $limit
                 );
@@ -466,7 +498,7 @@ public sealed class SqliteClipRepository : IClipRepository
                 DELETE FROM clip_items
                 WHERE id IN (
                     SELECT id FROM clip_items
-                    WHERE pin_scope = 0
+                    WHERE pin_scope = 0 AND is_favorite = 0
                     ORDER BY updated_at DESC
                     LIMIT -1 OFFSET $limit
                 );
@@ -481,7 +513,8 @@ public sealed class SqliteClipRepository : IClipRepository
         string? activeProfileKey,
         string? searchKeyword = null,
         ClipContentType? typeFilter = null,
-        int limit = 250)
+        int limit = 250,
+        bool favoritesOnly = false)
     {
         lock (_lock)
         {
@@ -489,22 +522,29 @@ public sealed class SqliteClipRepository : IClipRepository
             using var cmd = conn.CreateCommand();
 
             var conditions = new List<string>();
-            switch (mode)
+            if (favoritesOnly)
             {
-                case ViewScopeMode.CurrentApp:
-                    var profile = string.IsNullOrWhiteSpace(activeProfileKey)
-                        ? AppProfile.GlobalKey
-                        : activeProfileKey.ToLowerInvariant();
-                    conditions.Add("profile_key = $profileKey");
-                    cmd.Parameters.AddWithValue("$profileKey", profile);
-                    break;
+                conditions.Add("is_favorite = 1");
+            }
+            else
+            {
+                switch (mode)
+                {
+                    case ViewScopeMode.CurrentApp:
+                        var profile = string.IsNullOrWhiteSpace(activeProfileKey)
+                            ? AppProfile.GlobalKey
+                            : activeProfileKey.ToLowerInvariant();
+                        conditions.Add("profile_key = $profileKey");
+                        cmd.Parameters.AddWithValue("$profileKey", profile);
+                        break;
 
-                case ViewScopeMode.GlobalSnippets:
-                    conditions.Add("pin_scope = 2");
-                    break;
+                    case ViewScopeMode.GlobalSnippets:
+                        conditions.Add("pin_scope = 2");
+                        break;
 
-                case ViewScopeMode.AllHistory:
-                    break;
+                    case ViewScopeMode.AllHistory:
+                        break;
+                }
             }
 
             if (typeFilter.HasValue)
@@ -533,17 +573,19 @@ public sealed class SqliteClipRepository : IClipRepository
             }
 
             var whereClause = conditions.Count > 0 ? $"WHERE {string.Join(" AND ", conditions)}" : string.Empty;
-            var orderClause = mode == ViewScopeMode.CurrentApp
-                ? "ORDER BY CASE WHEN pin_scope > 0 THEN 0 ELSE 1 END, pin_order DESC, updated_at DESC"
-                : mode == ViewScopeMode.GlobalSnippets
-                    ? "ORDER BY pin_order DESC, updated_at DESC"
-                    : "ORDER BY updated_at DESC";
+            var orderClause = favoritesOnly
+                ? "ORDER BY updated_at DESC"
+                : mode == ViewScopeMode.CurrentApp
+                    ? "ORDER BY CASE WHEN pin_scope > 0 THEN 0 ELSE 1 END, pin_order DESC, updated_at DESC"
+                    : mode == ViewScopeMode.GlobalSnippets
+                        ? "ORDER BY pin_order DESC, updated_at DESC"
+                        : "ORDER BY updated_at DESC";
 
             cmd.CommandText = $"""
                 SELECT id, app_key, profile_key, content_type, title, note, preview_text,
                        CASE WHEN plain_text IS NOT NULL AND LENGTH(plain_text) > 700 THEN SUBSTR(plain_text, 1, 700) ELSE plain_text END,
                        thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
-                       created_at, updated_at, use_count
+                       created_at, updated_at, use_count, is_favorite
                 FROM clip_items
                 {whereClause}
                 {orderClause}
@@ -570,7 +612,7 @@ public sealed class SqliteClipRepository : IClipRepository
             cmd.CommandText = """
                 SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
                        thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
-                       created_at, updated_at, use_count
+                       created_at, updated_at, use_count, is_favorite
                 FROM clip_items
                 WHERE id = $id;
                 """;
@@ -741,6 +783,20 @@ public sealed class SqliteClipRepository : IClipRepository
         }
     }
 
+    public void SetFavorite(long id, bool isFavorite)
+    {
+        lock (_lock)
+        {
+            var conn = GetConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE clip_items SET is_favorite = $fav, updated_at = $now WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$fav", isFavorite ? 1 : 0);
+            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
     public void IncrementUseCount(long id)
     {
         lock (_lock)
@@ -773,11 +829,11 @@ public sealed class SqliteClipRepository : IClipRepository
             using var cmd = conn.CreateCommand();
             if (string.IsNullOrWhiteSpace(profileKey))
             {
-                cmd.CommandText = "DELETE FROM clip_items WHERE pin_scope = 0;";
+                cmd.CommandText = "DELETE FROM clip_items WHERE pin_scope = 0 AND is_favorite = 0;";
             }
             else
             {
-                cmd.CommandText = "DELETE FROM clip_items WHERE pin_scope = 0 AND profile_key = $profileKey;";
+                cmd.CommandText = "DELETE FROM clip_items WHERE pin_scope = 0 AND is_favorite = 0 AND profile_key = $profileKey;";
                 cmd.Parameters.AddWithValue("$profileKey", profileKey.ToLowerInvariant());
             }
             return cmd.ExecuteNonQuery();
@@ -929,15 +985,24 @@ public sealed class SqliteClipRepository : IClipRepository
             }
 
             // Merge clip items & formats
+            bool srcHasFavorite = TableHasColumn(srcConn, "clip_items", "is_favorite");
             using (var itemRead = srcConn.CreateCommand())
             {
-                itemRead.CommandText = """
-                    SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
-                           thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
-                           created_at, updated_at, use_count
-                    FROM clip_items
-                    ORDER BY created_at ASC;
-                    """;
+                itemRead.CommandText = srcHasFavorite
+                    ? """
+                      SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
+                             thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
+                             created_at, updated_at, use_count, is_favorite
+                      FROM clip_items
+                      ORDER BY created_at ASC;
+                      """
+                    : """
+                      SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
+                             thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
+                             created_at, updated_at, use_count, 0
+                      FROM clip_items
+                      ORDER BY created_at ASC;
+                      """;
                 using var r = itemRead.ExecuteReader();
                 while (r.Read())
                 {
@@ -1033,7 +1098,7 @@ public sealed class SqliteClipRepository : IClipRepository
         cmd.CommandText = """
             SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
                    thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
-                   created_at, updated_at, use_count
+                   created_at, updated_at, use_count, is_favorite
             FROM clip_items WHERE id = $id;
             """;
         cmd.Parameters.AddWithValue("$id", id);
@@ -1061,7 +1126,8 @@ public sealed class SqliteClipRepository : IClipRepository
             TotalBytes = reader.GetInt64(13),
             CreatedAtUtc = reader.GetInt64(14),
             UpdatedAtUtc = reader.GetInt64(15),
-            UseCount = reader.GetInt32(16)
+            UseCount = reader.GetInt32(16),
+            IsFavorite = reader.FieldCount > 17 && !reader.IsDBNull(17) && reader.GetInt32(17) != 0
         };
     }
 

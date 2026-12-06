@@ -75,6 +75,7 @@ public static class ClipContextMenuBuilder
         ClipItemViewModel vm,
         MainViewModel viewModel,
         Action<ClipItemViewModel, bool> onCopy,
+        Action<ClipItemViewModel> onToggleFavorite,
         Action<ClipItemViewModel, PinScope> onSetPinScope,
         Action<ClipItemViewModel> onEdit,
         Action<ClipItemViewModel, AppProfile> onCopyToApp,
@@ -97,6 +98,15 @@ public static class ClipContextMenuBuilder
         }
 
         menu.Items.Add(new Separator());
+
+        var favItem = new MenuItem
+        {
+            Header = vm.IsFavorite
+                ? $"★ {AppLocalization.T("Str_FavoriteRemove")}"
+                : $"☆ {AppLocalization.T("Str_FavoriteAdd")}"
+        };
+        favItem.Click += (_, _) => onToggleFavorite(vm);
+        menu.Items.Add(favItem);
 
         var pinApp = new MenuItem
         {
@@ -143,6 +153,47 @@ public static class ClipContextMenuBuilder
         var delItem = new MenuItem { Header = AppLocalization.T("Str_Delete") };
         delItem.Click += (_, _) => onDelete(vm);
         menu.Items.Add(delItem);
+
+        return menu;
+    }
+
+    public static ContextMenu BuildGripPetMenu(
+        IGripPetCatalogService catalog,
+        string activePetId,
+        Action<GripPetDefinition> onSelectPet,
+        Action onManagePets,
+        Action<bool> onOpenStateChanged)
+    {
+        catalog.ReloadCustomPets();
+        var menu = new ContextMenu();
+        menu.Opened += (_, _) => onOpenStateChanged(true);
+        menu.Closed += (_, _) => onOpenStateChanged(false);
+
+        var titleItem = new MenuItem
+        {
+            Header = AppLocalization.T("Str_PetMenuSwitch"),
+            IsEnabled = false
+        };
+        menu.Items.Add(titleItem);
+        menu.Items.Add(new Separator());
+
+        foreach (var pet in catalog.GetAllPets())
+        {
+            var captured = pet;
+            bool isSelected = string.Equals(pet.Id, activePetId, StringComparison.OrdinalIgnoreCase);
+            var name = GripPetCatalogService.GetLocalizedName(pet);
+            var item = new MenuItem
+            {
+                Header = isSelected ? $"✓ {name}" : $"   {name}"
+            };
+            item.Click += (_, _) => onSelectPet(captured);
+            menu.Items.Add(item);
+        }
+
+        menu.Items.Add(new Separator());
+        var manage = new MenuItem { Header = AppLocalization.T("Str_PetMenuManage") };
+        manage.Click += (_, _) => onManagePets();
+        menu.Items.Add(manage);
 
         return menu;
     }

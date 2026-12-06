@@ -218,6 +218,8 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="6" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="6" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <Button Grid.Column="0"
@@ -227,7 +229,51 @@
                     ToolTip="{DynamicResource Str_SaveClipTooltip}"
                     Click="Capture_Click" />
 
-            <Button Grid.Column="2"
+            <ToggleButton Grid.Column="2"
+                          Width="35"
+                          Height="34"
+                          IsChecked="{Binding IsFavoritesOnly, Mode=TwoWay}"
+                          Cursor="Hand"
+                          ToolTip="{DynamicResource Str_FilterFavoritesTooltip}">
+                <ToggleButton.Style>
+                    <Style TargetType="ToggleButton">
+                        <Setter Property="Background" Value="{StaticResource BgCardBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource BorderSubtleBrush}" />
+                        <Setter Property="BorderThickness" Value="1" />
+                        <Setter Property="Foreground" Value="#8E8E93" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Bd"
+                                            Background="{TemplateBinding Background}"
+                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                            CornerRadius="8">
+                                        <TextBlock x:Name="StarTxt" Text="☆" FontSize="16"
+                                                   Foreground="{TemplateBinding Foreground}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="#FFF8E6" />
+                                            <Setter TargetName="Bd" Property="BorderBrush" Value="#F5C451" />
+                                            <Setter Property="Foreground" Value="#D97706" />
+                                        </Trigger>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="#FFF3CD" />
+                                            <Setter TargetName="Bd" Property="BorderBrush" Value="#F59E0B" />
+                                            <Setter TargetName="StarTxt" Property="Text" Value="★" />
+                                            <Setter Property="Foreground" Value="#D97706" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ToggleButton.Style>
+            </ToggleButton>
+
+            <Button Grid.Column="4"
                     Style="{StaticResource SecondaryButtonStyle}"
                     Width="35"
                     Height="34"
@@ -239,7 +285,7 @@
                       StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
             </Button>
 
-            <Button Grid.Column="4"
+            <Button Grid.Column="6"
                     Style="{StaticResource SecondaryButtonStyle}"
                     Width="35"
                     Height="34"
@@ -415,6 +461,19 @@
                                         </StackPanel>
 
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="FavBtn" Content="{Binding FavoriteIcon}" Width="22" Height="22" FontSize="12"
+                                                    Foreground="{Binding FavoriteBrush}" ToolTip="{Binding FavoriteTooltip}" Click="CardFavorite_Click">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
                                             <Button Content="{Binding PinIcon}" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="10.5"
                                                     ToolTip="{Binding PinTooltip}" Click="CardPin_Click" />
                                             <Button x:Name="EditBtn" Content="✎" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="11"
@@ -459,6 +518,7 @@
                                 <Trigger SourceName="CardBorder" Property="IsMouseOver" Value="True">
                                     <Setter TargetName="CardBorder" Property="Background" Value="{StaticResource BgCardHoverBrush}" />
                                     <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
+                                    <Setter TargetName="FavBtn" Property="Visibility" Value="Visible" />
                                     <Setter TargetName="EditBtn" Property="Visibility" Value="Visible" />
                                     <Setter TargetName="DelBtn" Property="Visibility" Value="Visible" />
                                 </Trigger>
@@ -473,8 +533,8 @@
 
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24"
                         Visibility="{Binding IsEmptyState, Converter={StaticResource BoolToVis}}">
-                <TextBlock Text="{DynamicResource Str_EmptyTitle}" Foreground="{StaticResource TextPrimaryBrush}" FontWeight="SemiBold" FontSize="13.5" HorizontalAlignment="Center" Margin="0,0,0,6" />
-                <TextBlock Text="{DynamicResource Str_EmptyHint}"
+                <TextBlock Text="{Binding EmptyTitleText}" Foreground="{StaticResource TextPrimaryBrush}" FontWeight="SemiBold" FontSize="13.5" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                <TextBlock Text="{Binding EmptyHintText}"
                            Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" LineHeight="18" TextAlignment="Center" TextWrapping="Wrap" />
             </StackPanel>
             </Grid>

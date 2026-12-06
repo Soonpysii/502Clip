@@ -25,6 +25,7 @@ public partial class StandardPanelView : UserControl
     public event EventHandler<ClipContentType?>? TypeFilterChanged;
     public event EventHandler<ClipItemViewModel>? ItemClicked;
     public event EventHandler<(FrameworkElement Target, ClipItemViewModel Item)>? ItemContextMenuRequested;
+    public event EventHandler<ClipItemViewModel>? ItemFavoriteClicked;
     public event EventHandler<ClipItemViewModel>? ItemPinClicked;
     public event EventHandler<ClipItemViewModel>? ItemEditClicked;
     public event EventHandler<ClipItemViewModel>? ItemDeleteClicked;
@@ -118,6 +119,13 @@ public partial class StandardPanelView : UserControl
             ItemContextMenuRequested?.Invoke(this, (fe, vm));
             e.Handled = true;
         }
+    }
+
+    private void CardFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ClipItemViewModel vm })
+            ItemFavoriteClicked?.Invoke(this, vm);
     }
 
     private void CardPin_Click(object sender, RoutedEventArgs e)

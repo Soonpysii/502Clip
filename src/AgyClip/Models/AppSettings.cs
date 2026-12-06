@@ -30,6 +30,7 @@ public sealed class AppSettings
     public int MaxItemSizeMb { get; set; } = 50;
     public bool EnableScreenshotCache { get; set; } = true;
     public int ScreenshotCacheMaxMb { get; set; } = 100;
+    public string GripPetId { get; set; } = "dots";
     public bool RunAtStartup { get; set; }
     public uint HotkeyModifiers { get; set; } = 0x0001; // MOD_ALT
     public uint HotkeyVirtualKey { get; set; } = 0x56;  // 'V'

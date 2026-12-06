@@ -1,0 +1,40 @@
+<UserControl x:Class="AgyClip.Views.Controls.GripPetControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True">
+    <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+        <!-- Classic Vertical 6-dot grip -->
+        <Path x:Name="DotsVerticalPath"
+              Data="{StaticResource IconGripVerticalGeo}"
+              Width="14" Height="14"
+              Stretch="Uniform"
+              Fill="{StaticResource TextSecondaryBrush}"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center" />
+
+        <!-- Classic Horizontal 3-dot grip -->
+        <TextBlock x:Name="DotsHorizontalText"
+                   Text="⋯"
+                   Foreground="{StaticResource TextSecondaryBrush}"
+                   FontSize="14"
+                   FontWeight="Bold"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Margin="0,-2,0,0"
+                   Visibility="Collapsed" />
+
+        <!-- Animated / Static DIY Pet Image -->
+        <Image x:Name="PetImage"
+               Width="24"
+               Height="24"
+               Stretch="Uniform"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Center"
+               Visibility="Collapsed">
+            <Image.RenderTransform>
+                <TranslateTransform x:Name="BounceTransform" Y="0" />
+            </Image.RenderTransform>
+        </Image>
+    </Grid>
+</UserControl>

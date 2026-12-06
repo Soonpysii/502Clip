@@ -29,8 +29,9 @@ public sealed class ClipLibraryService : IClipLibraryService
         string? activeProfileKey,
         string? searchKeyword = null,
         ClipContentType? typeFilter = null,
-        int limit = 250) =>
-        _repository.QueryItems(mode, activeProfileKey, searchKeyword, typeFilter, limit);
+        int limit = 250,
+        bool favoritesOnly = false) =>
+        _repository.QueryItems(mode, activeProfileKey, searchKeyword, typeFilter, limit, favoritesOnly);
 
     public ClipItem? GetItemById(long id) => _repository.GetItemById(id);
 
@@ -72,6 +73,12 @@ public sealed class ClipLibraryService : IClipLibraryService
     public void SetPinScope(long id, PinScope scope)
     {
         _repository.SetPinScope(id, scope);
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetFavorite(long id, bool isFavorite)
+    {
+        _repository.SetFavorite(id, isFavorite);
         LibraryChanged?.Invoke(this, EventArgs.Empty);
     }
 

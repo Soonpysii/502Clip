@@ -1,6 +1,7 @@
 <Window x:Class="AgyClip.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:AgyClip.Views.Controls"
         Title="{DynamicResource Str_SettingsTitle}"
         Icon="pack://application:,,,/Resources/502Clip.ico"
         Width="520"
@@ -89,7 +90,7 @@
                             <TextBlock Grid.Column="2" Text="ms" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="12" />
                         </Grid>
 
-                        <Grid Margin="0,0,0,14">
+                        <Grid Margin="0,0,0,12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="130" />
                                 <ColumnDefinition Width="*" />
@@ -99,6 +100,27 @@
                             <Slider x:Name="OpacitySlider" Grid.Column="1" Minimum="0.25" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="False" VerticalAlignment="Center" />
                             <TextBlock x:Name="OpacityValueText" Grid.Column="2" Text="80%" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                         </Grid>
+
+                        <!-- DIY Drag Grip Pet (.502pet) Picker -->
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="44" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Str_LabelGripPet}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <Border Grid.Column="1" Width="36" Height="36" Background="#F2F2F7" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left">
+                                <controls:GripPetControl x:Name="GripPetPreview" IsHorizontalGrip="False" PetSize="28" />
+                            </Border>
+                            <ComboBox x:Name="GripPetComboBox" Grid.Column="2" Height="32" Background="#FFFFFF" Foreground="#1D1D1F" VerticalAlignment="Center" SelectionChanged="GripPetComboBox_SelectionChanged" />
+                        </Grid>
+
+                        <WrapPanel Margin="130,0,0,14">
+                            <Button Content="{DynamicResource Str_BtnImportPet}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="10,0" FontSize="11.5" Margin="0,0,6,6" Click="ImportPet_Click" />
+                            <Button Content="{DynamicResource Str_BtnOpenPetsDir}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="10,0" FontSize="11.5" Margin="0,0,6,6" Click="OpenPetsDir_Click" />
+                            <Button Content="{DynamicResource Str_BtnCopyPetSkill}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="10,0" FontSize="11.5" Margin="0,0,6,6" Click="ShowPetSkillGuide_Click" />
+                            <Button x:Name="DeleteCustomPetBtn" Content="{DynamicResource Str_BtnDeletePet}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="10,0" FontSize="11.5" Margin="0,0,0,6" Foreground="{StaticResource DangerBrush}" Visibility="Collapsed" Click="DeleteCustomPet_Click" />
+                        </WrapPanel>
 
                         <Border Height="1" Background="#EBEBF0" Margin="0,0,0,14" />
 

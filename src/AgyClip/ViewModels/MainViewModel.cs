@@ -12,10 +12,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private readonly IClipLibraryService _library;
     private readonly IAppSettingsStore _settingsStore;
     private readonly IScreenshotCacheService? _screenshotCache;
+    private readonly IGripPetCatalogService? _gripPetCatalog;
+    private GripPetDefinition _activeGripPet = new();
 
     private ViewScopeMode _scopeMode = ViewScopeMode.CurrentApp;
     private WindowDisplayMode _displayMode = WindowDisplayMode.Standard;
     private ClipContentType? _typeFilter;
+    private bool _isFavoritesOnly;
     private string _searchKeyword = string.Empty;
     private bool _isAutoFollowEnabled = true;
     private bool _isAutoCaptureEnabled;
@@ -42,10 +45,23 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _scopeMode;
         set
         {
-            if (_scopeMode != value)
+            bool favCleared = false;
+            if (_isFavoritesOnly)
+            {
+                _isFavoritesOnly = false;
+                favCleared = true;
+            }
+
+            if (_scopeMode != value || favCleared)
             {
                 _scopeMode = value;
                 OnPropertyChanged();
+                if (favCleared)
+                {
+                    OnPropertyChanged(nameof(IsFavoritesOnly));
+                    OnPropertyChanged(nameof(EmptyTitleText));
+                    OnPropertyChanged(nameof(EmptyHintText));
+                }
                 OnPropertyChanged(nameof(IsCurrentAppTab));
                 OnPropertyChanged(nameof(IsGlobalTab));
                 OnPropertyChanged(nameof(IsAllTab));
@@ -60,31 +76,65 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    public bool IsFavoritesOnly
+    {
+        get => _isFavoritesOnly;
+        set
+        {
+            if (_isFavoritesOnly != value)
+            {
+                _isFavoritesOnly = value;
+                if (value && _scopeMode == ViewScopeMode.ScreenshotHistory)
+                {
+                    _scopeMode = ViewScopeMode.AllHistory;
+                    OnPropertyChanged(nameof(ScopeMode));
+                }
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsCurrentAppTab));
+                OnPropertyChanged(nameof(IsGlobalTab));
+                OnPropertyChanged(nameof(IsAllTab));
+                OnPropertyChanged(nameof(IsScreenshotHistoryTab));
+                OnPropertyChanged(nameof(IsClipboardScope));
+                OnPropertyChanged(nameof(EmptyTitleText));
+                OnPropertyChanged(nameof(EmptyHintText));
+                RefreshItems();
+            }
+        }
+    }
+
+    public string EmptyTitleText => _isFavoritesOnly
+        ? AppLocalization.T("Str_EmptyFavoritesTitle")
+        : AppLocalization.T("Str_EmptyTitle");
+
+    public string EmptyHintText => _isFavoritesOnly
+        ? AppLocalization.T("Str_EmptyFavoritesHint")
+        : AppLocalization.T("Str_EmptyHint");
+
     public bool IsCurrentAppTab
     {
-        get => _scopeMode == ViewScopeMode.CurrentApp;
+        get => !_isFavoritesOnly && _scopeMode == ViewScopeMode.CurrentApp;
         set { if (value) ScopeMode = ViewScopeMode.CurrentApp; }
     }
 
     public bool IsGlobalTab
     {
-        get => _scopeMode == ViewScopeMode.GlobalSnippets;
+        get => !_isFavoritesOnly && _scopeMode == ViewScopeMode.GlobalSnippets;
         set { if (value) ScopeMode = ViewScopeMode.GlobalSnippets; }
     }
 
     public bool IsAllTab
     {
-        get => _scopeMode == ViewScopeMode.AllHistory;
+        get => !_isFavoritesOnly && _scopeMode == ViewScopeMode.AllHistory;
         set { if (value) ScopeMode = ViewScopeMode.AllHistory; }
     }
 
     public bool IsScreenshotHistoryTab
     {
-        get => _scopeMode == ViewScopeMode.ScreenshotHistory;
+        get => !_isFavoritesOnly && _scopeMode == ViewScopeMode.ScreenshotHistory;
         set { if (value) ScopeMode = ViewScopeMode.ScreenshotHistory; }
     }
 
-    public bool IsClipboardScope => _scopeMode != ViewScopeMode.ScreenshotHistory;
+    public bool IsClipboardScope => _isFavoritesOnly || _scopeMode != ViewScopeMode.ScreenshotHistory;
 
     public string ScreenshotCacheSummaryText
     {
@@ -320,11 +370,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool IsEmptyState => Items.Count == 0;
 
-    public MainViewModel(IClipLibraryService library, IAppSettingsStore settingsStore, IScreenshotCacheService? screenshotCache = null)
+    public GripPetDefinition ActiveGripPet
+    {
+        get => _activeGripPet;
+        private set
+        {
+            _activeGripPet = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public MainViewModel(
+        IClipLibraryService library,
+        IAppSettingsStore settingsStore,
+        IScreenshotCacheService? screenshotCache = null,
+        IGripPetCatalogService? gripPetCatalog = null)
     {
         _library = library;
         _settingsStore = settingsStore;
         _screenshotCache = screenshotCache;
+        _gripPetCatalog = gripPetCatalog;
         var settings = settingsStore.Current;
         _displayMode = settings.DisplayMode;
         _isAutoFollowEnabled = settings.AutoFollowForegroundApp;
@@ -332,6 +397,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _isAutoPasteEnabled = settings.AutoPasteOnClick;
         _isLockedExpanded = !settings.AutoHideWhenDocked;
         _activeAppDisplayName = AppLocalization.T("Str_GlobalScope");
+        _activeGripPet = gripPetCatalog?.GetActivePet(settings.GripPetId) ?? new GripPetDefinition();
+    }
+
+    public void RefreshActiveGripPet()
+    {
+        if (_gripPetCatalog is null) return;
+        ActiveGripPet = _gripPetCatalog.GetActivePet(_settingsStore.Current.GripPetId);
+    }
+
+    public void SelectGripPet(string petId)
+    {
+        _settingsStore.Update(s => s.GripPetId = petId);
+        RefreshActiveGripPet();
     }
 
     public void RefreshLocalization()
@@ -343,6 +421,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(AutoFollowTooltip));
         OnPropertyChanged(nameof(LockExpandTooltip));
         OnPropertyChanged(nameof(ScreenshotCacheEmptyHintText));
+        OnPropertyChanged(nameof(EmptyTitleText));
+        OnPropertyChanged(nameof(EmptyHintText));
         RefreshItems();
         RefreshScreenshotCache();
     }
@@ -370,6 +450,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
             : PinScope.None;
         _library.SetPinScope(vm.Id, nextScope);
         RefreshItems();
+    }
+
+    public bool ToggleFavoriteItem(ClipItemViewModel vm)
+    {
+        bool next = !vm.IsFavorite;
+        _library.SetFavorite(vm.Id, next);
+        RefreshItems();
+        return next;
     }
 
     public void DeleteItem(ClipItemViewModel vm)
@@ -457,9 +545,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _scopeMode,
             _activeProfileKey,
             _searchKeyword,
-            _typeFilter);
+            _typeFilter,
+            favoritesOnly: _isFavoritesOnly);
 
-        bool showAppBadge = _scopeMode == ViewScopeMode.AllHistory ||
+        bool showAppBadge = _isFavoritesOnly ||
+                            _scopeMode == ViewScopeMode.AllHistory ||
                             (_scopeMode == ViewScopeMode.CurrentApp && !string.Equals(_activeProfileKey, _activeAppKey, StringComparison.OrdinalIgnoreCase));
 
         Items.Clear();
@@ -485,12 +575,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
         var clickMode = _isAutoPasteEnabled
             ? AppLocalization.T("Str_FooterAutoPaste")
             : AppLocalization.T("Str_FooterCopyOnly");
-        var scopeName = _scopeMode switch
-        {
-            ViewScopeMode.CurrentApp => ActiveAppDisplayName,
-            ViewScopeMode.GlobalSnippets => AppLocalization.T("Str_GlobalScope"),
-            _ => AppLocalization.T("Str_AllRecords")
-        };
+        var scopeName = _isFavoritesOnly
+            ? AppLocalization.T("Str_FavoritesScope")
+            : _scopeMode switch
+            {
+                ViewScopeMode.CurrentApp => ActiveAppDisplayName,
+                ViewScopeMode.GlobalSnippets => AppLocalization.T("Str_GlobalScope"),
+                _ => AppLocalization.T("Str_AllRecords")
+            };
         FooterSummary = AppLocalization.F("Str_FooterCountFormat", scopeName, Items.Count, clickMode);
     }
 

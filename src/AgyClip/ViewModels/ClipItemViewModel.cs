@@ -15,6 +15,8 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
     private static readonly SolidColorBrush NeutralPillFg = FreezeBrush(System.Windows.Media.Color.FromRgb(99, 99, 102));
     private static readonly SolidColorBrush AppPinBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(255, 159, 10));
     private static readonly SolidColorBrush GlobalPinBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(29, 29, 31));
+    private static readonly SolidColorBrush FavoriteActiveBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(245, 158, 11));
+    private static readonly SolidColorBrush FavoriteIdleBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(142, 142, 147));
     private static readonly SolidColorBrush TransparentBrush = FreezeBrush(Colors.Transparent);
 
     private bool _justCopied;
@@ -33,6 +35,12 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
     public bool HasPlainText => !string.IsNullOrEmpty(Model.PlainText);
     public bool IsCode => Model.ContentType == ClipContentType.Code;
     public bool IsPinned => Model.PinScope != PinScope.None;
+    public bool IsFavorite => Model.IsFavorite;
+    public string FavoriteIcon => Model.IsFavorite ? "★" : "☆";
+    public SolidColorBrush FavoriteBrush => Model.IsFavorite ? FavoriteActiveBrush : FavoriteIdleBrush;
+    public string FavoriteTooltip => Model.IsFavorite
+        ? AppLocalization.T("Str_FavoriteRemove")
+        : AppLocalization.T("Str_FavoriteAdd");
     public BitmapImage? ThumbnailImage { get; }
     public bool HasThumbnail => ThumbnailImage is not null;
     public bool ShowAppBadge { get; }
@@ -67,7 +75,7 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
 
     public string PinIcon => Model.PinScope switch
     {
-        PinScope.GlobalPinned => "★",
+        PinScope.GlobalPinned => "◆",
         PinScope.AppPinned => "●",
         _ => "○"
     };

@@ -29,7 +29,8 @@ public interface IClipRepository : IDisposable
         string? activeProfileKey,
         string? searchKeyword = null,
         ClipContentType? typeFilter = null,
-        int limit = 250);
+        int limit = 250,
+        bool favoritesOnly = false);
 
     ClipItem? GetItemById(long id);
     List<ClipFormatData> GetFormatsForItem(long itemId);
@@ -44,6 +45,7 @@ public interface IClipRepository : IDisposable
 
     long DuplicateItemToProfile(long sourceItemId, string targetAppKey, string targetProfileKey, PinScope pinScope);
     void SetPinScope(long id, PinScope scope);
+    void SetFavorite(long id, bool isFavorite);
     void IncrementUseCount(long id);
     void DeleteItem(long id);
     int ClearUnpinnedHistory(string? profileKey = null);
@@ -73,13 +75,14 @@ public interface IClipLibraryService
 
     List<AppProfile> GetAllApps();
     void UpsertApp(AppProfile app);
-    List<ClipItem> QueryItems(ViewScopeMode mode, string? activeProfileKey, string? searchKeyword = null, ClipContentType? typeFilter = null, int limit = 250);
+    List<ClipItem> QueryItems(ViewScopeMode mode, string? activeProfileKey, string? searchKeyword = null, ClipContentType? typeFilter = null, int limit = 250, bool favoritesOnly = false);
     ClipItem? GetItemById(long id);
     List<ClipFormatData> GetFormatsForItem(long itemId);
     long SaveCapturedItem(ClipItem item, IReadOnlyList<ClipFormatData> formats);
     long CreateManualSnippet(string text, string? title, string? note, string appKey, string profileKey, PinScope pinScope);
     void UpdateItem(long id, string? title, string? note, string? newPlainText = null, PinScope? newPinScope = null, string? newProfileKey = null);
     void SetPinScope(long id, PinScope scope);
+    void SetFavorite(long id, bool isFavorite);
     long DuplicateItemToProfile(long sourceItemId, string targetAppKey, string targetProfileKey, PinScope pinScope);
     void IncrementUseCount(long id);
     void DeleteItem(long id);

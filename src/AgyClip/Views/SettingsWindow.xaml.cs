@@ -16,6 +16,7 @@ public partial class SettingsWindow : Window
     private readonly IClipLibraryService _library;
     private readonly IAppSettingsStore _settingsStore;
     private readonly IScreenshotCacheService? _screenshotCache;
+    private readonly IGripPetCatalogService? _gripPetCatalog;
     private readonly ObservableCollection<AppMappingRow> _appMappings = new();
     private readonly string _originalLanguage;
     private bool _isLoadingUi;
@@ -23,12 +24,17 @@ public partial class SettingsWindow : Window
 
     public bool DataWasModified { get; private set; }
 
-    public SettingsWindow(IClipLibraryService library, IAppSettingsStore settingsStore, IScreenshotCacheService? screenshotCache = null)
+    public SettingsWindow(
+        IClipLibraryService library,
+        IAppSettingsStore settingsStore,
+        IScreenshotCacheService? screenshotCache = null,
+        IGripPetCatalogService? gripPetCatalog = null)
     {
         InitializeComponent();
         _library = library;
         _settingsStore = settingsStore;
         _screenshotCache = screenshotCache;
+        _gripPetCatalog = gripPetCatalog;
         _originalLanguage = AppLocalization.NormalizeLanguage(settingsStore.Current.Language);
 
         LoadUiFromSettings();
@@ -97,6 +103,7 @@ public partial class SettingsWindow : Window
 
             RefreshDbStats();
             RefreshShotCacheStats();
+            RefreshGripPetList(settings.GripPetId);
             RefreshLocalizedHeaders();
         }
         finally
@@ -113,6 +120,7 @@ public partial class SettingsWindow : Window
         {
             AppLocalization.SetLanguage(langTag);
             RefreshDbStats();
+            RefreshGripPetList((GripPetComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? _settingsStore.Current.GripPetId);
             RefreshLocalizedHeaders();
         }
     }
@@ -175,6 +183,9 @@ public partial class SettingsWindow : Window
                 s.CollapseDelayMs = delay;
 
             s.WindowOpacity = Net48Compat.Clamp(OpacitySlider.Value, 0.25, 1.0);
+            var petId = (GripPetComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+            if (!string.IsNullOrWhiteSpace(petId))
+                s.GripPetId = petId!;
             s.RunAtStartup = runStartup;
 
             if (uint.TryParse((HotkeyModComboBox.SelectedItem as ComboBoxItem)?.Tag as string, out uint mods))
@@ -380,6 +391,115 @@ public partial class SettingsWindow : Window
         _screenshotCache.ClearAll();
         DataWasModified = true;
         RefreshShotCacheStats();
+    }
+
+    private void RefreshGripPetList(string? selectedPetId)
+    {
+        if (_gripPetCatalog is null) return;
+        _gripPetCatalog.ReloadCustomPets();
+        var pets = _gripPetCatalog.GetAllPets();
+
+        bool prevLoading = _isLoadingUi;
+        _isLoadingUi = true;
+        try
+        {
+            GripPetComboBox.Items.Clear();
+            foreach (var pet in pets)
+            {
+                var label = pet.IsBuiltIn
+                    ? GripPetCatalogService.GetLocalizedName(pet)
+                    : $"{GripPetCatalogService.GetLocalizedName(pet)} (.502pet)";
+                GripPetComboBox.Items.Add(new ComboBoxItem { Content = label, Tag = pet.Id });
+            }
+
+            SelectComboByTag(GripPetComboBox, selectedPetId ?? GripPetDefinition.ClassicDotsId);
+            SyncGripPetPreview();
+        }
+        finally
+        {
+            _isLoadingUi = prevLoading;
+        }
+    }
+
+    private void SyncGripPetPreview()
+    {
+        if (_gripPetCatalog is null) return;
+        var id = (GripPetComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        var pet = _gripPetCatalog.GetActivePet(id);
+        GripPetPreview.Pet = pet;
+        DeleteCustomPetBtn.Visibility = pet.IsBuiltIn ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void GripPetComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingUi) return;
+        SyncGripPetPreview();
+    }
+
+    private void ImportPet_Click(object sender, RoutedEventArgs e)
+    {
+        if (_gripPetCatalog is null) return;
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = AppLocalization.T("Str_BtnImportPet"),
+            Filter = AppLocalization.T("Str_PetImportFilter")
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        try
+        {
+            var imported = _gripPetCatalog.ImportFromFile(dlg.FileName);
+            _settingsStore.Update(s => s.GripPetId = imported.Id);
+            DataWasModified = true;
+            RefreshGripPetList(imported.Id);
+            System.Windows.MessageBox.Show(
+                this,
+                AppLocalization.F("Str_MsgPetImportSuccess", GripPetCatalogService.GetLocalizedName(imported)),
+                AppLocalization.T("Str_PromptTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(
+                this,
+                AppLocalization.F("Str_MsgPetImportFailed", ex.Message),
+                AppLocalization.T("Str_ErrorTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+    }
+
+    private void OpenPetsDir_Click(object sender, RoutedEventArgs e)
+    {
+        if (_gripPetCatalog is null) return;
+        Directory.CreateDirectory(_gripPetCatalog.PetsDirectory);
+        Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"\"{_gripPetCatalog.PetsDirectory}\"", UseShellExecute = true });
+    }
+
+    private void ShowPetSkillGuide_Click(object sender, RoutedEventArgs e)
+    {
+        if (_gripPetCatalog is null) return;
+        Directory.CreateDirectory(_gripPetCatalog.PetsDirectory);
+        System.Windows.MessageBox.Show(
+            this,
+            AppLocalization.F("Str_MsgPetSkillHint", _gripPetCatalog.PetsDirectory),
+            AppLocalization.T("Str_BtnCopyPetSkill"),
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+    }
+
+    private void DeleteCustomPet_Click(object sender, RoutedEventArgs e)
+    {
+        if (_gripPetCatalog is null) return;
+        var id = (GripPetComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (string.IsNullOrWhiteSpace(id)) return;
+        if (_gripPetCatalog.DeleteCustomPet(id!))
+        {
+            _settingsStore.Update(s => s.GripPetId = GripPetDefinition.ClassicDotsId);
+            DataWasModified = true;
+            RefreshGripPetList(GripPetDefinition.ClassicDotsId);
+        }
     }
 
     public sealed class AppMappingRow

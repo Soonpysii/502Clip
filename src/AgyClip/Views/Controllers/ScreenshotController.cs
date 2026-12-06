@@ -374,7 +374,7 @@ public sealed class ScreenshotController
                 {
                     Title = AppLocalization.T("Str_ShotSaveDialogTitle"),
                     Filter = "PNG (*.png)|*.png",
-                    FileName = $"502clip-shot-{DateTime.Now:yyyyMMdd-HHmmss}.png"
+                    FileName = ScreenshotCacheService.BuildSuggestedFileName(targetInfo.AppName)
                 };
                 if (dialog.ShowDialog() == true)
                 {

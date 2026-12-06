@@ -122,7 +122,7 @@ public partial class MainWindow : Window
         StandardView.ScreenshotCacheCopyClicked += (_, vm) => _screenshotController.CopyCachedScreenshot(vm);
         StandardView.ScreenshotCacheDeleteClicked += (_, vm) => _screenshotController.DeleteCachedScreenshot(vm);
         StandardView.ScreenshotCacheClearClicked += (_, _) => _screenshotController.ClearScreenshotCache();
-        StandardView.ResizeDelta += (_, d) => _layoutController.ResizeStandard(d.Dx, d.Dy, _edgeDock.CurrentEdge);
+        StandardView.ResizeDelta += (_, d) => _layoutController.ResizeStandard(d.DLeft, d.DTop, d.DWidth, d.DHeight, _edgeDock.CurrentEdge);
         StandardView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
 
         HorizontalView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;

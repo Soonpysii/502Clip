@@ -2,6 +2,125 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:AgyClip.ViewModels">
+    <UserControl.Resources>
+        <Style x:Key="InvisibleResizeThumbStyle" TargetType="Thumb">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Border Background="Transparent" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ShotCardCopyActionStyle" TargetType="Button">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Margin" Value="2,0,0,0" />
+            <Setter Property="FontSize" Value="14.5" />
+            <Setter Property="Foreground" Value="#515154" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+            <Setter Property="RenderTransform">
+                <Setter.Value>
+                    <ScaleTransform ScaleX="1" ScaleY="1" />
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E8E8EE" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#D1D1D6" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#DCDCE4" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Panel.ZIndex" Value="5" />
+                    <Setter Property="Foreground" Value="#1D1D1F" />
+                    <Setter Property="FontWeight" Value="Bold" />
+                    <Setter Property="RenderTransform">
+                        <Setter.Value>
+                            <ScaleTransform ScaleX="1.28" ScaleY="1.28" />
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ShotCardDeleteActionStyle" TargetType="Button" BasedOn="{StaticResource ShotCardCopyActionStyle}">
+            <Setter Property="Foreground" Value="#E53935" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#FFE4E2" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#FFB4AE" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#FFCECA" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Panel.ZIndex" Value="5" />
+                    <Setter Property="Foreground" Value="#D70015" />
+                    <Setter Property="FontWeight" Value="Bold" />
+                    <Setter Property="RenderTransform">
+                        <Setter.Value>
+                            <ScaleTransform ScaleX="1.28" ScaleY="1.28" />
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <!-- Full 4-edge + corner resize strips for frameless window -->
+        <Thumb Height="5" VerticalAlignment="Top" Margin="10,0,10,0" Panel.ZIndex="30" Cursor="SizeNS"
+               Style="{StaticResource InvisibleResizeThumbStyle}" DragDelta="ResizeTop_DragDelta" DragCompleted="Resize_DragCompleted" />
+        <Thumb Height="6" VerticalAlignment="Bottom" Margin="14,0,16,0" Panel.ZIndex="30" Cursor="SizeNS"
+               Style="{StaticResource InvisibleResizeThumbStyle}" DragDelta="ResizeBottom_DragDelta" DragCompleted="Resize_DragCompleted" />
+        <Thumb Width="6" HorizontalAlignment="Left" Margin="0,10,0,14" Panel.ZIndex="30" Cursor="SizeWE"
+               Style="{StaticResource InvisibleResizeThumbStyle}" DragDelta="ResizeLeft_DragDelta" DragCompleted="Resize_DragCompleted" />
+        <Thumb Width="6" HorizontalAlignment="Right" Margin="0,10,0,16" Panel.ZIndex="30" Cursor="SizeWE"
+               Style="{StaticResource InvisibleResizeThumbStyle}" DragDelta="ResizeRight_DragDelta" DragCompleted="Resize_DragCompleted" />
+        <Thumb Width="14" Height="14" HorizontalAlignment="Left" VerticalAlignment="Bottom" Panel.ZIndex="31" Cursor="SizeNESW"
+               Style="{StaticResource InvisibleResizeThumbStyle}" DragDelta="ResizeBottomLeft_DragDelta" DragCompleted="Resize_DragCompleted" />
+        <Thumb Width="16" Height="16" HorizontalAlignment="Right" VerticalAlignment="Bottom" Panel.ZIndex="31" Cursor="SizeNWSE"
+               Style="{StaticResource InvisibleResizeThumbStyle}" DragDelta="Resize_DragDelta" DragCompleted="Resize_DragCompleted" />
+
     <Grid Margin="12,10,12,10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -435,21 +554,14 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding TargetAppName}" FontSize="12.5" FontWeight="SemiBold"
-                                                       Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="150" />
-                                            <Border Background="{StaticResource BrandOrangeSoftBrush}"
-                                                    CornerRadius="4" Padding="5,1" Margin="6,0,0,0"
-                                                    Visibility="{Binding HasEditBadge, Converter={StaticResource BoolToVis}}">
-                                                <TextBlock Text="{Binding EditBadgeText}" FontSize="10" FontWeight="SemiBold"
-                                                           Foreground="{StaticResource BrandOrangeBrush}" />
-                                            </Border>
-                                        </StackPanel>
+                                        <TextBlock Grid.Column="0" Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" Margin="0,0,6,0" />
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Button x:Name="ShotCopyBtn" Content="⎘" Style="{StaticResource IconButtonStyle}" Width="22" Height="22" FontSize="11.5"
+                                            <Button x:Name="ShotCopyBtn" Content="⎘" Style="{StaticResource ShotCardCopyActionStyle}"
                                                     Visibility="Collapsed" ToolTip="{DynamicResource Str_ShotCacheCopyImg}" Click="ShotCardCopy_Click" />
-                                            <Button x:Name="ShotDelBtn" Content="×" Style="{StaticResource IconButtonStyle}" Width="22" Height="22" FontSize="12"
-                                                    Visibility="Collapsed" Foreground="{StaticResource DangerBrush}" ToolTip="{DynamicResource Str_ShotCacheDelete}" Click="ShotCardDelete_Click" />
+                                            <Button x:Name="ShotDelBtn" Content="×" Style="{StaticResource ShotCardDeleteActionStyle}"
+                                                    Visibility="Collapsed" ToolTip="{DynamicResource Str_ShotCacheDelete}" Click="ShotCardDelete_Click" />
                                         </StackPanel>
                                     </Grid>
 
@@ -460,9 +572,11 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Grid.Column="0" Text="{Binding TargetWindowTitle}" FontSize="11"
                                                    Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center"
                                                    Visibility="{Binding HasWindowTitle, Converter={StaticResource BoolToVis}}" />
                                         <TextBlock Grid.Column="0" Text="{Binding MetaLine}" FontSize="10.5"
-                                                   Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis">
+                                                   Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="Visibility" Value="Collapsed" />
@@ -474,8 +588,12 @@
                                                 </Style>
                                             </TextBlock.Style>
                                         </TextBlock>
-                                        <TextBlock Grid.Column="1" Text="{Binding TimeDisplay}" FontSize="10.5"
-                                                   Foreground="{StaticResource TextMutedBrush}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                        <Border Grid.Column="1" Background="{StaticResource BrandOrangeSoftBrush}"
+                                                CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                Visibility="{Binding HasEditBadge, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="{Binding EditBadgeText}" FontSize="10" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource BrandOrangeBrush}" />
+                                        </Border>
                                     </Grid>
                                 </Grid>
                             </Border>
@@ -555,5 +673,6 @@
                 </Thumb.Template>
             </Thumb>
         </Grid>
+    </Grid>
     </Grid>
 </UserControl>

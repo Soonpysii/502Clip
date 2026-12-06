@@ -79,16 +79,15 @@ public partial class ScreenshotEditorWindow : Window
         SourceImage.Width = _dipWidth;
         SourceImage.Height = _dipHeight;
 
+        var ts = DateTimeOffset.FromUnixTimeMilliseconds(entry.CapturedAtUtc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         var targetName = string.IsNullOrWhiteSpace(entry.TargetAppName)
             ? AppLocalization.T("Str_ShotCacheDesktopTarget")
             : entry.TargetAppName;
-        TargetInfoText.Text = string.IsNullOrWhiteSpace(entry.TargetWindowTitle) ||
-                              string.Equals(entry.TargetWindowTitle, targetName, StringComparison.OrdinalIgnoreCase)
-            ? targetName
-            : $"{targetName} · {entry.TargetWindowTitle}";
-
-        var ts = DateTimeOffset.FromUnixTimeMilliseconds(entry.CapturedAtUtc).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-        MetaInfoText.Text = $"{_pixelWidth} × {_pixelHeight} px · {ts}";
+        TargetInfoText.Text = $"{targetName} · {ts}";
+        MetaInfoText.Text = string.IsNullOrWhiteSpace(entry.TargetWindowTitle) ||
+                            string.Equals(entry.TargetWindowTitle, targetName, StringComparison.OrdinalIgnoreCase)
+            ? $"{_pixelWidth} × {_pixelHeight} px"
+            : $"{entry.TargetWindowTitle} · {_pixelWidth} × {_pixelHeight} px";
 
         _toolButtons = [RectToolBtn, EllipseToolBtn, ArrowToolBtn, PenToolBtn, MosaicToolBtn, TextToolBtn, StepNumberToolBtn];
         _annotationController = new ScreenshotAnnotationCanvasController(
@@ -474,7 +473,7 @@ public partial class ScreenshotEditorWindow : Window
         {
             Title = AppLocalization.T("Str_ShotSaveDialogTitle"),
             Filter = "PNG (*.png)|*.png",
-            FileName = $"502clip-shot-{DateTime.Now:yyyyMMdd-HHmmss}.png"
+            FileName = ScreenshotCacheService.BuildSuggestedFileName(_entry.TargetAppName, _entry.CapturedAtUtc)
         };
         if (dialog.ShowDialog(this) == true)
         {

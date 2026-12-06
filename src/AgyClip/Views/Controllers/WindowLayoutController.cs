@@ -41,8 +41,8 @@ public sealed class WindowLayoutController
                 break;
 
             default:
-                _window.Width = Net48Compat.Clamp(s.WindowWidth, 290, 700);
-                _window.Height = Net48Compat.Clamp(s.WindowHeight, 360, 1000);
+                _window.Width = Net48Compat.Clamp(s.WindowWidth, 290, 900);
+                _window.Height = Net48Compat.Clamp(s.WindowHeight, 360, 1200);
                 break;
         }
     }
@@ -101,13 +101,25 @@ public sealed class WindowLayoutController
         _window.Top = target.Y;
     }
 
-    public void ResizeStandard(double dx, double dy, DockEdge currentEdge)
+    public void ResizeStandard(double dLeft, double dTop, double dWidth, double dHeight, DockEdge currentEdge)
     {
         IsResizing = true;
-        double newWidth = Net48Compat.Clamp(_window.Width + dx, 290, 700);
-        double newHeight = Net48Compat.Clamp(_window.Height + dy, 360, 1000);
-        if (currentEdge == DockEdge.Right)
-            _window.Left -= (newWidth - _window.Width);
+        double oldWidth = _window.Width;
+        double oldHeight = _window.Height;
+
+        double newWidth = Net48Compat.Clamp(oldWidth + dWidth, 290, 900);
+        double newHeight = Net48Compat.Clamp(oldHeight + dHeight, 360, 1200);
+
+        double actualDw = newWidth - oldWidth;
+        double actualDh = newHeight - oldHeight;
+
+        if (dLeft != 0)
+            _window.Left -= actualDw;
+        else if (dWidth != 0 && currentEdge == DockEdge.Right)
+            _window.Left -= actualDw;
+
+        if (dTop != 0)
+            _window.Top -= actualDh;
 
         _window.Width = newWidth;
         _window.Height = newHeight;

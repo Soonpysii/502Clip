@@ -32,7 +32,7 @@ public partial class StandardPanelView : UserControl
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheCopyClicked;
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheDeleteClicked;
     public event EventHandler? ScreenshotCacheClearClicked;
-    public event EventHandler<(double Dx, double Dy)>? ResizeDelta;
+    public event EventHandler<(double DLeft, double DTop, double DWidth, double DHeight)>? ResizeDelta;
     public event EventHandler? ResizeCompleted;
 
     public bool IsMouseOverSearchBox => SearchTextBox.IsMouseOver;
@@ -56,7 +56,12 @@ public partial class StandardPanelView : UserControl
     private void Screenshot_Click(object sender, RoutedEventArgs e) => ScreenshotClicked?.Invoke(this, EventArgs.Empty);
     private void PinnedWindowsBadge_Click(object sender, RoutedEventArgs e) => PinnedWindowsBadgeClicked?.Invoke(this, EventArgs.Empty);
     private void NewSnippet_Click(object sender, RoutedEventArgs e) => NewSnippetClicked?.Invoke(this, EventArgs.Empty);
-    private void Resize_DragDelta(object sender, DragDeltaEventArgs e) => ResizeDelta?.Invoke(this, (e.HorizontalChange, e.VerticalChange));
+    private void ResizeTop_DragDelta(object sender, DragDeltaEventArgs e) => ResizeDelta?.Invoke(this, (0, e.VerticalChange, 0, -e.VerticalChange));
+    private void ResizeBottom_DragDelta(object sender, DragDeltaEventArgs e) => ResizeDelta?.Invoke(this, (0, 0, 0, e.VerticalChange));
+    private void ResizeLeft_DragDelta(object sender, DragDeltaEventArgs e) => ResizeDelta?.Invoke(this, (e.HorizontalChange, 0, -e.HorizontalChange, 0));
+    private void ResizeRight_DragDelta(object sender, DragDeltaEventArgs e) => ResizeDelta?.Invoke(this, (0, 0, e.HorizontalChange, 0));
+    private void ResizeBottomLeft_DragDelta(object sender, DragDeltaEventArgs e) => ResizeDelta?.Invoke(this, (e.HorizontalChange, 0, -e.HorizontalChange, e.VerticalChange));
+    private void Resize_DragDelta(object sender, DragDeltaEventArgs e) => ResizeDelta?.Invoke(this, (0, 0, e.HorizontalChange, e.VerticalChange));
     private void Resize_DragCompleted(object sender, DragCompletedEventArgs e) => ResizeCompleted?.Invoke(this, EventArgs.Empty);
 
     private void SearchTextBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) => SearchFocusChanged?.Invoke(this, true);

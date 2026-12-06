@@ -16,6 +16,7 @@ public sealed class ScreenshotCacheItemViewModel
     public bool HasThumbnail => Thumbnail is not null;
 
     public string TargetAppName { get; }
+    public string DisplayTitle { get; }
     public string TargetWindowTitle { get; }
     public bool HasWindowTitle => !string.IsNullOrWhiteSpace(TargetWindowTitle);
     public string TimeDisplay { get; }
@@ -27,7 +28,7 @@ public sealed class ScreenshotCacheItemViewModel
     public ScreenshotCacheItemViewModel(ScreenshotCacheEntry entry, byte[]? thumbnailPng)
     {
         Entry = entry;
-        Thumbnail = ImageHelper.FromPngBytes(thumbnailPng, decodePixelWidth: 280);
+        Thumbnail = ImageHelper.FromPngBytes(thumbnailPng, decodePixelWidth: 320);
 
         TargetAppName = string.IsNullOrWhiteSpace(entry.TargetAppName)
             ? AppLocalization.T("Str_ShotCacheDesktopTarget")
@@ -36,6 +37,10 @@ public sealed class ScreenshotCacheItemViewModel
         TargetWindowTitle = string.Equals(entry.TargetWindowTitle, TargetAppName, StringComparison.OrdinalIgnoreCase)
             ? string.Empty
             : entry.TargetWindowTitle;
+
+        var localTime = DateTimeOffset.FromUnixTimeMilliseconds(entry.CapturedAtUtc).ToLocalTime();
+        var titleStamp = localTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        DisplayTitle = $"{TargetAppName} · {titleStamp}";
 
         TimeDisplay = FormatTime(entry.CapturedAtUtc);
         MetaLine = $"{entry.PixelWidth} × {entry.PixelHeight} · {ClipContentHelper.FormatBytes(entry.TotalBytes)}";
@@ -47,10 +52,10 @@ public sealed class ScreenshotCacheItemViewModel
             badges.Add(AppLocalization.T("Str_ShotCacheMetaFrame"));
         EditBadgeText = string.Join(" · ", badges);
 
-        var exactTime = DateTimeOffset.FromUnixTimeMilliseconds(entry.CapturedAtUtc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        var exactTime = localTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         TooltipSummary = HasWindowTitle
-            ? $"{TargetAppName}\n{TargetWindowTitle}\n{MetaLine} · {exactTime}"
-            : $"{TargetAppName}\n{MetaLine} · {exactTime}";
+            ? $"{TargetAppName} · {exactTime}\n{TargetWindowTitle}\n{MetaLine}"
+            : $"{TargetAppName} · {exactTime}\n{MetaLine}";
     }
 
     private static string FormatTime(long utcMs)

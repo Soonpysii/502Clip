@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using AgyClip.Models;
 
@@ -11,6 +13,33 @@ namespace AgyClip.Services;
 public sealed class ScreenshotCacheService : IScreenshotCacheService
 {
     private const string IndexFileName = "index.json";
+
+    public static string BuildSuggestedFileName(string? targetAppName, long? capturedAtUtcMs = null)
+    {
+        var local = capturedAtUtcMs.HasValue
+            ? DateTimeOffset.FromUnixTimeMilliseconds(capturedAtUtcMs.Value).ToLocalTime()
+            : DateTimeOffset.Now;
+        var stamp = local.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
+
+        var rawName = string.IsNullOrWhiteSpace(targetAppName) ? "502Clip" : targetAppName!.Trim();
+        var invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder(rawName.Length);
+        foreach (char ch in rawName)
+        {
+            if (Array.IndexOf(invalid, ch) >= 0 || char.IsControl(ch))
+                sb.Append('_');
+            else
+                sb.Append(ch);
+        }
+
+        var safeName = sb.ToString().Trim(' ', '.', '_');
+        if (string.IsNullOrWhiteSpace(safeName))
+            safeName = "502Clip";
+        if (safeName.Length > 40)
+            safeName = safeName.Substring(0, 40).TrimEnd(' ', '.', '_');
+
+        return $"{safeName}_{stamp}.png";
+    }
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {

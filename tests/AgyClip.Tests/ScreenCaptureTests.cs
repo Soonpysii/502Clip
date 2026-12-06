@@ -310,4 +310,36 @@ public sealed class ScreenCaptureTests
         var fullText = BigBangTokenizer.JoinAllLines(result.Lines);
         Assert.Contains("502", fullText, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task WindowsOcrService_UpscalingAndDarkThemeInversion_RecognizeSmallUiFontsAccuratelyAsync()
+    {
+        // Simulate a compact 16px dark-mode UI screenshot (verifies monochrome ClearType cleanup + dark inversion + upscaling)
+        using var bmp = new Bitmap(620, 115, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.FromArgb(30, 32, 36));
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            using var font = new Font("Microsoft YaHei UI", 16f, FontStyle.Regular, GraphicsUnit.Pixel);
+            g.DrawString("502Clip 截图记录与离线识别", font, Brushes.WhiteSmoke, 16f, 20f);
+            g.DrawString("GitHub Release Setup 3.23 MB", font, Brushes.WhiteSmoke, 16f, 60f);
+        }
+
+        var cropped = Win32ScreenCapture.CropToPngAndDib(bmp, new Rectangle(0, 0, 620, 115));
+        var decoded = Win32ScreenCapture.DecodePngToBgra(cropped.PngBytes);
+
+        var result = await WindowsOcrService.RecognizeBgraAsync(
+            decoded.BgraPixels, decoded.Width, decoded.Height, decoded.Stride,
+            scaleX: 1.0, scaleY: 1.0);
+
+        if (!result.IsAvailable)
+            return;
+
+        Assert.True(result.Lines.Count >= 2);
+        var fullText = BigBangTokenizer.JoinAllLines(result.Lines);
+        Assert.Contains("502", fullText);
+        Assert.Contains("截图记录与离线识别", fullText);
+        Assert.Contains("GitHub", fullText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Setup", fullText, StringComparison.OrdinalIgnoreCase);
+    }
 }

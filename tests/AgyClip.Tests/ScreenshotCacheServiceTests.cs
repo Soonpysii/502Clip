@@ -190,4 +190,22 @@ public sealed class ScreenshotCacheServiceTests : IDisposable
         store.Reload();
         Assert.Equal(10, store.Current.ScreenshotCacheMaxMb);
     }
+
+    [Fact]
+    public void BuildSuggestedFileName_IncludesSanitizedTargetAndTimestamp()
+    {
+        var ts = new DateTimeOffset(2026, 12, 6, 14, 58, 31, TimeSpan.FromHours(8)).ToUnixTimeMilliseconds();
+        var name = ScreenshotCacheService.BuildSuggestedFileName("Windows: 资源/管理器", ts);
+
+        Assert.EndsWith(".png", name, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Windows", name);
+        Assert.Contains("资源", name);
+        Assert.DoesNotContain(":", name);
+        Assert.DoesNotContain("/", name);
+        Assert.Matches(@"_\d{8}_\d{6}\.png$", name);
+
+        var fallback = ScreenshotCacheService.BuildSuggestedFileName("   ", ts);
+        Assert.StartsWith("502Clip_", fallback);
+        Assert.Matches(@"^502Clip_\d{8}_\d{6}\.png$", fallback);
+    }
 }

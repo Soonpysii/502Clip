@@ -88,7 +88,9 @@ public partial class MainWindow : Window
         WireChildViews();
 
         MouseLeftButtonDown += (_, _) => { Controls.GripPetActivityBus.Pulse(); if (_edgeDock.IsCollapsed) _edgeDock.Expand(animate: true); };
+        MouseEnter += (_, _) => Controls.GripPetActivityBus.Pulse();
         PreviewMouseDown += (_, _) => Controls.GripPetActivityBus.Pulse();
+        PreviewMouseWheel += (_, _) => Controls.GripPetActivityBus.Pulse();
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         Closing += OnClosing;
@@ -139,6 +141,8 @@ public partial class MainWindow : Window
         HorizontalView.HideClicked += (_, _) => Hide();
         HorizontalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         HorizontalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
+        HorizontalView.ScreenshotCacheItemClicked += (_, vm) => _screenshotController.CopyCachedScreenshot(vm);
+        HorizontalView.ScreenshotCacheContextMenuRequested += (_, req) => ShowScreenshotChipMenu(req.Target, req.Item);
         HorizontalView.ResizeWidthDelta += (_, dx) => _layoutController.ResizeHorizontalWidth(dx);
         HorizontalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
 
@@ -152,6 +156,8 @@ public partial class MainWindow : Window
         VerticalView.HideClicked += (_, _) => Hide();
         VerticalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         VerticalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
+        VerticalView.ScreenshotCacheItemClicked += (_, vm) => _screenshotController.CopyCachedScreenshot(vm);
+        VerticalView.ScreenshotCacheContextMenuRequested += (_, req) => ShowScreenshotChipMenu(req.Target, req.Item);
         VerticalView.ResizeHeightDelta += (_, dy) => _layoutController.ResizeVerticalHeight(dy);
         VerticalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
     }
@@ -261,24 +267,16 @@ public partial class MainWindow : Window
 
         if (saved is not null)
         {
-            _viewModel.RefreshApps();
-            _viewModel.RefreshItems();
+            _viewModel.RefreshApps(); _viewModel.RefreshItems();
             ShowToast(toGlobal ? AppLocalization.T("Str_ToastSavedGlobal") : AppLocalization.F("Str_ToastSavedApp", _viewModel.ActiveAppDisplayName));
         }
-        else
-        {
-            ShowToast(AppLocalization.T("Str_ToastClipboardEmpty"));
-        }
+        else ShowToast(AppLocalization.T("Str_ToastClipboardEmpty"));
     }
 
     public void OpenSettingsDialog()
     {
         _isDialogOpen = true;
-        try
-        {
-            var dlg = new SettingsWindow(_library, _settingsStore, _screenshotCache, _gripPetCatalog);
-            if (dlg.ShowDialog() == true || dlg.DataWasModified) ApplyUpdatedSettings();
-        }
+        try { var dlg = new SettingsWindow(_library, _settingsStore, _screenshotCache, _gripPetCatalog); if (dlg.ShowDialog() == true || dlg.DataWasModified) ApplyUpdatedSettings(); }
         finally { _isDialogOpen = false; }
     }
 
@@ -288,20 +286,9 @@ public partial class MainWindow : Window
     {
         var menu = ClipContextMenuBuilder.BuildAppSelectorMenu(
             _viewModel,
-            onEnableAutoFollow: () =>
-            {
-                _viewModel.IsAutoFollowEnabled = true;
-                _settingsStore.Update(s => s.AutoFollowForegroundApp = true);
-                if (_foregroundTracker.CurrentApp is not null)
-                    _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true);
-            },
+            onEnableAutoFollow: () => { _viewModel.IsAutoFollowEnabled = true; _settingsStore.Update(s => s.AutoFollowForegroundApp = true); if (_foregroundTracker.CurrentApp is not null) _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true); },
             onSelectScope: scope => _viewModel.ScopeMode = scope,
-            onSelectSpecificApp: app =>
-            {
-                _viewModel.IsAutoFollowEnabled = false;
-                _viewModel.ScopeMode = ViewScopeMode.CurrentApp;
-                _viewModel.SetActiveApp(app, forceSwitch: true);
-            },
+            onSelectSpecificApp: app => { _viewModel.IsAutoFollowEnabled = false; _viewModel.ScopeMode = ViewScopeMode.CurrentApp; _viewModel.SetActiveApp(app, forceSwitch: true); },
             onOpenStateChanged: open => _isContextMenuOpen = open);
 
         menu.PlacementTarget = placementTarget;
@@ -315,6 +302,15 @@ public partial class MainWindow : Window
             onSelectPet: pet => { _viewModel.SelectGripPet(pet.Id); ShowToast(AppLocalization.F("Str_ToastPetSwitched", GripPetCatalogService.GetLocalizedName(pet))); },
             onManagePets: OpenSettingsDialog,
             onOpenStateChanged: open => _isContextMenuOpen = open);
+        menu.PlacementTarget = placementTarget; menu.IsOpen = true;
+    }
+
+    private void ShowScreenshotChipMenu(FrameworkElement placementTarget, ScreenshotCacheItemViewModel vm)
+    {
+        var menu = ClipContextMenuBuilder.BuildScreenshotChipMenu(
+            vm, _screenshotController.OpenCachedScreenshotForEdit, _screenshotController.CopyCachedScreenshot,
+            item => ShowToast(AppLocalization.T(_viewModel.ToggleScreenshotFavorite(item) ? "Str_ToastFavorited" : "Str_ToastUnfavorited")),
+            _screenshotController.DeleteCachedScreenshot, open => _isContextMenuOpen = open);
         menu.PlacementTarget = placementTarget; menu.IsOpen = true;
     }
 

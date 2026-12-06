@@ -320,7 +320,6 @@
                             <Setter Property="Background" Value="{StaticResource BgCardBrush}" />
                             <Setter Property="BorderBrush" Value="{StaticResource BorderSubtleBrush}" />
                             <Setter Property="BorderThickness" Value="1" />
-                            <Setter Property="Foreground" Value="#8E8E93" />
                             <Setter Property="Template">
                                 <Setter.Value>
                                     <ControlTemplate TargetType="ToggleButton">
@@ -329,21 +328,28 @@
                                                 BorderBrush="{TemplateBinding BorderBrush}"
                                                 BorderThickness="{TemplateBinding BorderThickness}"
                                                 CornerRadius="8">
-                                            <TextBlock x:Name="StarTxt" Text="☆" FontSize="15.5"
-                                                       Foreground="{TemplateBinding Foreground}"
-                                                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                                            <Path x:Name="StarPath"
+                                                  Data="{StaticResource IconStarGeo}"
+                                                  Width="14" Height="14"
+                                                  Stretch="Uniform"
+                                                  Fill="Transparent"
+                                                  Stroke="#8E8E93"
+                                                  StrokeThickness="1.35"
+                                                  StrokeLineJoin="Round"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
                                         </Border>
                                         <ControlTemplate.Triggers>
                                             <Trigger Property="IsMouseOver" Value="True">
                                                 <Setter TargetName="Bd" Property="Background" Value="#FFF8E6" />
                                                 <Setter TargetName="Bd" Property="BorderBrush" Value="#F5C451" />
-                                                <Setter Property="Foreground" Value="#D97706" />
+                                                <Setter TargetName="StarPath" Property="Stroke" Value="#D97706" />
                                             </Trigger>
                                             <Trigger Property="IsChecked" Value="True">
                                                 <Setter TargetName="Bd" Property="Background" Value="#FFF3CD" />
                                                 <Setter TargetName="Bd" Property="BorderBrush" Value="#F59E0B" />
-                                                <Setter TargetName="StarTxt" Property="Text" Value="★" />
-                                                <Setter Property="Foreground" Value="#D97706" />
+                                                <Setter TargetName="StarPath" Property="Fill" Value="#F59E0B" />
+                                                <Setter TargetName="StarPath" Property="Stroke" Value="#D97706" />
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
@@ -466,14 +472,29 @@
                                         </StackPanel>
 
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Button x:Name="FavBtn" Content="{Binding FavoriteIcon}" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="12.5"
-                                                    Foreground="{Binding FavoriteBrush}" ToolTip="{Binding FavoriteTooltip}" Click="CardFavorite_Click" />
-                                            <Button Content="{Binding PinIcon}" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="10.5"
-                                                    ToolTip="{Binding PinTooltip}" Click="CardPin_Click" />
                                             <Button x:Name="EditBtn" Content="✎" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="11"
                                                     ToolTip="{DynamicResource Str_EditItemTooltip}" Visibility="Collapsed" Click="CardEdit_Click" />
                                             <Button x:Name="DelBtn" Content="✕" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="10"
                                                     ToolTip="{DynamicResource Str_DeleteItemTooltip}" Visibility="Collapsed" Click="CardDelete_Click" />
+                                            <Button x:Name="FavBtn" Width="22" Height="22" Style="{StaticResource IconButtonStyle}"
+                                                    ToolTip="{Binding FavoriteTooltip}" Click="CardFavorite_Click">
+                                                <Path Data="{StaticResource IconStarGeo}" Width="12.5" Height="12.5" Stretch="Uniform" StrokeThickness="1.35" StrokeLineJoin="Round">
+                                                    <Path.Style>
+                                                        <Style TargetType="Path">
+                                                            <Setter Property="Fill" Value="Transparent" />
+                                                            <Setter Property="Stroke" Value="#A0A0A8" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                                                                    <Setter Property="Fill" Value="#F59E0B" />
+                                                                    <Setter Property="Stroke" Value="#D97706" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Path.Style>
+                                                </Path>
+                                            </Button>
+                                            <Button Content="{Binding PinIcon}" Width="22" Height="22" Style="{StaticResource IconButtonStyle}" FontSize="10.5"
+                                                    ToolTip="{Binding PinTooltip}" Click="CardPin_Click" />
                                         </StackPanel>
                                     </Grid>
 
@@ -603,15 +624,27 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <Button Grid.Column="0"
-                                                Content="{Binding FavoriteIcon}"
-                                                Foreground="{Binding FavoriteBrush}"
                                                 ToolTip="{Binding FavoriteTooltip}"
                                                 Width="22" Height="22"
                                                 Margin="-2,0,4,0"
-                                                FontSize="14.5"
                                                 Style="{StaticResource IconButtonStyle}"
                                                 VerticalAlignment="Center"
-                                                Click="ShotCardFavorite_Click" />
+                                                Click="ShotCardFavorite_Click">
+                                            <Path Data="{StaticResource IconStarGeo}" Width="13" Height="13" Stretch="Uniform" StrokeThickness="1.35" StrokeLineJoin="Round">
+                                                <Path.Style>
+                                                    <Style TargetType="Path">
+                                                        <Setter Property="Fill" Value="Transparent" />
+                                                        <Setter Property="Stroke" Value="#A0A0A8" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                                                                <Setter Property="Fill" Value="#F59E0B" />
+                                                                <Setter Property="Stroke" Value="#D97706" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Path.Style>
+                                            </Path>
+                                        </Button>
                                         <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold"
                                                    Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"
                                                    VerticalAlignment="Center" />

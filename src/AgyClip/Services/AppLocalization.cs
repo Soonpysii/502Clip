@@ -205,6 +205,7 @@ public static class AppLocalization
         ["Str_MenuAutoFollow"] = ("自动跟随前台软件", "Auto-follow active app"),
         ["Str_MenuGlobalChecked"] = ("✓ 全局通用", "✓ Global"),
         ["Str_MenuAllChecked"] = ("✓ 全部记录", "✓ All Clips"),
+        ["Str_MenuScreenshotsChecked"] = ("✓ 截图记录", "✓ Captures"),
         ["Str_MenuCopyFull"] = ("复制原格式", "Copy Original"),
         ["Str_MenuCopyPlain"] = ("复制纯文本", "Copy Plain Text"),
         ["Str_MenuPinGlobal"] = ("存入全局通用", "Pin to Global"),

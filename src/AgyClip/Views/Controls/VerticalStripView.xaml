@@ -67,23 +67,23 @@
                     <ToggleButton.Style>
                         <Style TargetType="ToggleButton">
                             <Setter Property="Background" Value="Transparent" />
-                            <Setter Property="Foreground" Value="#8E8E93" />
                             <Setter Property="Template">
                                 <Setter.Value>
                                     <ControlTemplate TargetType="ToggleButton">
                                         <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
-                                            <TextBlock x:Name="StarTxt" Text="☆" FontSize="13.5" Foreground="{TemplateBinding Foreground}"
-                                                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                                            <Path x:Name="StarPath" Data="{StaticResource IconStarGeo}" Width="12" Height="12"
+                                                  Stretch="Uniform" Fill="Transparent" Stroke="#8E8E93" StrokeThickness="1.35" StrokeLineJoin="Round"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Border>
                                         <ControlTemplate.Triggers>
                                             <Trigger Property="IsMouseOver" Value="True">
                                                 <Setter TargetName="Bd" Property="Background" Value="#FFF8E6" />
-                                                <Setter Property="Foreground" Value="#D97706" />
+                                                <Setter TargetName="StarPath" Property="Stroke" Value="#D97706" />
                                             </Trigger>
                                             <Trigger Property="IsChecked" Value="True">
                                                 <Setter TargetName="Bd" Property="Background" Value="#FFF3CD" />
-                                                <Setter TargetName="StarTxt" Property="Text" Value="★" />
-                                                <Setter Property="Foreground" Value="#D97706" />
+                                                <Setter TargetName="StarPath" Property="Fill" Value="#F59E0B" />
+                                                <Setter TargetName="StarPath" Property="Stroke" Value="#D97706" />
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
@@ -116,60 +116,107 @@
                     Click="PinnedWindowsBadge_Click" />
         </StackPanel>
 
-        <!-- Vertical Colorful Tiles (Max 6 chars) with Hover Micro-Lift -->
+        <!-- Vertical Colorful Tiles (Clipboard Items OR Screenshot Cache Thumbnails) -->
         <Grid Grid.Row="1" Background="Transparent">
-            <ScrollViewer VerticalScrollBarVisibility="Hidden"
-                          HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl ItemsSource="{Binding Items}" HorizontalAlignment="Center">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate DataType="{x:Type vm:ClipItemViewModel}">
-                            <Border x:Name="VChip"
-                                    Background="{Binding ChipBackgroundBrush}"
-                                    BorderBrush="{Binding ChipBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="8.5"
-                                    Width="88"
-                                    Height="32"
-                                    Padding="5,0"
-                                    Margin="0,0,0,5"
-                                    Cursor="Hand"
-                                    ToolTip="{Binding TooltipSummary}"
-                                    ToolTipService.InitialShowDelay="350"
-                                    MouseLeftButtonUp="Chip_MouseLeftButtonUp"
-                                    MouseRightButtonUp="Chip_MouseRightButtonUp">
-                                <TextBlock x:Name="VChipText"
-                                           Text="{Binding CompactVerticalLabel}"
-                                           Foreground="{StaticResource TextPrimaryBrush}"
-                                           FontSize="11.5"
-                                           FontWeight="Medium"
-                                           VerticalAlignment="Center"
-                                           HorizontalAlignment="Center" />
-                            </Border>
-                            <DataTemplate.Triggers>
-                                <Trigger SourceName="VChip" Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="VChip" Property="Background" Value="{Binding ChipHoverBrush}" />
-                                    <Setter TargetName="VChip" Property="BorderBrush" Value="{StaticResource TextMutedBrush}" />
-                                </Trigger>
-                                <DataTrigger Binding="{Binding JustCopied}" Value="True">
-                                    <Setter TargetName="VChip" Property="Background" Value="{StaticResource SuccessChipBgBrush}" />
-                                    <Setter TargetName="VChip" Property="BorderBrush" Value="{StaticResource SuccessBrush}" />
-                                    <Setter TargetName="VChipText" Property="Text" Value="✓" />
-                                    <Setter TargetName="VChipText" Property="Foreground" Value="{StaticResource SuccessChipInkBrush}" />
-                                    <Setter TargetName="VChipText" Property="FontWeight" Value="Bold" />
-                                </DataTrigger>
-                            </DataTemplate.Triggers>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
+            <Grid Visibility="{Binding IsClipboardScope, Converter={StaticResource BoolToVis}}">
+                <ScrollViewer VerticalScrollBarVisibility="Hidden"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Items}" HorizontalAlignment="Center">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:ClipItemViewModel}">
+                                <Border x:Name="VChip"
+                                        Background="{Binding ChipBackgroundBrush}"
+                                        BorderBrush="{Binding ChipBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8.5"
+                                        Width="88"
+                                        Height="32"
+                                        Padding="5,0"
+                                        Margin="0,0,0,5"
+                                        Cursor="Hand"
+                                        ToolTip="{Binding TooltipSummary}"
+                                        ToolTipService.InitialShowDelay="350"
+                                        MouseLeftButtonUp="Chip_MouseLeftButtonUp"
+                                        MouseRightButtonUp="Chip_MouseRightButtonUp">
+                                    <TextBlock x:Name="VChipText"
+                                               Text="{Binding CompactVerticalLabel}"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               FontSize="11.5"
+                                               FontWeight="Medium"
+                                               VerticalAlignment="Center"
+                                               HorizontalAlignment="Center" />
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <Trigger SourceName="VChip" Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="VChip" Property="Background" Value="{Binding ChipHoverBrush}" />
+                                        <Setter TargetName="VChip" Property="BorderBrush" Value="{StaticResource TextMutedBrush}" />
+                                    </Trigger>
+                                    <DataTrigger Binding="{Binding JustCopied}" Value="True">
+                                        <Setter TargetName="VChip" Property="Background" Value="{StaticResource SuccessChipBgBrush}" />
+                                        <Setter TargetName="VChip" Property="BorderBrush" Value="{StaticResource SuccessBrush}" />
+                                        <Setter TargetName="VChipText" Property="Text" Value="✓" />
+                                        <Setter TargetName="VChipText" Property="Foreground" Value="{StaticResource SuccessChipInkBrush}" />
+                                        <Setter TargetName="VChipText" Property="FontWeight" Value="Bold" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
 
-            <TextBlock Text="{DynamicResource Str_EmptyCompactV}"
-                       Foreground="{StaticResource TextMutedBrush}"
-                       FontSize="11"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center"
-                       IsHitTestVisible="False"
-                       Visibility="{Binding IsEmptyState, Converter={StaticResource BoolToVis}}" />
+                <TextBlock Text="{DynamicResource Str_EmptyCompactV}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           FontSize="11"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           IsHitTestVisible="False"
+                           Visibility="{Binding IsEmptyState, Converter={StaticResource BoolToVis}}" />
+            </Grid>
+
+            <Grid Visibility="{Binding IsScreenshotHistoryTab, Converter={StaticResource BoolToVis}}">
+                <ScrollViewer VerticalScrollBarVisibility="Hidden"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding ScreenshotCacheItems}" HorizontalAlignment="Center">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:ScreenshotCacheItemViewModel}">
+                                <Border x:Name="VShotChip"
+                                        Background="#FFFFFF"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Width="88"
+                                        Height="50"
+                                        Padding="2"
+                                        Margin="0,0,0,5"
+                                        Cursor="Hand"
+                                        MouseLeftButtonUp="ShotChip_MouseLeftButtonUp"
+                                        MouseRightButtonUp="ShotChip_MouseRightButtonUp">
+                                    <Grid>
+                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxHeight="44" RenderOptions.BitmapScalingMode="HighQuality" />
+                                        <Path Data="{StaticResource IconStarGeo}" Width="10" Height="10" Stretch="Uniform"
+                                              Fill="#F59E0B" Stroke="#D97706" StrokeThickness="0.8"
+                                              HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,2,0"
+                                              Visibility="{Binding IsFavorite, Converter={StaticResource BoolToVis}}" />
+                                    </Grid>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <Trigger SourceName="VShotChip" Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="VShotChip" Property="BorderBrush" Value="{StaticResource BrandOrangeBrush}" />
+                                    </Trigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <TextBlock Text="{DynamicResource Str_EmptyCompactV}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           FontSize="11"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           IsHitTestVisible="False"
+                           Visibility="{Binding IsScreenshotCacheEmpty, Converter={StaticResource BoolToVis}}" />
+            </Grid>
         </Grid>
 
         <!-- Bottom Compact Mode Row + Screenshot + Vertical Resize Thumb -->

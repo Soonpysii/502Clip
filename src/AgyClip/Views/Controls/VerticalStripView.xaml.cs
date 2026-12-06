@@ -19,6 +19,8 @@ public partial class VerticalStripView : UserControl
     public event EventHandler? HideClicked;
     public event EventHandler<ClipItemViewModel>? ItemClicked;
     public event EventHandler<(FrameworkElement Target, ClipItemViewModel Item)>? ItemContextMenuRequested;
+    public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheItemClicked;
+    public event EventHandler<(FrameworkElement Target, ScreenshotCacheItemViewModel Item)>? ScreenshotCacheContextMenuRequested;
     public event EventHandler<double>? ResizeHeightDelta;
     public event EventHandler? ResizeCompleted;
 
@@ -57,6 +59,21 @@ public partial class VerticalStripView : UserControl
         if (sender is FrameworkElement { DataContext: ClipItemViewModel vm } fe)
         {
             ItemContextMenuRequested?.Invoke(this, (fe, vm));
+            e.Handled = true;
+        }
+    }
+
+    private void ShotChip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ScreenshotCacheItemViewModel vm })
+            ScreenshotCacheItemClicked?.Invoke(this, vm);
+    }
+
+    private void ShotChip_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ScreenshotCacheItemViewModel vm } fe)
+        {
+            ScreenshotCacheContextMenuRequested?.Invoke(this, (fe, vm));
             e.Handled = true;
         }
     }

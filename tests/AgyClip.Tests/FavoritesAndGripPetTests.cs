@@ -235,4 +235,63 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         var reloaded = new ScreenshotCacheService(cacheDir);
         Assert.Single(reloaded.GetEntries(favoritesOnly: true));
     }
+
+    [Fact]
+    public void GripPetCatalog_ToleratesAiFormattedJsonAndProvidesConcreteSkeletonPrompt()
+    {
+        // Prompt includes concrete JSON 2D frames skeleton and anti-pitfall rules
+        var prompt = GripPetCatalogService.BuildAiPromptTemplate();
+        Assert.Contains("\"frames\": [", prompt);
+        Assert.Contains("二维数组", prompt);
+        Assert.Contains("严禁并列重复写多个", prompt);
+
+        // Even if a third-party AI wraps JSON in markdown fences, duplicates "frames" keys as 1D arrays,
+        // puts ".": "transparent" in palette, and writes 17-char rows, TryParsePetJson still recovers cleanly.
+        var brokenAiJson = """
+            ```json
+            {
+              "schemaVersion": 1,
+              "id": "ai_mario",
+              "name": "AI马里奥",
+              "nameEn": "AI Mario",
+              "mode": "pixel",
+              "fps": 4.5,
+              "bouncePx": 1.2,
+              "pixel": {
+                "width": 16,
+                "height": 16,
+                "palette": {
+                  ".": "transparent",
+                  "R": "#E52521",
+                  "K": "#1A1A1A"
+                },
+                "frames": [
+                  "................",
+                  ".....KRRRK.......",
+                  "....KRRRRRK......",
+                  "................"
+                ],
+                "frames": [
+                  "................",
+                  "....KRRRRRK......",
+                  ".....KRRRK.......",
+                  "................"
+                ]
+              }
+            }
+            ```
+            """;
+
+        var pet = GripPetCatalogService.TryParsePetJson(brokenAiJson);
+        Assert.NotNull(pet);
+        Assert.Equal("ai_mario", pet!.Id);
+        Assert.NotNull(pet.Pixel);
+        Assert.Equal(2, pet.Pixel!.Frames.Count);
+        Assert.False(pet.Pixel.Palette.ContainsKey("."));
+        Assert.All(pet.Pixel.Frames.SelectMany(f => f), row => Assert.Equal(16, row.Length));
+
+        var rendered = GripPetRenderer.RenderFrames(pet);
+        Assert.Equal(2, rendered.Count);
+        Assert.Equal(64, rendered[0].Image.PixelWidth);
+    }
 }

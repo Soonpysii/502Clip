@@ -17,7 +17,9 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         WriteIndented = true,
-        PropertyNameCaseInsensitive = true
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
     };
 
     private readonly object _sync = new();
@@ -65,11 +67,82 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
 
     public static string BuildAiPromptTemplate() =>
         """
-        请帮我为 502Clip 设计一个可爱的拖动桌宠，输出单个 UTF-8 JSON 文件（后缀 .502pet）：
-        1. schemaVersion: 1，字段包含 id（小写英文）、name（中文名）、nameEn（英文名）、author、description、mode("pixel")、fps(3.5~5.5)、bouncePx(0.8~1.5)。
-        2. pixel 包含 width: 16、height: 16、palette（单字符映射到 #RRGGBB，"." 表示透明）、frames（6帧 16x16 像素动画，每行严格 16 个字符）。
-        3. frames[0] 必须是可爱平衡的静止待机造型（软件闲置 10 秒后会停留在此帧），frames[1..5] 设计眨眼、摇耳、跳跃、比心或闪光等丰富表情。
-        4. 请为我创作的角色是：【在这里替换为你想要的卡通形象，例如：柴犬 / 柯基 / 宇航员 / 史莱姆】
+        请帮我为 502Clip 创作一个 16×16 像素动画拖动桌宠，直接输出单个纯 JSON（保存为 .502pet 文件），不要输出多余解释或注释。
+
+        【必须严格遵守的 4 条格式红线】
+        1. "frames" 在 pixel 内只能出现【1 次】，且必须是二维数组 string[][]：外层包含 6 个帧数组，每个帧数组包含 16 行字符串（形如 "frames": [ [16行], [16行], [16行], [16行], [16行], [16行] ]）。严禁并列重复写多个 "frames" 键，严禁写成一维数组！
+        2. 每一行字符串必须严格等于 16 个半角字符（逐行检查，不多不少）；"." 表示透明，不要把 "." 写入 palette，palette 只写单字符到 "#RRGGBB" 的颜色映射（4~8 种高对比度颜色，轮廓清晰）。
+        3. 6 帧必须画出明显可见的像素动作变化（严禁 6 帧完全相同）：
+           - 第 1 帧 (frames[0])：端正可爱的静止待机造型（软件闲置 10 秒后会停留在此帧）
+           - 第 2 帧 (frames[1])：眨眼或轻晃
+           - 第 3 帧 (frames[2])：微蹲蓄力或侧身
+           - 第 4 帧 (frames[3])：跳跃、举手或大动作
+           - 第 5 帧 (frames[4])：飘出小爱心/星星/闪光等可爱特效
+           - 第 6 帧 (frames[5])：开心落地或表情收尾
+        4. 输出前请自检：合法 UTF-8 JSON、无 // 注释、无省略号、无重复键、每帧恰好 16 行、每行恰好 16 字符。
+
+        【严格按以下 JSON 结构输出（示例仅展示 2 帧结构，正式输出请写满 6 帧）】
+        {
+          "schemaVersion": 1,
+          "id": "my-pet-id",
+          "name": "中文名称",
+          "nameEn": "English Name",
+          "author": "AI",
+          "description": "一句话介绍角色与动画动作",
+          "mode": "pixel",
+          "fps": 4.5,
+          "bouncePx": 1.2,
+          "pixel": {
+            "width": 16,
+            "height": 16,
+            "palette": {
+              "K": "#232326",
+              "Y": "#FFD400",
+              "W": "#FFFFFF",
+              "R": "#FF4D4F"
+            },
+            "frames": [
+              [
+                "................",
+                "....KKKKKKKK....",
+                "...KYYYYYYYYK...",
+                "..KYYYYYYYYYYK..",
+                "..KYYKWYYKWYYK..",
+                "..KYYKKYYKKYYK..",
+                "..KYRYYYYYYRYK..",
+                "..KYYYYKKYYYYK..",
+                "...KYYYYYYYYK...",
+                "....KYYYYYYK....",
+                "....KYYYYYYK....",
+                ".....KYYYYK.....",
+                ".....KK..KK.....",
+                "................",
+                "................",
+                "................"
+              ],
+              [
+                "................",
+                "....KKKKKKKK....",
+                "...KYYYYYYYYK...",
+                "..KYYYYYYYYYYK..",
+                "..KYYYYYYYYYYK..",
+                "..KYYKKYYKKYYK..",
+                "..KYRYYYYYYRYK..",
+                "..KYYYYKKYYYYK..",
+                "...KYYYYYYYYK...",
+                "....KYYYYYYK....",
+                "....KYYYYYYK....",
+                ".....KYYYYK.....",
+                ".....KK..KK.....",
+                "................",
+                "................",
+                "................"
+              ]
+            ]
+          }
+        }
+
+        【请为我创作的桌宠角色】：在这里替换为你想要的卡通形象（例如：马里奥路易吉 / 柴犬 / 柯基 / 宇航员 / 史莱姆）
         """;
 
     private static string BuildPetsReadmeText() =>
@@ -243,10 +316,35 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
 
     public static string SerializePet(GripPetDefinition pet) => JsonSerializer.Serialize(pet, JsonOpts);
 
+    private static readonly JsonDocumentOptions DocOpts = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
+
     public static GripPetDefinition? TryParsePetJson(string json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
-        var pet = JsonSerializer.Deserialize<GripPetDefinition>(json, JsonOpts);
+        var cleaned = ExtractJsonObject(json);
+        if (string.IsNullOrWhiteSpace(cleaned)) return null;
+
+        GripPetDefinition? pet = null;
+        try
+        {
+            pet = JsonSerializer.Deserialize<GripPetDefinition>(cleaned, JsonOpts);
+        }
+        catch (JsonException)
+        {
+            pet = null;
+        }
+
+        // Fall back to tolerant DOM parser when third-party AI outputs common schema slips
+        // (e.g. duplicate "frames" keys or 1D string[] frames instead of 2D string[][])
+        if (pet is null || (string.Equals(pet.Mode, "pixel", StringComparison.OrdinalIgnoreCase) && (pet.Pixel?.Frames.Count ?? 0) == 0))
+        {
+            pet = TryParseTolerantPixelPet(cleaned) ?? pet;
+        }
+
         if (pet is null) return null;
 
         pet.Mode = string.IsNullOrWhiteSpace(pet.Mode) ? "dots" : pet.Mode.Trim().ToLowerInvariant();
@@ -256,6 +354,9 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             pet.Name = string.IsNullOrWhiteSpace(pet.NameEn) ? "Custom Pet" : pet.NameEn;
         if (string.IsNullOrWhiteSpace(pet.NameEn))
             pet.NameEn = pet.Name;
+
+        if (pet.Mode == "pixel" && pet.Pixel is not null)
+            NormalizePixelData(pet.Pixel);
 
         bool valid = pet.Mode switch
         {
@@ -267,6 +368,170 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
         };
 
         return valid ? pet : null;
+    }
+
+    private static string ExtractJsonObject(string raw)
+    {
+        var trimmed = raw.Trim();
+        int firstBrace = trimmed.IndexOf('{');
+        int lastBrace = trimmed.LastIndexOf('}');
+        if (firstBrace < 0 || lastBrace <= firstBrace)
+            return trimmed;
+        return trimmed.Substring(firstBrace, lastBrace - firstBrace + 1);
+    }
+
+    private static GripPetDefinition? TryParseTolerantPixelPet(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json, DocOpts);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+
+            string mode = ReadStringProp(root, "mode") ?? "pixel";
+            if (!string.Equals(mode, "pixel", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            JsonElement pixelEl = default;
+            bool hasPixel = false;
+            foreach (var prop in root.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "pixel", StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.Object)
+                {
+                    pixelEl = prop.Value;
+                    hasPixel = true;
+                }
+            }
+            if (!hasPixel) return null;
+
+            var pixel = new GripPetPixelData
+            {
+                Width = ReadIntProp(pixelEl, "width", 16),
+                Height = ReadIntProp(pixelEl, "height", 16)
+            };
+
+            foreach (var prop in pixelEl.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "palette", StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var colorProp in prop.Value.EnumerateObject())
+                    {
+                        if (colorProp.Value.ValueKind == JsonValueKind.String)
+                            pixel.Palette[colorProp.Name] = colorProp.Value.GetString() ?? string.Empty;
+                    }
+                }
+                else if (string.Equals(prop.Name, "frames", StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.Array)
+                {
+                    CollectPixelFrames(prop.Value, pixel.Frames);
+                }
+            }
+
+            if (pixel.Frames.Count == 0) return null;
+
+            return new GripPetDefinition
+            {
+                SchemaVersion = ReadIntProp(root, "schemaVersion", GripPetDefinition.CurrentSchemaVersion),
+                Id = ReadStringProp(root, "id") ?? string.Empty,
+                Name = ReadStringProp(root, "name") ?? string.Empty,
+                NameEn = ReadStringProp(root, "nameEn") ?? string.Empty,
+                Author = ReadStringProp(root, "author") ?? string.Empty,
+                Description = ReadStringProp(root, "description") ?? string.Empty,
+                Mode = "pixel",
+                Fps = ReadDoubleProp(root, "fps", 4.5),
+                BouncePx = ReadDoubleProp(root, "bouncePx", 1.2),
+                Pixel = pixel
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void CollectPixelFrames(JsonElement framesArray, List<List<string>> target)
+    {
+        var flatRows = new List<string>();
+        foreach (var item in framesArray.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.Array)
+            {
+                var frame = new List<string>();
+                foreach (var row in item.EnumerateArray())
+                {
+                    if (row.ValueKind == JsonValueKind.String)
+                        frame.Add(row.GetString() ?? string.Empty);
+                }
+                if (frame.Count > 0)
+                    target.Add(frame);
+            }
+            else if (item.ValueKind == JsonValueKind.String)
+            {
+                flatRows.Add(item.GetString() ?? string.Empty);
+            }
+        }
+
+        if (flatRows.Count > 0)
+            target.Add(flatRows);
+    }
+
+    private static void NormalizePixelData(GripPetPixelData pixel)
+    {
+        var keysToRemove = pixel.Palette
+            .Where(kv => string.IsNullOrWhiteSpace(kv.Key)
+                         || kv.Key == "."
+                         || string.Equals(kv.Value, "transparent", StringComparison.OrdinalIgnoreCase))
+            .Select(kv => kv.Key)
+            .ToList();
+        foreach (var k in keysToRemove)
+            pixel.Palette.Remove(k);
+
+        int w = pixel.Width;
+        if (w < 4) return;
+
+        foreach (var frame in pixel.Frames)
+        {
+            for (int i = 0; i < frame.Count; i++)
+            {
+                var row = frame[i] ?? string.Empty;
+                while (row.Length > w && row.EndsWith(".", StringComparison.Ordinal))
+                    row = row.Substring(0, row.Length - 1);
+                if (row.Length > w)
+                    row = row.Substring(0, w);
+                else if (row.Length < w)
+                    row = row.PadRight(w, '.');
+                frame[i] = row;
+            }
+        }
+    }
+
+    private static string? ReadStringProp(JsonElement obj, string name)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.String)
+                return prop.Value.GetString();
+        }
+        return null;
+    }
+
+    private static int ReadIntProp(JsonElement obj, string name, int fallback)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt32(out int v))
+                return v;
+        }
+        return fallback;
+    }
+
+    private static double ReadDoubleProp(JsonElement obj, string name, double fallback)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetDouble(out double v))
+                return v;
+        }
+        return fallback;
     }
 
     public static string GetLocalizedName(GripPetDefinition pet) =>

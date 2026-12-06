@@ -192,7 +192,9 @@ A `.502pet` file is a single self-contained UTF-8 JSON object with 3 supported r
 ## 6. AI Authoring Checklist
 
 Before saving a `.502pet` file, verify:
-1. Valid UTF-8 JSON with `schemaVersion: 1` and non-empty `id`, `name`, `nameEn`, `mode`.
-2. For `"pixel"`: every frame has exactly `height` rows, every row has exactly `width` characters, and every non-dot symbol exists in `palette` as `#RRGGBB` or `#AARRGGBB`.
-3. For `"svg_paths"`: every `data` path is valid SVG path syntax within `0..viewBoxWidth` × `0..viewBoxHeight`.
-4. Save into `<502ClipDir>/pets/<id>.502pet` and instruct the user to right-click the drag grip pet (or open **设置 → 拖动桌宠**) to activate it!
+1. Valid UTF-8 JSON with `schemaVersion: 1` and non-empty `id`, `name`, `nameEn`, `mode` (no `//` comments, no ellipsis `...`, no duplicate JSON keys).
+2. **`frames` MUST be a single 2D array (`string[][]`)**: `"frames": [ [16 rows], [16 rows], ... ]`. NEVER repeat `"frames"` multiple times as sibling keys and NEVER flatten it into a 1D `string[]`.
+3. For `"pixel"`: every frame has exactly `height` rows, every row has strictly `width` ASCII characters, every non-dot symbol exists in `palette` as `#RRGGBB` or `#AARRGGBB`, and do NOT map `"."` in `palette`.
+4. **Real animation differences**: ensure `frames[1..N]` have genuine pixel changes (blink, bounce, jump, heart, sparkle) relative to `frames[0]` — never copy-paste identical frames!
+5. For `"svg_paths"`: every `data` path is valid SVG path syntax within `0..viewBoxWidth` × `0..viewBoxHeight`.
+6. Save into `<502ClipDir>/pets/<id>.502pet` and instruct the user to right-click the drag grip pet → **管理桌宠...** (or **设置 → 拖动桌宠 → 管理与导入桌宠...**) to activate it!

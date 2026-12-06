@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using AgyClip.Models;
@@ -38,6 +39,7 @@ public partial class ScreenshotOverlayWindow : Window
     private bool _hasSelection;
     private int _commitGeneration;
     private Cursor? _lastAppliedCursor;
+    private HwndSource? _hwndSource;
 
     public ScreenshotAction ChosenAction { get; private set; } = ScreenshotAction.Cancel;
     public Rectangle SelectedRegionPx { get; private set; }
@@ -76,10 +78,42 @@ public partial class ScreenshotOverlayWindow : Window
         Height = _virtualBoundsPx.Height / sy;
         SyncFullScreenGeometry(Width, Height);
 
+        SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         ContentRendered += OnContentRendered;
         PreviewKeyDown += OnPreviewKeyDown;
+        PreviewKeyUp += OnPreviewKeyUp;
         Closed += OnClosed;
+    }
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+
+        _hwndSource = HwndSource.FromHwnd(hwnd);
+        _hwndSource?.AddHook(WndProcHook);
+    }
+
+    private IntPtr WndProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        // Prevent releasing Alt from global Alt+A hotkey from entering Win32 SC_KEYMENU modal menu loop
+        // (which freezes WM_MOUSEMOVE until Esc is pressed!)
+        if (msg == Win32WindowStyles.WM_SYSCOMMAND &&
+            (wParam.ToInt64() & 0xFFF0) == Win32WindowStyles.SC_KEYMENU)
+        {
+            handled = true;
+            return IntPtr.Zero;
+        }
+
+        if ((msg == Win32WindowStyles.WM_SYSKEYDOWN || msg == Win32WindowStyles.WM_SYSKEYUP) &&
+            wParam.ToInt32() == Win32WindowStyles.VK_MENU)
+        {
+            handled = true;
+            return IntPtr.Zero;
+        }
+
+        return IntPtr.Zero;
     }
 
     private void SyncFullScreenGeometry(double w, double h)
@@ -160,13 +194,21 @@ public partial class ScreenshotOverlayWindow : Window
         Canvas.SetLeft(InitialHintPill, Math.Max(20, primaryLeftDip + (primaryWidthDip - 360) / 2.0));
         Canvas.SetTop(InitialHintPill, Math.Max(24, primaryTopDip + 34));
 
+        var hwnd = new WindowInteropHelper(this).Handle;
+        Win32WindowStyles.ForceForegroundWindow(hwnd);
         Activate();
         Focus();
+        Mouse.Synchronize();
     }
 
     private void OnContentRendered(object? sender, EventArgs e)
     {
         _onOverlayVisible?.Invoke();
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        Win32WindowStyles.ForceForegroundWindow(hwnd);
+        Activate();
+        Mouse.Synchronize();
 
         var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
         DimOverlayLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(110))
@@ -191,6 +233,12 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (e.Key == Key.System && (e.SystemKey == Key.LeftAlt || e.SystemKey == Key.RightAlt))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Z && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && !_annotationController.IsEditingText)
         {
             if (_annotationController.Undo())
@@ -209,6 +257,15 @@ public partial class ScreenshotOverlayWindow : Window
         else if (e.Key == Key.Enter && _hasSelection)
         {
             Complete(ScreenshotAction.CopyToClipboard);
+            e.Handled = true;
+        }
+    }
+
+    private void OnPreviewKeyUp(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.LeftAlt || e.Key == Key.RightAlt ||
+            (e.Key == Key.System && (e.SystemKey == Key.LeftAlt || e.SystemKey == Key.RightAlt)))
+        {
             e.Handled = true;
         }
     }
@@ -666,6 +723,8 @@ public partial class ScreenshotOverlayWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _commitGeneration++;
+        _hwndSource?.RemoveHook(WndProcHook);
+        _hwndSource = null;
         DesktopImage.Source = null;
     }
 }

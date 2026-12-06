@@ -84,10 +84,10 @@ public partial class MainWindow : Window
         };
 
         _hotkeys = new WindowHotkeyController();
-        _hotkeys.ShowOrToggleRequested += (_, _) => ToggleShowOrExpand();
-        _hotkeys.QuickSaveRequested += (_, _) => CaptureCurrentClipboardIntoActiveView();
-        _hotkeys.ScreenshotRequested += async (_, _) => await StartScreenshotAsync();
-        _hotkeys.PinWindowRequested += (_, _) => _windowPinController.ToggleCurrentForegroundWindow();
+        _hotkeys.ShowOrToggleRequested += (_, _) => Dispatcher.BeginInvoke(ToggleShowOrExpand);
+        _hotkeys.QuickSaveRequested += (_, _) => Dispatcher.BeginInvoke(CaptureCurrentClipboardIntoActiveView);
+        _hotkeys.ScreenshotRequested += (_, _) => Dispatcher.BeginInvoke(() => _ = StartScreenshotAsync());
+        _hotkeys.PinWindowRequested += (_, _) => Dispatcher.BeginInvoke(_windowPinController.ToggleCurrentForegroundWindow);
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _viewModel.HideToast(); };

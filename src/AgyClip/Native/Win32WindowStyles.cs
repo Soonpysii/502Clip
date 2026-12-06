@@ -13,11 +13,38 @@ public static class Win32WindowStyles
     public const int MA_NOACTIVATE = 3;
 
     public const int WM_HOTKEY = 0x0312;
+    public const int WM_SYSKEYDOWN = 0x0104;
+    public const int WM_SYSKEYUP = 0x0105;
+    public const int WM_SYSCOMMAND = 0x0112;
+    public const int SC_KEYMENU = 0xF100;
+    public const int VK_MENU = 0x12;
+
     public const uint MOD_ALT = 0x0001;
     public const uint MOD_CONTROL = 0x0002;
     public const uint MOD_SHIFT = 0x0004;
     public const uint MOD_WIN = 0x0008;
     public const uint MOD_NOREPEAT = 0x4000;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool fAttach);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
     private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
@@ -66,6 +93,38 @@ public static class Win32WindowStyles
             style &= ~WS_EX_NOACTIVATE;
 
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(style));
+    }
+
+    /// <summary>
+    /// Reliably transfers foreground keyboard & mouse input to an overlay window launched from a
+    /// global hotkey (e.g., Alt+A) while another process owns the foreground lock.
+    /// </summary>
+    public static void ForceForegroundWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        IntPtr fg = GetForegroundWindow();
+        uint currentTid = GetCurrentThreadId();
+        uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
+        bool attached = false;
+
+        try
+        {
+            if (fgTid != 0 && fgTid != currentTid)
+                attached = AttachThreadInput(fgTid, currentTid, true);
+
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+        }
+        catch
+        {
+            // Best-effort foreground promotion
+        }
+        finally
+        {
+            if (attached)
+                AttachThreadInput(fgTid, currentTid, false);
+        }
     }
 
     public static string FormatHotkeyDisplay(uint modifiers, uint vk)

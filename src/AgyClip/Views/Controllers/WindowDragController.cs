@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using AgyClip.Native;
 using AgyClip.ViewModels;
+using AgyClip.Views.Controls;
 
 namespace AgyClip.Views.Controllers;
 
@@ -54,6 +55,7 @@ public sealed class WindowDragController
         _startTopDip = _window.Top;
         _dragDpi = VisualTreeHelper.GetDpi(_window);
         IsDragging = true;
+        GripPetActivityBus.SetDragging(true);
         _window.CaptureMouse();
         e.Handled = true;
         return true;
@@ -102,6 +104,7 @@ public sealed class WindowDragController
         finally
         {
             IsDragging = false;
+            GripPetActivityBus.SetDragging(false);
             if (_window.IsMouseCaptured)
                 _window.ReleaseMouseCapture();
         }

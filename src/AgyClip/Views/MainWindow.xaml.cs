@@ -418,7 +418,7 @@ public partial class MainWindow : Window
         else if (!focused) { _isSearchFocused = false; Win32WindowStyles.ApplyFloatingToolWindowStyles(_hwnd, noActivate: true); }
     }
 
-    private void ShowToast(string message) { Controls.GripPetActivityBus.Pulse(); _viewModel.ShowToast(message); _toastTimer.Stop(); _toastTimer.Start(); }
+    private void ShowToast(string message) { Controls.GripPetActivityBus.PulseReact(); _viewModel.ShowToast(message); _toastTimer.Stop(); _toastTimer.Start(); }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {

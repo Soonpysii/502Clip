@@ -12,40 +12,93 @@ namespace AgyClip.Views.Controls;
 
 public readonly record struct GripPetRenderedFrame(BitmapSource Image, int DelayMs);
 
+public sealed class GripPetRenderedStateSet
+{
+    public static readonly GripPetRenderedStateSet Empty = new(
+        Array.Empty<GripPetRenderedFrame>(),
+        Array.Empty<GripPetRenderedFrame>(),
+        Array.Empty<GripPetRenderedFrame>(),
+        Array.Empty<GripPetRenderedFrame>());
+
+    public IReadOnlyList<GripPetRenderedFrame> Idle { get; }
+    public IReadOnlyList<GripPetRenderedFrame> React { get; }
+    public IReadOnlyList<GripPetRenderedFrame> Drag { get; }
+    public IReadOnlyList<GripPetRenderedFrame> Sleep { get; }
+
+    public bool HasAnyFrames => Idle.Count > 0 || React.Count > 0 || Drag.Count > 0 || Sleep.Count > 0;
+
+    public GripPetRenderedStateSet(
+        IReadOnlyList<GripPetRenderedFrame> idle,
+        IReadOnlyList<GripPetRenderedFrame> react,
+        IReadOnlyList<GripPetRenderedFrame> drag,
+        IReadOnlyList<GripPetRenderedFrame> sleep)
+    {
+        Idle = idle;
+        React = react.Count > 0 ? react : idle;
+        Drag = drag.Count > 0 ? drag : idle;
+        Sleep = sleep.Count > 0 ? sleep : (idle.Count > 0 ? new[] { idle[0] } : Array.Empty<GripPetRenderedFrame>());
+    }
+
+    public IReadOnlyList<GripPetRenderedFrame> GetFrames(GripPetState state) => state switch
+    {
+        GripPetState.React => React,
+        GripPetState.Drag => Drag,
+        GripPetState.Sleep => Sleep,
+        _ => Idle
+    };
+}
+
 /// <summary>
-/// Compiles ".502pet" definitions (pixel grids, SVG paths, or PNG/GIF images) into frozen
-/// GPU-friendly BitmapSource frames with zero external runtime dependencies.
+/// Compiles ".502pet" v1/v2 definitions (pixel grids, SVG paths, or PNG/GIF images) into frozen
+/// HiDPI BitmapSource state frame sets with zero external runtime dependencies.
 /// </summary>
 public static class GripPetRenderer
 {
-    public static IReadOnlyList<GripPetRenderedFrame> RenderFrames(GripPetDefinition? pet)
+    public static IReadOnlyList<GripPetRenderedFrame> RenderFrames(GripPetDefinition? pet) =>
+        RenderStateSet(pet).Idle;
+
+    public static GripPetRenderedStateSet RenderStateSet(GripPetDefinition? pet)
     {
         if (pet is null || string.Equals(pet.Mode, "dots", StringComparison.OrdinalIgnoreCase))
-            return Array.Empty<GripPetRenderedFrame>();
+            return GripPetRenderedStateSet.Empty;
 
-        int defaultDelayMs = Math.Max(40, (int)Math.Round(1000.0 / Net48Compat.Clamp(pet.Fps <= 0 ? 5.0 : pet.Fps, 0.5, 24.0)));
+        int defaultDelayMs = FpsToDelayMs(pet.Fps <= 0 ? 8.0 : pet.Fps);
 
         try
         {
             return pet.Mode.ToLowerInvariant() switch
             {
-                "pixel" => RenderPixelFrames(pet.Pixel, defaultDelayMs),
-                "svg_paths" => RenderSvgFrames(pet.SvgPaths, defaultDelayMs),
-                "image" => RenderImageFrames(pet.Image, defaultDelayMs),
-                _ => Array.Empty<GripPetRenderedFrame>()
+                "pixel" => RenderPixelStateSet(pet.Pixel, defaultDelayMs),
+                "svg_paths" => RenderSvgStateSet(pet.SvgPaths, defaultDelayMs),
+                "image" => RenderImageStateSet(pet.Image, defaultDelayMs),
+                _ => GripPetRenderedStateSet.Empty
             };
         }
         catch
         {
-            return Array.Empty<GripPetRenderedFrame>();
+            return GripPetRenderedStateSet.Empty;
         }
     }
 
-    private static List<GripPetRenderedFrame> RenderPixelFrames(GripPetPixelData? data, int delayMs)
+    private static int FpsToDelayMs(double fps) =>
+        Math.Max(35, (int)Math.Round(1000.0 / Net48Compat.Clamp(fps, 0.5, 24.0)));
+
+    private static int ResolveStateDelayMs(Dictionary<string, double>? stateFps, GripPetState state, int fallbackDelayMs)
     {
-        var result = new List<GripPetRenderedFrame>();
-        if (data is null || data.Width <= 0 || data.Height <= 0 || data.Frames.Count == 0)
-            return result;
+        if (stateFps is null) return fallbackDelayMs;
+        var key = GripPetStateNames.ToKey(state);
+        foreach (var kv in stateFps)
+        {
+            if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase) && kv.Value > 0)
+                return FpsToDelayMs(kv.Value);
+        }
+        return fallbackDelayMs;
+    }
+
+    private static GripPetRenderedStateSet RenderPixelStateSet(GripPetPixelData? data, int defaultDelayMs)
+    {
+        if (data is null || data.Width <= 0 || data.Height <= 0)
+            return GripPetRenderedStateSet.Empty;
 
         var palette = new Dictionary<char, (byte B, byte G, byte R, byte A)>();
         foreach (var kv in data.Palette)
@@ -55,27 +108,72 @@ public static class GripPetRenderer
                 palette[kv.Key[0]] = (c.B, c.G, c.R, c.A);
         }
 
-        // Scale up to crisp integer pixel blocks (~64px) for ultra-clean display on HiDPI screens
-        int scale = Math.Max(1, 64 / Math.Max(data.Width, data.Height));
-        int outW = data.Width * scale;
-        int outH = data.Height * scale;
+        List<List<string>>? GetStateRows(GripPetState st)
+        {
+            if (data.States is not null)
+            {
+                var key = GripPetStateNames.ToKey(st);
+                foreach (var kv in data.States)
+                {
+                    if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase) && kv.Value is { Count: > 0 })
+                        return kv.Value;
+                }
+            }
+            return st == GripPetState.Idle ? data.Frames : null;
+        }
+
+        var idleRows = GetStateRows(GripPetState.Idle) ?? data.Frames;
+        var idle = RenderPixelFrameList(data.Width, data.Height, palette, idleRows, ResolveStateDelayMs(data.StateFps, GripPetState.Idle, defaultDelayMs));
+        if (idle.Count == 0) return GripPetRenderedStateSet.Empty;
+
+        var reactRows = GetStateRows(GripPetState.React);
+        var dragRows = GetStateRows(GripPetState.Drag);
+        var sleepRows = GetStateRows(GripPetState.Sleep);
+
+        var react = reactRows is not null
+            ? RenderPixelFrameList(data.Width, data.Height, palette, reactRows, ResolveStateDelayMs(data.StateFps, GripPetState.React, Math.Max(45, (int)(defaultDelayMs * 0.8))))
+            : (IReadOnlyList<GripPetRenderedFrame>)idle;
+        var drag = dragRows is not null
+            ? RenderPixelFrameList(data.Width, data.Height, palette, dragRows, ResolveStateDelayMs(data.StateFps, GripPetState.Drag, Math.Max(45, (int)(defaultDelayMs * 0.8))))
+            : (IReadOnlyList<GripPetRenderedFrame>)idle;
+        IReadOnlyList<GripPetRenderedFrame> sleep = sleepRows is not null
+            ? RenderPixelFrameList(data.Width, data.Height, palette, sleepRows, ResolveStateDelayMs(data.StateFps, GripPetState.Sleep, 1000))
+            : new[] { idle[0] };
+
+        return new GripPetRenderedStateSet(idle, react, drag, sleep);
+    }
+
+    private static List<GripPetRenderedFrame> RenderPixelFrameList(
+        int width,
+        int height,
+        Dictionary<char, (byte B, byte G, byte R, byte A)> palette,
+        List<List<string>>? frames,
+        int delayMs)
+    {
+        var result = new List<GripPetRenderedFrame>();
+        if (frames is null || frames.Count == 0)
+            return result;
+
+        // Crisp integer upscaling to ~128px backing buffer for razor-sharp display on HiDPI screens
+        int scale = Math.Max(1, 128 / Math.Max(width, height));
+        int outW = width * scale;
+        int outH = height * scale;
         int stride = outW * 4;
 
-        foreach (var frameRows in data.Frames)
+        foreach (var frameRows in frames)
         {
             var bgra = new byte[stride * outH];
-            int maxY = Math.Min(data.Height, frameRows.Count);
+            int maxY = Math.Min(height, frameRows.Count);
             for (int y = 0; y < maxY; y++)
             {
                 var row = frameRows[y] ?? string.Empty;
-                int maxX = Math.Min(data.Width, row.Length);
+                int maxX = Math.Min(width, row.Length);
                 for (int x = 0; x < maxX; x++)
                 {
                     char sym = row[x];
                     if (sym == '.' || sym == ' ') continue;
                     if (!palette.TryGetValue(sym, out var px)) continue;
 
-                    // Premultiply alpha for WPF Pbgra32 / Bgra32 compositing
                     for (int sy = 0; sy < scale; sy++)
                     {
                         int rowBase = (y * scale + sy) * stride;
@@ -99,18 +197,46 @@ public static class GripPetRenderer
         return result;
     }
 
-    private static List<GripPetRenderedFrame> RenderSvgFrames(GripPetSvgData? data, int delayMs)
+    private static GripPetRenderedStateSet RenderSvgStateSet(GripPetSvgData? data, int defaultDelayMs)
+    {
+        if (data is null || data.ViewBoxWidth <= 0 || data.ViewBoxHeight <= 0)
+            return GripPetRenderedStateSet.Empty;
+
+        List<List<GripPetSvgLayer>>? GetStateLayers(GripPetState st)
+        {
+            if (data.States is not null)
+            {
+                var key = GripPetStateNames.ToKey(st);
+                foreach (var kv in data.States)
+                {
+                    if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase) && kv.Value is { Count: > 0 })
+                        return kv.Value;
+                }
+            }
+            return st == GripPetState.Idle ? data.Frames : null;
+        }
+
+        var idle = RenderSvgFrameList(data.ViewBoxWidth, data.ViewBoxHeight, GetStateLayers(GripPetState.Idle) ?? data.Frames, ResolveStateDelayMs(data.StateFps, GripPetState.Idle, defaultDelayMs));
+        if (idle.Count == 0) return GripPetRenderedStateSet.Empty;
+
+        var react = RenderSvgFrameList(data.ViewBoxWidth, data.ViewBoxHeight, GetStateLayers(GripPetState.React), ResolveStateDelayMs(data.StateFps, GripPetState.React, defaultDelayMs));
+        var drag = RenderSvgFrameList(data.ViewBoxWidth, data.ViewBoxHeight, GetStateLayers(GripPetState.Drag), ResolveStateDelayMs(data.StateFps, GripPetState.Drag, defaultDelayMs));
+        var sleep = RenderSvgFrameList(data.ViewBoxWidth, data.ViewBoxHeight, GetStateLayers(GripPetState.Sleep), ResolveStateDelayMs(data.StateFps, GripPetState.Sleep, 1000));
+        return new GripPetRenderedStateSet(idle, react, drag, sleep);
+    }
+
+    private static List<GripPetRenderedFrame> RenderSvgFrameList(double viewBoxW, double viewBoxH, List<List<GripPetSvgLayer>>? frames, int delayMs)
     {
         var result = new List<GripPetRenderedFrame>();
-        if (data is null || data.ViewBoxWidth <= 0 || data.ViewBoxHeight <= 0 || data.Frames.Count == 0)
+        if (frames is null || frames.Count == 0)
             return result;
 
-        const int renderSize = 96;
-        double scale = Math.Min(renderSize / data.ViewBoxWidth, renderSize / data.ViewBoxHeight);
-        double offsetX = (renderSize - data.ViewBoxWidth * scale) * 0.5;
-        double offsetY = (renderSize - data.ViewBoxHeight * scale) * 0.5;
+        const int renderSize = 128;
+        double scale = Math.Min(renderSize / viewBoxW, renderSize / viewBoxH);
+        double offsetX = (renderSize - viewBoxW * scale) * 0.5;
+        double offsetY = (renderSize - viewBoxH * scale) * 0.5;
 
-        foreach (var frameLayers in data.Frames)
+        foreach (var frameLayers in frames)
         {
             var visual = new DrawingVisual();
             using (var dc = visual.RenderOpen())
@@ -155,6 +281,38 @@ public static class GripPetRenderer
         }
 
         return result;
+    }
+
+    private static GripPetRenderedStateSet RenderImageStateSet(GripPetImageData? data, int defaultDelayMs)
+    {
+        if (data is null) return GripPetRenderedStateSet.Empty;
+
+        GripPetImageData? FindStateImg(GripPetState st)
+        {
+            if (data.StateImages is null) return null;
+            var key = GripPetStateNames.ToKey(st);
+            foreach (var kv in data.StateImages)
+            {
+                if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase) && kv.Value is not null && !string.IsNullOrWhiteSpace(kv.Value.Base64))
+                    return kv.Value;
+            }
+            return null;
+        }
+
+        var idle = RenderImageFrames(FindStateImg(GripPetState.Idle) ?? data, defaultDelayMs);
+        if (idle.Count == 0) return GripPetRenderedStateSet.Empty;
+
+        var reactImg = FindStateImg(GripPetState.React);
+        var dragImg = FindStateImg(GripPetState.Drag);
+        var sleepImg = FindStateImg(GripPetState.Sleep);
+
+        var react = reactImg is not null ? RenderImageFrames(reactImg, defaultDelayMs) : (IReadOnlyList<GripPetRenderedFrame>)idle;
+        var drag = dragImg is not null ? RenderImageFrames(dragImg, defaultDelayMs) : (IReadOnlyList<GripPetRenderedFrame>)idle;
+        IReadOnlyList<GripPetRenderedFrame> sleep = sleepImg is not null
+            ? RenderImageFrames(sleepImg, 1000)
+            : new[] { idle[0] };
+
+        return new GripPetRenderedStateSet(idle, react, drag, sleep);
     }
 
     private static List<GripPetRenderedFrame> RenderImageFrames(GripPetImageData? data, int defaultDelayMs)
@@ -228,7 +386,7 @@ public static class GripPetRenderer
             var bmp = new BitmapImage();
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.DecodePixelWidth = 96;
+            bmp.DecodePixelWidth = 128;
             bmp.StreamSource = ms;
             bmp.EndInit();
             bmp.Freeze();

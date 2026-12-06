@@ -115,10 +115,15 @@
                             <ComboBox x:Name="GripPetComboBox" Grid.Column="2" Height="32" Background="#FFFFFF" Foreground="#1D1D1F" VerticalAlignment="Center" SelectionChanged="GripPetComboBox_SelectionChanged" />
                         </Grid>
 
-                        <WrapPanel Margin="130,0,0,14">
-                            <Button Content="{DynamicResource Str_BtnManagePets}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="12,0" FontSize="11.5" Margin="0,0,6,6" Click="ManagePets_Click" />
-                            <Button Content="{DynamicResource Str_BtnOpenPetsDir}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="10,0" FontSize="11.5" Margin="0,0,0,6" Click="OpenPetsDir_Click" />
-                        </WrapPanel>
+                        <StackPanel Orientation="Horizontal" Margin="130,0,0,14">
+                            <Button Content="{DynamicResource Str_BtnManagePets}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Height="32"
+                                    Padding="14,0"
+                                    FontSize="12"
+                                    HorizontalAlignment="Left"
+                                    Click="ManagePets_Click" />
+                        </StackPanel>
 
                         <Border Height="1" Background="#EBEBF0" Margin="0,0,0,14" />
 

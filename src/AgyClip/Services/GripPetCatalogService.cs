@@ -6,8 +6,8 @@ using AgyClip.Models;
 namespace AgyClip.Services;
 
 /// <summary>
-/// Manages built-in animated cartoon grip pets and custom ".502pet" files in the sibling pets/ folder.
-/// Supports importing both ".502pet" JSON files and standard GIF/PNG/JPG images (wrapped as ".502pet").
+/// Manages built-in 32x32 multi-state animated desktop pets and custom ".502pet" files in the sibling pets/ folder.
+/// Supports importing ".502pet" v1/v2 JSON packages as well as GIF/PNG/JPG images (including per-state multi-GIF binding).
 /// </summary>
 public sealed class GripPetCatalogService : IGripPetCatalogService
 {
@@ -22,6 +22,12 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
         AllowTrailingCommas = true
     };
 
+    private static readonly JsonDocumentOptions DocOpts = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
+
     private readonly object _sync = new();
     private readonly List<GripPetDefinition> _builtInPets;
     private readonly List<GripPetDefinition> _customPets = new();
@@ -33,7 +39,7 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
     public GripPetCatalogService(string petsDirectory)
     {
         PetsDirectory = Path.GetFullPath(petsDirectory);
-        _builtInPets = BuildBuiltInPets();
+        _builtInPets = BuiltInGripPetFactory.BuildBuiltInPets();
         EnsureReferenceAssetsExported();
         ReloadCustomPets();
     }
@@ -49,15 +55,28 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                     continue;
 
                 var refPath = Path.Combine(PetsDirectory, pet.Id + FileExtension);
-                if (!File.Exists(refPath))
+                bool shouldWrite = !File.Exists(refPath);
+                if (!shouldWrite)
+                {
+                    // Upgrade older v1 16x16 official reference files to v2 32x32 multi-state automatically
+                    try
+                    {
+                        var existingText = File.ReadAllText(refPath, Encoding.UTF8);
+                        if (!existingText.Contains("\"schemaVersion\": 2", StringComparison.Ordinal))
+                            shouldWrite = true;
+                    }
+                    catch
+                    {
+                        shouldWrite = true;
+                    }
+                }
+
+                if (shouldWrite)
                     File.WriteAllText(refPath, SerializePet(pet), Encoding.UTF8);
             }
 
             var readmePath = Path.Combine(PetsDirectory, "README-制作指南.txt");
-            if (!File.Exists(readmePath))
-            {
-                File.WriteAllText(readmePath, BuildPetsReadmeText(), Encoding.UTF8);
-            }
+            File.WriteAllText(readmePath, BuildPetsReadmeText(), Encoding.UTF8);
         }
         catch
         {
@@ -67,95 +86,143 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
 
     public static string BuildAiPromptTemplate() =>
         """
-        请帮我为 502Clip 创作一个 16×16 像素动画拖动桌宠，直接输出单个纯 JSON（保存为 .502pet 文件），不要输出多余解释或注释。
+        请帮我为 502Clip 创作一个高清多状态像素动画桌宠，直接输出单个纯 JSON（保存为 .502pet 文件），不要输出多余解释或注释。
 
         【必须严格遵守的 4 条格式红线】
-        1. "frames" 在 pixel 内只能出现【1 次】，且必须是二维数组 string[][]：外层包含 6 个帧数组，每个帧数组包含 16 行字符串（形如 "frames": [ [16行], [16行], [16行], [16行], [16行], [16行] ]）。严禁并列重复写多个 "frames" 键，严禁写成一维数组！
-        2. 每一行字符串必须严格等于 16 个半角字符（逐行检查，不多不少）；"." 表示透明，不要把 "." 写入 palette，palette 只写单字符到 "#RRGGBB" 的颜色映射（4~8 种高对比度颜色，轮廓清晰）。
-        3. 6 帧必须画出明显可见的像素动作变化（严禁 6 帧完全相同）：
-           - 第 1 帧 (frames[0])：端正可爱的静止待机造型（软件闲置 10 秒后会停留在此帧）
-           - 第 2 帧 (frames[1])：眨眼或轻晃
-           - 第 3 帧 (frames[2])：微蹲蓄力或侧身
-           - 第 4 帧 (frames[3])：跳跃、举手或大动作
-           - 第 5 帧 (frames[4])：飘出小爱心/星星/闪光等可爱特效
-           - 第 6 帧 (frames[5])：开心落地或表情收尾
-        4. 输出前请自检：合法 UTF-8 JSON、无 // 注释、无省略号、无重复键、每帧恰好 16 行、每行恰好 16 字符。
+        1. 支持 16×16 或 32×32（推荐 32×32 更细腻，width 与 height 保持一致）。每帧是字符串数组，每行字符数必须严格等于 width；"." 表示透明，不要把 "." 写入 palette。
+        2. 使用 schemaVersion: 2，在 pixel.states 中提供 4 个独立状态（每个状态都是二维数组 string[][]，严禁重复同名键、严禁写成一维数组）：
+           - "idle"（待机，4~6 帧）：呼吸、眨眼、轻晃等自然动作
+           - "react"（交互欢呼，4~6 帧）：跳跃、冒爱心/星星/闪电等欢呼动作
+           - "drag"（拖拽中，3~4 帧）：悬空蹬腿、加速冲刺、晃动等动作
+           - "sleep"（休眠静置，1 帧）：闭眼趴卧/打盹 + zZ（闲置 10 秒后静态显示）
+        3. 各状态的帧之间必须有明显可见的像素动作差异（严禁复制粘贴完全相同的帧）。
+        4. 输出前自检：纯合法 UTF-8 JSON、无 // 注释、无省略号、无重复键、每帧行数 == height、每行字符数 == width。
 
-        【严格按以下 JSON 结构输出（示例仅展示 2 帧结构，正式输出请写满 6 帧）】
+        【严格按以下 JSON 结构输出（示例用 16×16 展示 2 帧结构，正式请输出完整 4 状态）】
         {
-          "schemaVersion": 1,
+          "schemaVersion": 2,
           "id": "my-pet-id",
           "name": "中文名称",
           "nameEn": "English Name",
           "author": "AI",
-          "description": "一句话介绍角色与动画动作",
+          "description": "一句话介绍角色与 4 种状态动画",
           "mode": "pixel",
-          "fps": 4.5,
+          "fps": 8.0,
           "bouncePx": 1.2,
           "pixel": {
             "width": 16,
             "height": 16,
             "palette": {
-              "K": "#232326",
-              "Y": "#FFD400",
+              "O": "#232326",
+              "Y": "#FFD426",
               "W": "#FFFFFF",
               "R": "#FF4D4F"
             },
-            "frames": [
-              [
-                "................",
-                "....KKKKKKKK....",
-                "...KYYYYYYYYK...",
-                "..KYYYYYYYYYYK..",
-                "..KYYKWYYKWYYK..",
-                "..KYYKKYYKKYYK..",
-                "..KYRYYYYYYRYK..",
-                "..KYYYYKKYYYYK..",
-                "...KYYYYYYYYK...",
-                "....KYYYYYYK....",
-                "....KYYYYYYK....",
-                ".....KYYYYK.....",
-                ".....KK..KK.....",
-                "................",
-                "................",
-                "................"
+            "stateFps": { "idle": 7.0, "react": 10.0, "drag": 10.0, "sleep": 1.0 },
+            "states": {
+              "idle": [
+                [
+                  "................",
+                  "....OOOOOOOO....",
+                  "...OYYYYYYYYO...",
+                  "..OYYYYYYYYYYO..",
+                  "..OYYOWYYOWYYO..",
+                  "..OYYOOYYOOYYO..",
+                  "..OYRYYYYYYRYO..",
+                  "..OYYYYOOYYYYO..",
+                  "...OYYYYYYYYO...",
+                  "....OYYYYYYO....",
+                  "....OYYYYYYO....",
+                  ".....OYYYYO.....",
+                  ".....OO..OO.....",
+                  "................",
+                  "................",
+                  "................"
+                ]
               ],
-              [
-                "................",
-                "....KKKKKKKK....",
-                "...KYYYYYYYYK...",
-                "..KYYYYYYYYYYK..",
-                "..KYYYYYYYYYYK..",
-                "..KYYKKYYKKYYK..",
-                "..KYRYYYYYYRYK..",
-                "..KYYYYKKYYYYK..",
-                "...KYYYYYYYYK...",
-                "....KYYYYYYK....",
-                "....KYYYYYYK....",
-                ".....KYYYYK.....",
-                ".....KK..KK.....",
-                "................",
-                "................",
-                "................"
+              "react": [
+                [
+                  "....OOOOOOOO....",
+                  "...OYYYYYYYYO...",
+                  "..OYYYYYYYYYYO..",
+                  "..OYYOYYYYOYYO..",
+                  "..OYO.OYYO.OYO..",
+                  "..OYRYYYYYYRYO..",
+                  "..OYYYYRRYYYYO..",
+                  "...OYYYYYYYYO...",
+                  "....OYYYYYYO....",
+                  "....OYYYYYYO....",
+                  ".....OO..OO.....",
+                  "................",
+                  "................",
+                  "................",
+                  "................",
+                  "................"
+                ]
+              ],
+              "drag": [
+                [
+                  "....OOOOOOOO....",
+                  "...OYYYYYYYYO...",
+                  "..OYYYYYYYYYYO..",
+                  "..OYYOWYYOWYYO..",
+                  "..OYYOOYYOOYYO..",
+                  "..OYRYYYYYYRYO..",
+                  "...OYYYYYYYYO...",
+                  "....OYYYYYYO....",
+                  "...OO.YYYY.OO...",
+                  ".....OYYYYO.....",
+                  "....OO....OO....",
+                  "................",
+                  "................",
+                  "................",
+                  "................",
+                  "................"
+                ]
+              ],
+              "sleep": [
+                [
+                  "................",
+                  "................",
+                  "................",
+                  "................",
+                  "................",
+                  "....OOOOOOOO....",
+                  "...OYYYYYYYYO...",
+                  "..OYYYYYYYYYYO..",
+                  "..OYYOOYYOOYYO..",
+                  "..OYRYYYYYYRYO..",
+                  "...OYYYYYYYYO...",
+                  "....OOOOOOOO....",
+                  "................",
+                  "................",
+                  "................",
+                  "................"
+                ]
               ]
-            ]
+            }
           }
         }
 
-        【请为我创作的桌宠角色】：在这里替换为你想要的卡通形象（例如：马里奥路易吉 / 柴犬 / 柯基 / 宇航员 / 史莱姆）
+        【请为我创作的桌宠角色】：在这里替换为你想要的卡通形象（例如：马里奥路易吉 / 柴犬 / 柯基 / 宇航员 / 皮卡丘）
         """;
 
     private static string BuildPetsReadmeText() =>
         """
-        502Clip 桌宠素材目录（.502pet）
-        ========================================
+        502Clip 桌宠素材目录（.502pet v2 · 32×32 多状态）
+        ==================================================
 
-        本目录已内置 6 套官方动画桌宠（elec-mouse、chomp-ball、pixel-cat、arcade-ghost、cyber-bot、happy-slime）供学习与修改参考。
+        本目录已内置 6 套官方 32×32 多状态动画桌宠（elec-mouse、chomp-ball、pixel-cat、arcade-ghost、cyber-bot、happy-slime）供参考学习。
+        每套桌宠包含 4 种独立状态动画：
+        - idle  ：待机活跃（鼠标移入或操作后 10 秒内）
+        - react ：交互欢呼（复制、粘贴、存入、截屏、收藏时触发）
+        - drag  ：拖拽中（按住拖动悬浮条时触发）
+        - sleep ：静置休眠（10 秒无操作后静态显示，0% CPU）
 
         如何添加自己的桌宠：
-        1. 直接导入图片 / GIF：在 502Clip 右键桌宠 ->「管理桌宠...」-> 点击「选择图片 / GIF 动图」或直接拖入窗口即可自动转换。
-        2. 复制修改参考素材：复制任意一份 .502pet，改一个新文件名与新的 "id" 字段，保存后打开「管理桌宠」即可看到。
-        3. 用 AI 自动创作：在「管理桌宠」中点击「复制 AI 创作提示词」，发给任意 AI 即可生成新的 .502pet 文件放入本目录。
+        1. 导入图片 / GIF：在 502Clip 右键桌宠 ->「管理桌宠...」-> 点击「导入图片 / GIF」或直接拖入窗口即可；自定义桌宠还可在右侧预览区分别为 4 种状态绑定不同的 GIF/PNG。
+        2. 修改参考素材：复制任意 .502pet 文件，修改文件名与 "id" 字段即可创建自己的角色。
+        3. AI 自动创作：在「桌宠管理」中点击「复制 AI 创作提示词」，发给任意 AI 即可直接生成标准 .502pet 文件。
         """;
 
     public IReadOnlyList<GripPetDefinition> GetAllPets()
@@ -239,20 +306,9 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             if (string.IsNullOrWhiteSpace(pet.Id))
                 pet.Id = SanitizeId(Path.GetFileNameWithoutExtension(sourceFilePath));
         }
-        else if (ext is ".gif" or ".png" or ".jpg" or ".jpeg" or ".bmp")
+        else if (IsSupportedImageExtension(ext))
         {
-            var bytes = File.ReadAllBytes(sourceFilePath);
-            if (bytes.Length == 0 || bytes.Length > MaxImportImageBytes)
-                throw new InvalidDataException("Image file must be non-empty and under 4 MB.");
-
-            string mime = ext switch
-            {
-                ".gif" => "image/gif",
-                ".jpg" or ".jpeg" => "image/jpeg",
-                ".bmp" => "image/bmp",
-                _ => "image/png"
-            };
-
+            var imageData = ReadImageData(sourceFilePath);
             var baseName = Path.GetFileNameWithoutExtension(sourceFilePath).Trim();
             if (string.IsNullOrWhiteSpace(baseName)) baseName = "custom-pet";
 
@@ -265,13 +321,9 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                 Author = "User",
                 Description = "Imported custom image pet",
                 Mode = "image",
-                Fps = 6.0,
+                Fps = 8.0,
                 BouncePx = ext == ".gif" ? 0.0 : 1.2,
-                Image = new GripPetImageData
-                {
-                    MimeType = mime,
-                    Base64 = Convert.ToBase64String(bytes)
-                }
+                Image = imageData
             };
         }
         else
@@ -290,6 +342,56 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
 
         ReloadCustomPets();
         return GetActivePet(pet.Id);
+    }
+
+    public GripPetDefinition SetCustomPetStateImage(string petId, GripPetState state, string imageFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(imageFilePath) || !File.Exists(imageFilePath))
+            throw new FileNotFoundException("Selected file does not exist.", imageFilePath);
+
+        var ext = Path.GetExtension(imageFilePath).ToLowerInvariant();
+        if (!IsSupportedImageExtension(ext))
+            throw new InvalidDataException($"Unsupported image type: {ext}");
+
+        var stateImage = ReadImageData(imageFilePath);
+        string targetPath;
+        GripPetDefinition pet;
+
+        lock (_sync)
+        {
+            var existing = _customPets.FirstOrDefault(p => string.Equals(p.Id, petId, StringComparison.OrdinalIgnoreCase));
+            if (existing is null || existing.IsBuiltIn)
+                throw new InvalidOperationException("Only custom pets can bind per-state images.");
+
+            pet = existing;
+            pet.SchemaVersion = GripPetDefinition.CurrentSchemaVersion;
+            pet.Mode = "image";
+            pet.Image ??= new GripPetImageData
+            {
+                MimeType = stateImage.MimeType,
+                Base64 = stateImage.Base64
+            };
+            pet.Image.StateImages ??= new Dictionary<string, GripPetImageData>(StringComparer.OrdinalIgnoreCase);
+
+            var stateKey = GripPetStateNames.ToKey(state);
+            pet.Image.StateImages[stateKey] = stateImage;
+
+            if (state == GripPetState.Idle || string.IsNullOrWhiteSpace(pet.Image.Base64))
+            {
+                pet.Image.MimeType = stateImage.MimeType;
+                pet.Image.Base64 = stateImage.Base64;
+            }
+
+            targetPath = !string.IsNullOrWhiteSpace(pet.SourceFilePath)
+                ? pet.SourceFilePath!
+                : Path.Combine(PetsDirectory, pet.Id + FileExtension);
+
+            Directory.CreateDirectory(PetsDirectory);
+            File.WriteAllText(targetPath, SerializePet(pet), Encoding.UTF8);
+        }
+
+        ReloadCustomPets();
+        return GetActivePet(petId);
     }
 
     public bool DeleteCustomPet(string petId)
@@ -316,12 +418,6 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
 
     public static string SerializePet(GripPetDefinition pet) => JsonSerializer.Serialize(pet, JsonOpts);
 
-    private static readonly JsonDocumentOptions DocOpts = new()
-    {
-        CommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true
-    };
-
     public static GripPetDefinition? TryParsePetJson(string json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
@@ -340,15 +436,16 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
 
         // Fall back to tolerant DOM parser when third-party AI outputs common schema slips
         // (e.g. duplicate "frames" keys or 1D string[] frames instead of 2D string[][])
-        if (pet is null || (string.Equals(pet.Mode, "pixel", StringComparison.OrdinalIgnoreCase) && (pet.Pixel?.Frames.Count ?? 0) == 0))
-        {
+        bool needsFallback = pet is null
+            || (string.Equals(pet.Mode, "pixel", StringComparison.OrdinalIgnoreCase)
+                && (pet.Pixel is null || (pet.Pixel.Frames.Count == 0 && (pet.Pixel.States is null || pet.Pixel.States.Count == 0))));
+        if (needsFallback)
             pet = TryParseTolerantPixelPet(cleaned) ?? pet;
-        }
 
         if (pet is null) return null;
 
         pet.Mode = string.IsNullOrWhiteSpace(pet.Mode) ? "dots" : pet.Mode.Trim().ToLowerInvariant();
-        pet.Fps = Net48Compat.Clamp(pet.Fps <= 0 ? 5.0 : pet.Fps, 0.5, 24.0);
+        pet.Fps = Net48Compat.Clamp(pet.Fps <= 0 ? 8.0 : pet.Fps, 0.5, 24.0);
         pet.BouncePx = Net48Compat.Clamp(pet.BouncePx, 0.0, 3.0);
         if (string.IsNullOrWhiteSpace(pet.Name))
             pet.Name = string.IsNullOrWhiteSpace(pet.NameEn) ? "Custom Pet" : pet.NameEn;
@@ -361,13 +458,43 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
         bool valid = pet.Mode switch
         {
             "dots" => true,
-            "pixel" => pet.Pixel is { Width: >= 4, Height: >= 4, Frames.Count: > 0 },
-            "svg_paths" => pet.SvgPaths is { ViewBoxWidth: > 0, ViewBoxHeight: > 0, Frames.Count: > 0 },
-            "image" => pet.Image is not null && !string.IsNullOrWhiteSpace(pet.Image.Base64),
+            "pixel" => pet.Pixel is { Width: >= 4, Height: >= 4 } && (pet.Pixel.Frames.Count > 0 || (pet.Pixel.States is { Count: > 0 } && pet.Pixel.States.Values.Any(v => v.Count > 0))),
+            "svg_paths" => pet.SvgPaths is { ViewBoxWidth: > 0, ViewBoxHeight: > 0 } && (pet.SvgPaths.Frames.Count > 0 || (pet.SvgPaths.States is { Count: > 0 } && pet.SvgPaths.States.Values.Any(v => v.Count > 0))),
+            "image" => pet.Image is not null && (!string.IsNullOrWhiteSpace(pet.Image.Base64) || (pet.Image.StateImages is { Count: > 0 } && pet.Image.StateImages.Values.Any(v => !string.IsNullOrWhiteSpace(v.Base64)))),
             _ => false
         };
 
         return valid ? pet : null;
+    }
+
+    public static string GetLocalizedName(GripPetDefinition pet) =>
+        AppLocalization.IsEnglish
+            ? (string.IsNullOrWhiteSpace(pet.NameEn) ? pet.Name : pet.NameEn)
+            : (string.IsNullOrWhiteSpace(pet.Name) ? pet.NameEn : pet.Name);
+
+    private static bool IsSupportedImageExtension(string ext) =>
+        ext is ".gif" or ".png" or ".jpg" or ".jpeg" or ".bmp";
+
+    private static GripPetImageData ReadImageData(string sourceFilePath)
+    {
+        var ext = Path.GetExtension(sourceFilePath).ToLowerInvariant();
+        var bytes = File.ReadAllBytes(sourceFilePath);
+        if (bytes.Length == 0 || bytes.Length > MaxImportImageBytes)
+            throw new InvalidDataException("Image file must be non-empty and under 4 MB.");
+
+        string mime = ext switch
+        {
+            ".gif" => "image/gif",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".bmp" => "image/bmp",
+            _ => "image/png"
+        };
+
+        return new GripPetImageData
+        {
+            MimeType = mime,
+            Base64 = Convert.ToBase64String(bytes)
+        };
     }
 
     private static string ExtractJsonObject(string raw)
@@ -424,9 +551,22 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                 {
                     CollectPixelFrames(prop.Value, pixel.Frames);
                 }
+                else if (string.Equals(prop.Name, "states", StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.Object)
+                {
+                    pixel.States ??= new Dictionary<string, List<List<string>>>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var stateProp in prop.Value.EnumerateObject())
+                    {
+                        if (stateProp.Value.ValueKind != JsonValueKind.Array) continue;
+                        var list = new List<List<string>>();
+                        CollectPixelFrames(stateProp.Value, list);
+                        if (list.Count > 0)
+                            pixel.States[stateProp.Name.Trim().ToLowerInvariant()] = list;
+                    }
+                }
             }
 
-            if (pixel.Frames.Count == 0) return null;
+            if (pixel.Frames.Count == 0 && (pixel.States is null || pixel.States.Count == 0))
+                return null;
 
             return new GripPetDefinition
             {
@@ -437,7 +577,7 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                 Author = ReadStringProp(root, "author") ?? string.Empty,
                 Description = ReadStringProp(root, "description") ?? string.Empty,
                 Mode = "pixel",
-                Fps = ReadDoubleProp(root, "fps", 4.5),
+                Fps = ReadDoubleProp(root, "fps", 8.0),
                 BouncePx = ReadDoubleProp(root, "bouncePx", 1.2),
                 Pixel = pixel
             };
@@ -488,17 +628,41 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
         int w = pixel.Width;
         if (w < 4) return;
 
-        foreach (var frame in pixel.Frames)
+        NormalizeFrameList(pixel.Frames, w);
+
+        if (pixel.States is not null)
+        {
+            foreach (var list in pixel.States.Values)
+                NormalizeFrameList(list, w);
+
+            if (pixel.Frames.Count == 0)
+            {
+                if (pixel.States.TryGetValue(GripPetStateNames.Idle, out var idle) && idle.Count > 0)
+                    pixel.Frames = idle;
+                else
+                {
+                    var first = pixel.States.Values.FirstOrDefault(v => v.Count > 0);
+                    if (first is not null)
+                        pixel.Frames = first;
+                }
+            }
+        }
+    }
+
+    private static void NormalizeFrameList(List<List<string>>? frames, int width)
+    {
+        if (frames is null) return;
+        foreach (var frame in frames)
         {
             for (int i = 0; i < frame.Count; i++)
             {
                 var row = frame[i] ?? string.Empty;
-                while (row.Length > w && row.EndsWith(".", StringComparison.Ordinal))
+                while (row.Length > width && row.EndsWith(".", StringComparison.Ordinal))
                     row = row.Substring(0, row.Length - 1);
-                if (row.Length > w)
-                    row = row.Substring(0, w);
-                else if (row.Length < w)
-                    row = row.PadRight(w, '.');
+                if (row.Length > width)
+                    row = row.Substring(0, width);
+                else if (row.Length < width)
+                    row = row.PadRight(width, '.');
                 frame[i] = row;
             }
         }
@@ -534,11 +698,6 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
         return fallback;
     }
 
-    public static string GetLocalizedName(GripPetDefinition pet) =>
-        AppLocalization.IsEnglish
-            ? (string.IsNullOrWhiteSpace(pet.NameEn) ? pet.Name : pet.NameEn)
-            : (string.IsNullOrWhiteSpace(pet.Name) ? pet.NameEn : pet.Name);
-
     private string EnsureUniqueCustomId(string rawId)
     {
         var baseId = SanitizeId(rawId);
@@ -566,850 +725,5 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
         }
         var result = sb.ToString().Trim('-', '_');
         return string.IsNullOrEmpty(result) ? "pet-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds() : result;
-    }
-
-    private static List<GripPetDefinition> BuildBuiltInPets()
-    {
-        return
-        [
-            new GripPetDefinition
-            {
-                Id = GripPetDefinition.ClassicDotsId,
-                Name = "经典圆点",
-                NameEn = "Classic Dots",
-                Author = "SoonpySii",
-                Description = "极简六点拖动手柄",
-                Mode = "dots",
-                Fps = 1,
-                BouncePx = 0,
-                IsBuiltIn = true
-            },
-            BuildElecMousePet(),
-            BuildChompBallPet(),
-            BuildPixelCatPet(),
-            BuildArcadeGhostPet(),
-            BuildCyberBotPet(),
-            BuildHappySlimePet()
-        ];
-    }
-
-    private static GripPetDefinition BuildElecMousePet()
-    {
-        var palette = new Dictionary<string, string>
-        {
-            ["K"] = "#232326", // ear tips & eyes
-            ["Y"] = "#FFD400", // bright electric yellow
-            ["D"] = "#F2B705", // warm shadow yellow
-            ["R"] = "#FF3B30", // rosy electric cheeks
-            ["W"] = "#FFFFFF", // eye highlight
-            ["S"] = "#40C4FF", // electric spark cyan
-            ["Z"] = "#FFF176"  // bright lightning glow
-        };
-
-        // Frame 0: Calm resting static pose (shown after 10s idle)
-        List<string> frameRest =
-        [
-            ".KK..........KK.",
-            "..KY........YK..",
-            "..KYY......YYK..",
-            "...YYY....YYY...",
-            "...YYYYYYYYYY...",
-            "..YYYYYYYYYYYY..",
-            "..YYKWYYYYKWYY..",
-            "..YYKKYYYYKKYY..",
-            "..YRYYYYYYYYRY..",
-            "..YRRYYKKYYRRY..",
-            "...YYYYYYYYYY...",
-            "...YYDYYYYDYY...",
-            "....YYYYYYYY....",
-            "....YYDYYDYY....",
-            ".....DD..DD.....",
-            "................"
-        ];
-
-        // Frame 1: Left ear twitch & cheeky glance
-        List<string> frameEarTwitch =
-        [
-            "..KK.........KK.",
-            "...KY.......YK..",
-            "..KYY......YYK..",
-            "...YYY....YYY...",
-            "...YYYYYYYYYY...",
-            "..YYYYYYYYYYYY..",
-            "..YYWKYYYYWKYY..",
-            "..YYKKYYYYKKYY..",
-            "..YRYYYYYYYYRY..",
-            "..YRRYYKKYYRRY..",
-            "...YYYYYYYYYY...",
-            "...YYDYYYYDYY...",
-            "....YYYYYYYY....",
-            "....YYDYYDYY....",
-            ".....DD..DD.....",
-            "................"
-        ];
-
-        // Frame 2: Electric cheek sparks charging
-        List<string> frameSpark1 =
-        [
-            "S.KK........KK.S",
-            "..KY........YK..",
-            "..KYY......YYK..",
-            "...YYY....YYY...",
-            "...YYYYYYYYYY...",
-            "..YYYYYYYYYYYY..",
-            "..YYKWYYYYKWYY..",
-            "..YYKKYYYYKKYY..",
-            ".SYRYYYYYYYYRYS.",
-            "Z.YRRYYKKYYRRY.Z",
-            "...YYYYYYYYYY...",
-            "...YYDYYYYDYY...",
-            "....YYYYYYYY....",
-            "....YYDYYDYY....",
-            ".....DD..DD.....",
-            "................"
-        ];
-
-        // Frame 3: Happy jump + bright lightning burst
-        List<string> frameJump =
-        [
-            "Z.KK........KK.Z",
-            "..KYY......YYK..",
-            "...YYY....YYY...",
-            "...YYYYYYYYYY...",
-            "..YYYYYYYYYYYY..",
-            "..YYKWYYYYKWYY..",
-            "..YYKKYYYYKKYY..",
-            "S.YRYYYYYYYYRY.S",
-            "..YRRYYKKYYRRY..",
-            "...YYYYYYYYYY...",
-            "..YYYDYYYYDYYY..",
-            "....YYYYYYYY....",
-            "....DD....DD....",
-            "................",
-            "................",
-            "................"
-        ];
-
-        // Frame 4: Cute squint blink
-        List<string> frameBlink =
-        [
-            "................",
-            ".KK..........KK.",
-            "..KY........YK..",
-            "..KYY......YYK..",
-            "...YYYYYYYYYY...",
-            "..YYYYYYYYYYYY..",
-            "..YYYYYYYYYYYY..",
-            "..YYKKYYYYKKYY..",
-            "..YRYYYYYYYYRY..",
-            "..YRRYYKKYYRRY..",
-            "...YYYYYYYYYY...",
-            "...YYDYYYYDYY...",
-            "....YYYYYYYY....",
-            "....YYDYYDYY....",
-            ".....DD..DD.....",
-            "................"
-        ];
-
-        return new GripPetDefinition
-        {
-            Id = "elec-mouse",
-            Name = "电电鼠",
-            NameEn = "Spark Mouse",
-            Author = "SoonpySii",
-            Description = "会抖耳朵、蹦跳放电与眨眼的像素小萌鼠",
-            Mode = "pixel",
-            Fps = 4.5,
-            BouncePx = 1.4,
-            IsBuiltIn = true,
-            Pixel = new GripPetPixelData
-            {
-                Width = 16,
-                Height = 16,
-                Palette = palette,
-                Frames = [frameRest, frameEarTwitch, frameSpark1, frameJump, frameSpark1, frameBlink]
-            }
-        };
-    }
-
-    private static GripPetDefinition BuildChompBallPet()
-    {
-        var palette = new Dictionary<string, string>
-        {
-            ["Y"] = "#FFCC00",
-            ["H"] = "#FFE566",
-            ["D"] = "#E6A800",
-            ["K"] = "#1D1D1F",
-            ["O"] = "#FF6B00",
-            ["W"] = "#FFF8E1"
-        };
-
-        // Frame 0: Calm resting half-smile pose (static after 10s idle)
-        List<string> rest =
-        [
-            "................",
-            "....YYYYYY......",
-            "..YYHHHHYYYY....",
-            ".YYHHYYKYYYYY...",
-            ".YYYYYYKYYYYYY..",
-            "YYYYYYYYYYYY....",
-            "YYYYYYYYYY......",
-            "YYYYYYYY........",
-            "YYYYYYYYYY......",
-            "YYYYYYYYYYYY....",
-            ".YYYYYYYYYYYYY..",
-            ".YYYYYYYYYYYYY..",
-            "..YYDDDDYYYY....",
-            "....YYYYYY......",
-            "................",
-            "................"
-        ];
-
-        // Frame 1: Wide open mouth with energy pellet ahead
-        List<string> wideOpen =
-        [
-            "................",
-            "....YYYYYY......",
-            "..YYHHHHYYYY....",
-            ".YYHHYYKYYYYY...",
-            ".YYYYYYKYYYY....",
-            "YYYYYYYYYY......",
-            "YYYYYYYY....OO..",
-            "YYYYYY......OW..",
-            "YYYYYYYY........",
-            "YYYYYYYYYY......",
-            ".YYYYYYYYYYYY...",
-            ".YYYYYYYYYYYYY..",
-            "..YYDDDDYYYY....",
-            "....YYYYYY......",
-            "................",
-            "................"
-        ];
-
-        // Frame 2: Pellet moves closer
-        List<string> chompMid =
-        [
-            "................",
-            "....YYYYYY......",
-            "..YYHHHHYYYY....",
-            ".YYHHYYKYYYYY...",
-            ".YYYYYYKYYYYYY..",
-            "YYYYYYYYYYYY....",
-            "YYYYYYYYY..OO...",
-            "YYYYYYYY...OW...",
-            "YYYYYYYYY.......",
-            "YYYYYYYYYYYY....",
-            ".YYYYYYYYYYYYY..",
-            ".YYYYYYYYYYYYY..",
-            "..YYDDDDYYYY....",
-            "....YYYYYY......",
-            "................",
-            "................"
-        ];
-
-        // Frame 3: Chomp closed + gulp!
-        List<string> closed =
-        [
-            "................",
-            "....YYYYYY......",
-            "..YYHHHHYYYY....",
-            ".YYHHYYKYYYYY...",
-            ".YYYYYYKYYYYYY..",
-            "YYYYYYYYYYYYYY..",
-            "YYYYYYYYYYYYYY..",
-            "YYYYYYYYYYKKKK..",
-            "YYYYYYYYYYYYYY..",
-            "YYYYYYYYYYYYYY..",
-            ".YYYYYYYYYYYYY..",
-            ".YYYYYYYYYYYY...",
-            "..YYDDDDYYYY....",
-            "....YYYYYY......",
-            "................",
-            "................"
-        ];
-
-        // Frame 4: Happy bounce with mini celebratory sparkle
-        List<string> happyGulp =
-        [
-            "............O...",
-            "....YYYYYY......",
-            "..YYHHHHYYYY.W..",
-            ".YYHHYYKKYYYY...",
-            ".YYYYYYYYYYYYY..",
-            "YYYYYYYYYYYYYY..",
-            "YYYYYYYYYYYYYY..",
-            "YYYYYYYYYYKKKK..",
-            "YYYYYYYYYYYYYY..",
-            "YYYYYYYYYYYYYY..",
-            ".YYYYYYYYYYYYY..",
-            "..YYDDDDYYYY....",
-            "....YYYYYY......",
-            "................",
-            "................",
-            "................"
-        ];
-
-        return new GripPetDefinition
-        {
-            Id = "chomp-ball",
-            Name = "吃豆小子",
-            NameEn = "Chomp Ball",
-            Author = "SoonpySii",
-            Description = "循环张嘴吃豆并开心蹦跳的街机小黄球",
-            Mode = "pixel",
-            Fps = 5.5,
-            BouncePx = 1.0,
-            IsBuiltIn = true,
-            Pixel = new GripPetPixelData
-            {
-                Width = 16,
-                Height = 16,
-                Palette = palette,
-                Frames = [rest, wideOpen, chompMid, closed, happyGulp, chompMid]
-            }
-        };
-    }
-
-    private static GripPetDefinition BuildPixelCatPet()
-    {
-        var palette = new Dictionary<string, string>
-        {
-            ["O"] = "#FF9F43",
-            ["D"] = "#E67E22",
-            ["C"] = "#FFF3D6",
-            ["P"] = "#FF7675",
-            ["K"] = "#232326",
-            ["W"] = "#FFFFFF",
-            ["H"] = "#FF4D6D"
-        };
-
-        // Frame 0: Calm resting cat pose
-        List<string> catRest =
-        [
-            "..OO........OO..",
-            "..OPO......OPO..",
-            "..OOODDDDDDOOO..",
-            "..OOOOOOOOOOOO..",
-            ".OOODDOOOODDOOO.",
-            ".OOKWOOOOOOKWOO.",
-            ".OOKKOOOOOOKKOO.",
-            ".OOOOOOCCOOOOOO.",
-            ".OOOOOCPPCOOOOO.",
-            "..OOOOCCCCOOOO..",
-            "...OOOOOOOOOO...",
-            "..OCCCCCCCCCCO.O",
-            "..OCCCCCCCCCCO.O",
-            "...OOOOOOOOOO.OO",
-            "....OO....OO....",
-            "................"
-        ];
-
-        // Frame 1: Tail wag up
-        List<string> catTailUp =
-        [
-            "..OO........OO..",
-            "..OPO......OPO..",
-            "..OOODDDDDDOOO..",
-            "..OOOOOOOOOOOO..",
-            ".OOODDOOOODDOOO.",
-            ".OOKWOOOOOOKWOO.",
-            ".OOKKOOOOOOKKOO.",
-            ".OOOOOOCCOOOOOO.",
-            ".OOOOOCPPCOOOOO.",
-            "..OOOOCCCCOOOO.O",
-            "...OOOOOOOOOO..O",
-            "..OCCCCCCCCCCO.O",
-            "..OCCCCCCCCCCOO.",
-            "...OOOOOOOOOO...",
-            "....OO....OO....",
-            "................"
-        ];
-
-        // Frame 2: Paw wave hello!
-        List<string> catWave =
-        [
-            "..OO........OO..",
-            "..OPO......OPO..",
-            "..OOODDDDDDOOO..",
-            "..OOOOOOOOOOOO..",
-            ".OOODDOOOODDOOO.",
-            ".OOKWOOOOOOKWOO.",
-            ".OOKKOOOOOOKKOO.",
-            ".OOOOOOCCOOOOOO.",
-            ".OOOOOCPPCOOOOO.",
-            "CCOOOOCCCCOOOO..",
-            "CC.OOOOOOOOOO..O",
-            "..OCCCCCCCCCCO.O",
-            "..OCCCCCCCCCCOO.",
-            "...OOOOOOOOOO...",
-            "........OO......",
-            "................"
-        ];
-
-        // Frame 3: Happy purr with floating heart
-        List<string> catHeart =
-        [
-            "..OO..H.H...OO..",
-            "..OPO.HHH..OPO..",
-            "..OOOD.H.DDOOO..",
-            "..OOOOOOOOOOOO..",
-            ".OOODDOOOODDOOO.",
-            ".OOOOOOOOOOOOOO.",
-            ".OOKKOOOOOOKKOO.",
-            ".OOOOOOCCOOOOOO.",
-            ".OOOOOCPPCOOOOO.",
-            "..OOOOCCCCOOOO..",
-            "...OOOOOOOOOO..O",
-            "..OCCCCCCCCCCO.O",
-            "..OCCCCCCCCCCO.O",
-            "...OOOOOOOOOO.OO",
-            "....OO....OO....",
-            "................"
-        ];
-
-        // Frame 4: Gentle blink
-        List<string> catBlink =
-        [
-            "..OO........OO..",
-            "..OPO......OPO..",
-            "..OOODDDDDDOOO..",
-            "..OOOOOOOOOOOO..",
-            ".OOODDOOOODDOOO.",
-            ".OOOOOOOOOOOOOO.",
-            ".OOKKOOOOOOKKOO.",
-            ".OOOOOOCCOOOOOO.",
-            ".OOOOOCPPCOOOOO.",
-            "..OOOOCCCCOOOO..",
-            "...OOOOOOOOOO...",
-            "..OCCCCCCCCCCO.O",
-            "..OCCCCCCCCCCO.O",
-            "...OOOOOOOOOO.OO",
-            "....OO....OO....",
-            "................"
-        ];
-
-        return new GripPetDefinition
-        {
-            Id = "pixel-cat",
-            Name = "像素橘猫",
-            NameEn = "Pixel Tabby",
-            Author = "SoonpySii",
-            Description = "摇尾巴、招手、冒爱心与眨眼的温暖小橘猫",
-            Mode = "pixel",
-            Fps = 4.0,
-            BouncePx = 1.0,
-            IsBuiltIn = true,
-            Pixel = new GripPetPixelData
-            {
-                Width = 16,
-                Height = 16,
-                Palette = palette,
-                Frames = [catRest, catTailUp, catWave, catHeart, catTailUp, catBlink]
-            }
-        };
-    }
-
-    private static GripPetDefinition BuildArcadeGhostPet()
-    {
-        var palette = new Dictionary<string, string>
-        {
-            ["B"] = "#29B6F6",
-            ["L"] = "#81D4FA",
-            ["W"] = "#FFFFFF",
-            ["K"] = "#1A237E",
-            ["P"] = "#FF80AB"
-        };
-
-        // Frame 0: Calm resting front gaze
-        List<string> ghostRest =
-        [
-            "....BBBBBB......",
-            "..BBLLLLBBBB....",
-            ".BBLLBBBBBBBB...",
-            ".BBBBBBBBBBBB...",
-            "BBBWWBBBBWWBBB..",
-            "BBBWWBBBBWWBBB..",
-            "BBBKWBBBBKWBBB..",
-            "BBBWWBBBBWWBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBB.BBBBBB.BBB..",
-            "BB...BBBB...BB..",
-            "................",
-            "................"
-        ];
-
-        // Frame 1: Glance left + wave A
-        List<string> ghostLeft =
-        [
-            "....BBBBBB......",
-            "..BBLLLLBBBB....",
-            ".BBLLBBBBBBBB...",
-            ".BBBBBBBBBBBB...",
-            "BBBWWBBBBWWBBB..",
-            "BBKWWBBBKWWBBB..",
-            "BBKWWBBBKWWBBB..",
-            "BBBWWBBBBWWBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBB.BBBB.BBBB..",
-            ".BB...BB...BB...",
-            "................",
-            "................"
-        ];
-
-        // Frame 2: Glance right + wave B
-        List<string> ghostRight =
-        [
-            "....BBBBBB......",
-            "..BBLLLLBBBB....",
-            ".BBLLBBBBBBBB...",
-            ".BBBBBBBBBBBB...",
-            "BBBWWBBBBWWBBB..",
-            "BBBWWKBBBWWKBB..",
-            "BBBWWKBBBWWKBB..",
-            "BBBWWBBBBWWBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBB.BBBBBB.BBB..",
-            "BB...BBBB...BB..",
-            "................",
-            "................"
-        ];
-
-        // Frame 3: Look up + float slightly higher
-        List<string> ghostUp =
-        [
-            "..BBLLLLBBBB....",
-            ".BBLLBBBBBBBB...",
-            ".BBBBBBBBBBBB...",
-            "BBBKWBBBBKWBBB..",
-            "BBBWWBBBBWWBBB..",
-            "BBBWWBBBBWWBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBB.BBBB.BBBB..",
-            ".BB...BB...BB...",
-            "................",
-            "................",
-            "................"
-        ];
-
-        // Frame 4: Happy blushing smile
-        List<string> ghostHappy =
-        [
-            "....BBBBBB......",
-            "..BBLLLLBBBB....",
-            ".BBLLBBBBBBBB...",
-            ".BBBBBBBBBBBB...",
-            "BBBBBBBBBBBBBB..",
-            "BBKKKBBBBKKKBB..",
-            "BBK.KBBBBK.KBB..",
-            "BPBBBBBBBBBBPB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBBBBBBBBBBBBB..",
-            "BBB.BBBBBB.BBB..",
-            "BB...BBBB...BB..",
-            "................",
-            "................"
-        ];
-
-        return new GripPetDefinition
-        {
-            Id = "arcade-ghost",
-            Name = "小幽灵",
-            NameEn = "Arcade Ghost",
-            Author = "SoonpySii",
-            Description = "四处张望、飘浮与开心脸红的像素小幽灵",
-            Mode = "pixel",
-            Fps = 4.5,
-            BouncePx = 1.6,
-            IsBuiltIn = true,
-            Pixel = new GripPetPixelData
-            {
-                Width = 16,
-                Height = 16,
-                Palette = palette,
-                Frames = [ghostRest, ghostLeft, ghostUp, ghostRight, ghostHappy, ghostLeft]
-            }
-        };
-    }
-
-    private static GripPetDefinition BuildCyberBotPet()
-    {
-        var palette = new Dictionary<string, string>
-        {
-            ["S"] = "#90A4AE", // metallic silver
-            ["L"] = "#CFD8DC", // highlight silver
-            ["D"] = "#546E7A", // dark steel
-            ["K"] = "#1C2430", // visor screen
-            ["C"] = "#00E5FF", // cyan LED eyes
-            ["O"] = "#FF6B00", // antenna beacon
-            ["H"] = "#FF4D6D"  // heart display
-        };
-
-        List<string> botRest =
-        [
-            ".......OO.......",
-            ".......DD.......",
-            "...LLLLLLLLLL...",
-            "..LSSSSSSSSSSL..",
-            "..SDKKKKKKKKDS..",
-            "..SDKCCKKCCKDS..",
-            "..SDKCCKKCCKDS..",
-            "..SDKKKKKKKKDS..",
-            "..LSSSSSSSSSSL..",
-            "....DDDDDDDD....",
-            "...LSSSSSSSSSL..",
-            "..DSSLLLLLLSSD..",
-            "..DSSLLLLLLSSD..",
-            "....DD....DD....",
-            "....DD....DD....",
-            "................"
-        ];
-
-        List<string> botScan =
-        [
-            ".......CC.......",
-            ".......DD.......",
-            "...LLLLLLLLLL...",
-            "..LSSSSSSSSSSL..",
-            "..SDKKKKKKKKDS..",
-            "..SDKKCCKKCCDS..",
-            "..SDKKCCKKCCDS..",
-            "..SDKKKKKKKKDS..",
-            "..LSSSSSSSSSSL..",
-            "....DDDDDDDD....",
-            "...LSSSSSSSSSL..",
-            "..DSSLLLLLLSSD..",
-            "..DSSLLLLLLSSD..",
-            "....DD....DD....",
-            "....DD....DD....",
-            "................"
-        ];
-
-        List<string> botHappy =
-        [
-            "......OOOO......",
-            ".......DD.......",
-            "...LLLLLLLLLL...",
-            "..LSSSSSSSSSSL..",
-            "..SDKKKKKKKKDS..",
-            "..SDKC.KKC.KDS..",
-            "..SDC.CKC.CKDS..",
-            "..SDKKKKKKKKDS..",
-            "..LSSSSSSSSSSL..",
-            "....DDDDDDDD....",
-            "..DLSSSSSSSSSLD.",
-            "..DSSLLLLLLSSD..",
-            "....SSLLLLSS....",
-            "....DD....DD....",
-            "................",
-            "................"
-        ];
-
-        List<string> botHeart =
-        [
-            ".......HH.......",
-            ".......DD.......",
-            "...LLLLLLLLLL...",
-            "..LSSSSSSSSSSL..",
-            "..SDKKKKKKKKDS..",
-            "..SDKKHKKHKKDS..",
-            "..SDKKHHHHKKDS..",
-            "..SDKKKHHKKKDS..",
-            "..LSSSSSSSSSSL..",
-            "....DDDDDDDD....",
-            "...LSSSSSSSSSL..",
-            "..DSSLLLLLLSSD..",
-            "..DSSLLLLLLSSD..",
-            "....DD....DD....",
-            "....DD....DD....",
-            "................"
-        ];
-
-        List<string> botBlink =
-        [
-            ".......OO.......",
-            ".......DD.......",
-            "...LLLLLLLLLL...",
-            "..LSSSSSSSSSSL..",
-            "..SDKKKKKKKKDS..",
-            "..SDKKKKKKKKDS..",
-            "..SDKCCKKCCKDS..",
-            "..SDKKKKKKKKDS..",
-            "..LSSSSSSSSSSL..",
-            "....DDDDDDDD....",
-            "...LSSSSSSSSSL..",
-            "..DSSLLLLLLSSD..",
-            "..DSSLLLLLLSSD..",
-            "....DD....DD....",
-            "....DD....DD....",
-            "................"
-        ];
-
-        return new GripPetDefinition
-        {
-            Id = "cyber-bot",
-            Name = "像素小机甲",
-            NameEn = "Mini Bot",
-            Author = "SoonpySii",
-            Description = "天线闪烁、屏幕扫描并会比心的小机器人",
-            Mode = "pixel",
-            Fps = 4.0,
-            BouncePx = 1.0,
-            IsBuiltIn = true,
-            Pixel = new GripPetPixelData
-            {
-                Width = 16,
-                Height = 16,
-                Palette = palette,
-                Frames = [botRest, botScan, botHappy, botHeart, botBlink, botRest]
-            }
-        };
-    }
-
-    private static GripPetDefinition BuildHappySlimePet()
-    {
-        var palette = new Dictionary<string, string>
-        {
-            ["B"] = "#38BDF8", // jelly sky blue
-            ["L"] = "#BAE6FD", // glossy shine
-            ["D"] = "#0284C7", // deep outline/shadow
-            ["K"] = "#0F172A", // cute eyes
-            ["P"] = "#FB7185", // rosy blush
-            ["S"] = "#FDE047"  // sparkle star
-        };
-
-        List<string> slimeRest =
-        [
-            "................",
-            "................",
-            "................",
-            "......BBBB......",
-            "....BBLLBBBB....",
-            "...BBLBBBBBBB...",
-            "..BBBBBBBBBBBB..",
-            "..BBBKBBBBKBBB..",
-            ".BBBBKBBBBKBBBB.",
-            ".BBPBBBBBBBBPBB.",
-            ".BBBBBBBBBBBBBB.",
-            ".BBDDDDDDDDDDBB.",
-            "..DDDDDDDDDDDD..",
-            "................",
-            "................",
-            "................"
-        ];
-
-        List<string> slimeSquish =
-        [
-            "................",
-            "................",
-            "................",
-            "................",
-            "................",
-            ".....BBBBBB.....",
-            "...BBLLBBBBBB...",
-            "..BBBBBBBBBBBB..",
-            ".BBBKBBBBBBKBBB.",
-            "BBBPBBBBBBBBPBBB",
-            "BBBBBBBBBBBBBBBB",
-            "BBBDDDDDDDDDDBBB",
-            ".DDDDDDDDDDDDDD.",
-            "................",
-            "................",
-            "................"
-        ];
-
-        List<string> slimeHop =
-        [
-            "......BBBB......",
-            "....BBLLBBBB....",
-            "...BBLBBBBBBB...",
-            "..BBBBBBBBBBBB..",
-            "..BBBKBBBBKBBB..",
-            "..BBBKBBBBKBBB..",
-            "..BPBBBBBBBBPB..",
-            "..BBBBBBBBBBBB..",
-            "...BBDDDDDDBB...",
-            "....DDDDDDDD....",
-            "................",
-            "................",
-            "................",
-            "................",
-            "................",
-            "................"
-        ];
-
-        List<string> slimeSparkle =
-        [
-            ".............S..",
-            "................",
-            ".S....BBBB......",
-            "....BBLLBBBB....",
-            "...BBLBBBBBBB...",
-            "..BBBBBBBBBBBB..",
-            "..BBKKBBBBKKBB..",
-            ".BBBBBBBBBBBBBB.",
-            ".BBPBBBBBBBBPBB.",
-            ".BBBBBBBBBBBBBB.",
-            ".BBDDDDDDDDDDBB.",
-            "..DDDDDDDDDDDD..",
-            "................",
-            "................",
-            "................",
-            "................"
-        ];
-
-        List<string> slimeBlink =
-        [
-            "................",
-            "................",
-            "................",
-            "......BBBB......",
-            "....BBLLBBBB....",
-            "...BBLBBBBBBB...",
-            "..BBBBBBBBBBBB..",
-            "..BBBBBBBBBBBB..",
-            ".BBBKKBBBBKKBBB.",
-            ".BBPBBBBBBBBPBB.",
-            ".BBBBBBBBBBBBBB.",
-            ".BBDDDDDDDDDDBB.",
-            "..DDDDDDDDDDDD..",
-            "................",
-            "................",
-            "................"
-        ];
-
-        return new GripPetDefinition
-        {
-            Id = "happy-slime",
-            Name = "果冻史莱姆",
-            NameEn = "Jelly Slime",
-            Author = "SoonpySii",
-            Description = "Q弹压扁、跳起并闪烁星光的水蓝史莱姆",
-            Mode = "pixel",
-            Fps = 5.0,
-            BouncePx = 1.2,
-            IsBuiltIn = true,
-            Pixel = new GripPetPixelData
-            {
-                Width = 16,
-                Height = 16,
-                Palette = palette,
-                Frames = [slimeRest, slimeSquish, slimeHop, slimeSparkle, slimeSquish, slimeBlink]
-            }
-        };
     }
 }

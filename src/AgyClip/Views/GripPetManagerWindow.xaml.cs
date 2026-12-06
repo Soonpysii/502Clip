@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using AgyClip.Models;
 using AgyClip.Services;
 using AgyClip.Views.Controls;
@@ -14,24 +15,34 @@ using Cursors = System.Windows.Input.Cursors;
 namespace AgyClip.Views;
 
 /// <summary>
-/// Dedicated visual Pet Manager allowing users to browse live-animated built-in &amp; custom pets,
-/// drag-and-drop or pick GIF/PNG/JPG images with clear guidance, open seeded reference assets,
-/// or copy an AI creation prompt for the standalone .502pet format.
+/// Redesigned visual Pet Manager featuring a clean gallery, live 72x72 multi-state preview stage
+/// (Idle / React / Drag / Sleep), per-state custom GIF/PNG binding, drag-and-drop import,
+/// and instant visual confirmation when copying the AI creation prompt.
 /// </summary>
 public partial class GripPetManagerWindow : Window
 {
     private static readonly SolidColorBrush ActiveBorderBrush = Freeze(Color.FromRgb(255, 107, 0));
-    private static readonly SolidColorBrush ActiveBgBrush = Freeze(Color.FromRgb(255, 248, 242));
-    private static readonly SolidColorBrush IdleBorderBrush = Freeze(Color.FromRgb(229, 229, 234));
-    private static readonly SolidColorBrush IdleBgBrush = Freeze(Color.FromRgb(250, 250, 252));
-    private static readonly SolidColorBrush HoverBgBrush = Freeze(Color.FromRgb(242, 244, 248));
-    private static readonly SolidColorBrush MutedFgBrush = Freeze(Color.FromRgb(110, 110, 115));
+    private static readonly SolidColorBrush ActiveBgBrush = Freeze(Color.FromRgb(255, 247, 240));
+    private static readonly SolidColorBrush IdleBorderBrush = Freeze(Color.FromRgb(229, 231, 235));
+    private static readonly SolidColorBrush IdleBgBrush = Freeze(Color.FromRgb(250, 251, 252));
+    private static readonly SolidColorBrush HoverBgBrush = Freeze(Color.FromRgb(243, 244, 248));
+    private static readonly SolidColorBrush MutedFgBrush = Freeze(Color.FromRgb(107, 114, 128));
     private static readonly SolidColorBrush PrimaryFgBrush = Freeze(Color.FromRgb(29, 29, 31));
     private static readonly SolidColorBrush DangerFgBrush = Freeze(Color.FromRgb(220, 38, 38));
+    private static readonly SolidColorBrush SuccessBgBrush = Freeze(Color.FromRgb(236, 253, 245));
+    private static readonly SolidColorBrush SuccessBorderBrush = Freeze(Color.FromRgb(52, 211, 153));
+    private static readonly SolidColorBrush SuccessFgBrush = Freeze(Color.FromRgb(4, 120, 87));
+    private static readonly SolidColorBrush DropHighlightBorderBrush = Freeze(Color.FromRgb(255, 107, 0));
+    private static readonly SolidColorBrush DropHighlightBgBrush = Freeze(Color.FromRgb(255, 249, 244));
 
     private readonly IGripPetCatalogService _catalog;
     private readonly IAppSettingsStore _settingsStore;
     private readonly Action<string>? _onPetSelected;
+    private readonly DispatcherTimer _toastTimer;
+    private readonly DispatcherTimer _copyBtnResetTimer;
+
+    private GripPetDefinition? _activePet;
+    private GripPetState _selectedPreviewState = GripPetState.Idle;
 
     public bool Changed { get; private set; }
 
@@ -45,6 +56,22 @@ public partial class GripPetManagerWindow : Window
         _settingsStore = settingsStore;
         _onPetSelected = onPetSelected;
 
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.2) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            ToastBanner.Visibility = Visibility.Collapsed;
+        };
+
+        _copyBtnResetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.2) };
+        _copyBtnResetTimer.Tick += (_, _) => ResetCopyAiPromptButtonVisual();
+
+        Closed += (_, _) =>
+        {
+            _toastTimer.Stop();
+            _copyBtnResetTimer.Stop();
+        };
+
         if (_catalog is GripPetCatalogService concrete)
             concrete.EnsureReferenceAssetsExported();
 
@@ -55,7 +82,10 @@ public partial class GripPetManagerWindow : Window
     {
         _catalog.ReloadCustomPets();
         var pets = _catalog.GetAllPets();
-        var activeId = _catalog.GetActivePet(_settingsStore.Current.GripPetId).Id;
+        _activePet = _catalog.GetActivePet(_settingsStore.Current.GripPetId);
+        var activeId = _activePet.Id;
+
+        GalleryCountText.Text = AppLocalization.F("Str_PetMgrCountFmt", pets.Count);
 
         PetGalleryPanel.Children.Clear();
         foreach (var pet in pets)
@@ -63,16 +93,83 @@ public partial class GripPetManagerWindow : Window
             bool isActive = string.Equals(pet.Id, activeId, StringComparison.OrdinalIgnoreCase);
             PetGalleryPanel.Children.Add(BuildPetCard(pet, isActive));
         }
+
+        RefreshStageInspector();
+    }
+
+    private void RefreshStageInspector()
+    {
+        var pet = _activePet;
+        if (pet is null) return;
+
+        StagePreview.Pet = pet;
+        StagePreview.PreviewState = _selectedPreviewState;
+        StageNameText.Text = GripPetCatalogService.GetLocalizedName(pet);
+        StageDescText.Text = string.IsNullOrWhiteSpace(pet.Description)
+            ? AppLocalization.T("Str_PetMgrNoDesc")
+            : pet.Description;
+
+        int stateCount = pet.GetDefinedStateCount();
+        StageSpecText.Text = stateCount > 1
+            ? AppLocalization.F("Str_PetMgrSpecMultiFmt", pet.GetResolutionLabel(), stateCount)
+            : pet.GetResolutionLabel();
+
+        bool canBindState = !pet.IsBuiltIn && !string.Equals(pet.Mode, "dots", StringComparison.OrdinalIgnoreCase);
+        BindStateImageBtn.Visibility = canBindState ? Visibility.Visible : Visibility.Collapsed;
+
+        UpdateStatePillButtons();
+    }
+
+    private void UpdateStatePillButtons()
+    {
+        ApplyStatePillStyle(StateBtnIdle, _selectedPreviewState == GripPetState.Idle);
+        ApplyStatePillStyle(StateBtnReact, _selectedPreviewState == GripPetState.React);
+        ApplyStatePillStyle(StateBtnDrag, _selectedPreviewState == GripPetState.Drag);
+        ApplyStatePillStyle(StateBtnSleep, _selectedPreviewState == GripPetState.Sleep);
+
+        StageStateHintText.Text = _selectedPreviewState switch
+        {
+            GripPetState.React => AppLocalization.T("Str_PetStateHintReact"),
+            GripPetState.Drag => AppLocalization.T("Str_PetStateHintDrag"),
+            GripPetState.Sleep => AppLocalization.T("Str_PetStateHintSleep"),
+            _ => AppLocalization.T("Str_PetStateHintIdle")
+        };
+    }
+
+    private static void ApplyStatePillStyle(System.Windows.Controls.Button btn, bool active)
+    {
+        btn.Cursor = Cursors.Hand;
+        btn.FontSize = 11.5;
+        btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+        btn.Background = active ? ActiveBgBrush : IdleBgBrush;
+        btn.Foreground = active ? ActiveBorderBrush : MutedFgBrush;
+        btn.BorderBrush = active ? ActiveBorderBrush : IdleBorderBrush;
+        btn.BorderThickness = new Thickness(active ? 1.4 : 1.0);
+        btn.Padding = new Thickness(0);
+
+        var tpl = new ControlTemplate(typeof(System.Windows.Controls.Button));
+        var bdFactory = new FrameworkElementFactory(typeof(Border));
+        bdFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+        bdFactory.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        bdFactory.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        bdFactory.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding("BorderThickness") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+
+        var cpFactory = new FrameworkElementFactory(typeof(ContentPresenter));
+        cpFactory.SetValue(ContentPresenter.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Center);
+        cpFactory.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+        bdFactory.AppendChild(cpFactory);
+        tpl.VisualTree = bdFactory;
+        btn.Template = tpl;
     }
 
     private Border BuildPetCard(GripPetDefinition pet, bool isActive)
     {
         var card = new Border
         {
-            Width = 108,
-            Height = 98,
-            Margin = new Thickness(0, 0, 8, 8),
-            Padding = new Thickness(6, 8, 6, 6),
+            Width = 104,
+            Height = 106,
+            Margin = new Thickness(0, 0, 10, 10),
+            Padding = new Thickness(6, 8, 6, 7),
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(isActive ? 1.8 : 1.0),
             BorderBrush = isActive ? ActiveBorderBrush : IdleBorderBrush,
@@ -81,16 +178,17 @@ public partial class GripPetManagerWindow : Window
         };
 
         var grid = new Grid();
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(46) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(50) });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var preview = new GripPetControl
         {
             Pet = pet,
-            PetSize = 38,
+            PetSize = 42,
             IsHorizontalGrip = false,
             AlwaysAnimate = true,
+            PreviewState = GripPetState.Idle,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -125,6 +223,7 @@ public partial class GripPetManagerWindow : Window
                         Changed = true;
                         RefreshGallery();
                     }
+                    ShowToast(AppLocalization.T("Str_PetMgrDeletedToast"));
                 }
             };
             Grid.SetRow(delBtn, 0);
@@ -139,16 +238,18 @@ public partial class GripPetManagerWindow : Window
             Foreground = PrimaryFgBrush,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 3, 0, 1)
+            Margin = new Thickness(0, 4, 0, 2)
         };
         Grid.SetRow(nameText, 1);
         grid.Children.Add(nameText);
 
+        string badgeLabel = isActive
+            ? AppLocalization.T("Str_PetMgrBadgeActive")
+            : (pet.IsBuiltIn ? pet.GetResolutionLabel() : AppLocalization.T("Str_PetMgrBadgeCustom"));
+
         var badgeText = new TextBlock
         {
-            Text = isActive
-                ? AppLocalization.T("Str_PetMgrBadgeActive")
-                : AppLocalization.T(pet.IsBuiltIn ? "Str_PetMgrBadgeBuiltIn" : "Str_PetMgrBadgeCustom"),
+            Text = badgeLabel,
             FontSize = 10,
             FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal,
             Foreground = isActive ? ActiveBorderBrush : MutedFgBrush,
@@ -158,14 +259,8 @@ public partial class GripPetManagerWindow : Window
         grid.Children.Add(badgeText);
 
         card.Child = grid;
-        card.MouseEnter += (_, _) =>
-        {
-            if (!isActive) card.Background = HoverBgBrush;
-        };
-        card.MouseLeave += (_, _) =>
-        {
-            if (!isActive) card.Background = IdleBgBrush;
-        };
+        card.MouseEnter += (_, _) => { if (!isActive) card.Background = HoverBgBrush; };
+        card.MouseLeave += (_, _) => { if (!isActive) card.Background = IdleBgBrush; };
         card.MouseLeftButtonUp += (_, _) => ActivatePet(pet.Id);
         return card;
     }
@@ -176,8 +271,47 @@ public partial class GripPetManagerWindow : Window
         Changed = true;
         _onPetSelected?.Invoke(petId);
         var active = _catalog.GetActivePet(petId);
-        StatusText.Text = AppLocalization.F("Str_ToastPetSwitched", GripPetCatalogService.GetLocalizedName(active));
+        ShowToast(AppLocalization.F("Str_ToastPetSwitched", GripPetCatalogService.GetLocalizedName(active)));
         RefreshGallery();
+    }
+
+    private void StatePreview_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button { Tag: string tag } && GripPetStateNames.TryParse(tag, out var st))
+        {
+            _selectedPreviewState = st;
+            StagePreview.PreviewState = st;
+            UpdateStatePillButtons();
+        }
+    }
+
+    private void BindStateImage_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activePet is null || _activePet.IsBuiltIn) return;
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = AppLocalization.T("Str_BtnBindStateImage"),
+            Filter = AppLocalization.T("Str_PetImageImportFilter")
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        try
+        {
+            _catalog.SetCustomPetStateImage(_activePet.Id, _selectedPreviewState, dlg.FileName);
+            Changed = true;
+            _onPetSelected?.Invoke(_activePet.Id);
+            RefreshGallery();
+            ShowToast(AppLocalization.T("Str_PetMgrStateBoundToast"));
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(
+                this,
+                AppLocalization.F("Str_MsgPetImportFailed", ex.Message),
+                AppLocalization.T("Str_ErrorTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
     }
 
     private void ImportImagePet_Click(object sender, RoutedEventArgs e)
@@ -208,7 +342,7 @@ public partial class GripPetManagerWindow : Window
         {
             var imported = _catalog.ImportFromFile(filePath);
             ActivatePet(imported.Id);
-            StatusText.Text = AppLocalization.F("Str_MsgPetImportSuccess", GripPetCatalogService.GetLocalizedName(imported));
+            ShowToast(AppLocalization.F("Str_MsgPetImportSuccess", GripPetCatalogService.GetLocalizedName(imported)));
         }
         catch (Exception ex)
         {
@@ -231,29 +365,93 @@ public partial class GripPetManagerWindow : Window
 
     private void CopyAiPrompt_Click(object sender, RoutedEventArgs e)
     {
-        try
+        var prompt = GripPetCatalogService.BuildAiPromptTemplate();
+        bool copied = TryWriteClipboardWithRetry(prompt);
+        if (copied)
         {
-            System.Windows.Clipboard.SetText(GripPetCatalogService.BuildAiPromptTemplate());
-            StatusText.Text = AppLocalization.T("Str_PetMgrAiPromptCopied");
+            CopyAiPromptBtn.Content = AppLocalization.T("Str_BtnCopyPetSkillDone");
+            CopyAiPromptBtn.Background = SuccessBgBrush;
+            CopyAiPromptBtn.BorderBrush = SuccessBorderBrush;
+            CopyAiPromptBtn.Foreground = SuccessFgBrush;
+            _copyBtnResetTimer.Stop();
+            _copyBtnResetTimer.Start();
+
+            ShowToast(AppLocalization.T("Str_PetMgrAiPromptCopied"));
         }
-        catch { }
+        else
+        {
+            System.Windows.MessageBox.Show(
+                this,
+                AppLocalization.T("Str_PetMgrAiPromptCopyFailed"),
+                AppLocalization.T("Str_ErrorTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
+
+    private static bool TryWriteClipboardWithRetry(string text)
+    {
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                System.Windows.Clipboard.SetDataObject(text, true);
+                return true;
+            }
+            catch
+            {
+                System.Threading.Thread.Sleep(45);
+            }
+        }
+        return false;
+    }
+
+    private void ResetCopyAiPromptButtonVisual()
+    {
+        _copyBtnResetTimer.Stop();
+        CopyAiPromptBtn.SetResourceReference(ContentProperty, "Str_BtnCopyPetSkill");
+        CopyAiPromptBtn.ClearValue(BackgroundProperty);
+        CopyAiPromptBtn.ClearValue(BorderBrushProperty);
+        CopyAiPromptBtn.ClearValue(ForegroundProperty);
+    }
+
+    private void ShowToast(string message)
+    {
+        ToastText.Text = "✓  " + message;
+        ToastBanner.Visibility = Visibility.Visible;
+        _toastTimer.Stop();
+        _toastTimer.Start();
     }
 
     private void Window_DragOver(object sender, System.Windows.DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)
-            ? System.Windows.DragDropEffects.Copy
-            : System.Windows.DragDropEffects.None;
+        bool canDrop = e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop);
+        e.Effects = canDrop ? System.Windows.DragDropEffects.Copy : System.Windows.DragDropEffects.None;
+        if (canDrop)
+        {
+            DropBarBorder.BorderBrush = DropHighlightBorderBrush;
+            DropBarBorder.Background = DropHighlightBgBrush;
+        }
         e.Handled = true;
+    }
+
+    private void Window_DragLeave(object sender, System.Windows.DragEventArgs e)
+    {
+        ResetDropBarVisual();
     }
 
     private void Window_Drop(object sender, System.Windows.DragEventArgs e)
     {
+        ResetDropBarVisual();
         if (!e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) return;
         if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files && files.Length > 0)
-        {
             TryImportPath(files[0]);
-        }
+    }
+
+    private void ResetDropBarVisual()
+    {
+        DropBarBorder.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+        DropBarBorder.Background = Brushes.White;
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

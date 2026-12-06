@@ -448,15 +448,6 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void OpenPetsDir_Click(object sender, RoutedEventArgs e)
-    {
-        if (_gripPetCatalog is null) return;
-        if (_gripPetCatalog is GripPetCatalogService concrete)
-            concrete.EnsureReferenceAssetsExported();
-        Directory.CreateDirectory(_gripPetCatalog.PetsDirectory);
-        Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"\"{_gripPetCatalog.PetsDirectory}\"", UseShellExecute = true });
-    }
-
     public sealed class AppMappingRow
     {
         public string AppKey { get; set; } = string.Empty;

@@ -3,9 +3,9 @@ name: 502clip-pet-designer
 description: Design and generate standalone ".502pet" animated or static DIY desktop pet icons for 502Clip's floating drag-grip handle (horizontal & vertical strips). Use when the user asks to create, draw, customize, convert, or animate a cartoon desktop pet (e.g., electric mouse, chomper, cat, shiba, robot, astronaut, ghost, emoji mascot) for 502Clip.
 ---
 
-# 502Clip Drag-Grip Pet Designer (`.502pet` v1)
+# 502Clip Drag-Grip Pet Designer (`.502pet` v2, backward-compatible with v1)
 
-This skill teaches AI assistants how to design, animate, validate, and install standalone **`.502pet`** files for **502Clip** (`v1.2.0+`).
+This skill teaches AI assistants how to design, animate, validate, and install standalone **`.502pet`** files for **502Clip** (`v1.3.0+` supports `32×32` HiDPI pixel grids and 4-state animations: `idle`, `react`, `drag`, `sleep`; still 100% compatible with v1 `16×16` single-loop files).
 
 ---
 

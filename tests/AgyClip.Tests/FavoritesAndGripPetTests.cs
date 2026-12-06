@@ -114,22 +114,31 @@ public sealed class FavoritesAndGripPetTests : IDisposable
 
         foreach (var pet in pets.Where(p => p.Mode == "pixel"))
         {
+            Assert.Equal(GripPetDefinition.CurrentSchemaVersion, pet.SchemaVersion);
             Assert.NotNull(pet.Pixel);
-            Assert.NotEmpty(pet.Pixel!.Frames);
+            Assert.Equal(32, pet.Pixel!.Width);
+            Assert.Equal(32, pet.Pixel.Height);
+            Assert.Equal(4, pet.GetDefinedStateCount());
+            Assert.NotEmpty(pet.Pixel.Frames);
             foreach (var frame in pet.Pixel.Frames)
             {
                 Assert.Equal(pet.Pixel.Height, frame.Count);
                 Assert.All(frame, row => Assert.Equal(pet.Pixel.Width, row.Length));
             }
 
-            var rendered = GripPetRenderer.RenderFrames(pet);
-            Assert.Equal(pet.Pixel.Frames.Count, rendered.Count);
-            Assert.All(rendered, f =>
+            var stateSet = GripPetRenderer.RenderStateSet(pet);
+            Assert.True(stateSet.Idle.Count >= 4);
+            Assert.True(stateSet.React.Count >= 4);
+            Assert.True(stateSet.Drag.Count >= 3);
+            Assert.Single(stateSet.Sleep);
+
+            Assert.All(stateSet.Idle.Concat(stateSet.React).Concat(stateSet.Drag).Concat(stateSet.Sleep), f =>
             {
                 Assert.NotNull(f.Image);
                 Assert.True(f.Image.IsFrozen);
-                Assert.True(f.Image.PixelWidth > 0);
-                Assert.True(f.DelayMs >= 40);
+                Assert.Equal(128, f.Image.PixelWidth);
+                Assert.Equal(128, f.Image.PixelHeight);
+                Assert.True(f.DelayMs >= 35);
             });
         }
     }
@@ -170,7 +179,7 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.False(importedSvg.IsBuiltIn);
         var svgFrames = GripPetRenderer.RenderFrames(importedSvg);
         Assert.Single(svgFrames);
-        Assert.Equal(96, svgFrames[0].Image.PixelWidth);
+        Assert.Equal(128, svgFrames[0].Image.PixelWidth);
 
         // 2. Import a plain PNG image (auto-wrapped into .502pet)
         using var bmp = new Bitmap(32, 32, PixelFormat.Format32bppArgb);
@@ -185,6 +194,19 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         var imgFrames = GripPetRenderer.RenderFrames(importedPng);
         Assert.Single(imgFrames);
         Assert.True(imgFrames[0].Image.PixelWidth > 0);
+
+        // Bind a separate PNG to the React state and verify persistence across reload
+        using var reactBmp = new Bitmap(24, 24, PixelFormat.Format32bppArgb);
+        using (var rg = Graphics.FromImage(reactBmp)) rg.Clear(Color.DeepSkyBlue);
+        var reactPng = Path.Combine(_tempDir, "my-mascot-react.png");
+        File.WriteAllBytes(reactPng, Win32ScreenCapture.CropToPngAndDib(reactBmp, new Rectangle(0, 0, 24, 24)).PngBytes);
+
+        var updatedPng = catalog.SetCustomPetStateImage(importedPng.Id, GripPetState.React, reactPng);
+        Assert.NotNull(updatedPng.Image?.StateImages);
+        Assert.True(updatedPng.Image!.StateImages!.ContainsKey(GripPetStateNames.React));
+        var multiStateRendered = GripPetRenderer.RenderStateSet(updatedPng);
+        Assert.Single(multiStateRendered.React);
+        Assert.True(multiStateRendered.React[0].Image.PixelWidth > 0);
 
         // 3. Built-ins cannot be deleted; custom pets can be deleted cleanly
         Assert.False(catalog.DeleteCustomPet("elec-mouse"));
@@ -239,11 +261,12 @@ public sealed class FavoritesAndGripPetTests : IDisposable
     [Fact]
     public void GripPetCatalog_ToleratesAiFormattedJsonAndProvidesConcreteSkeletonPrompt()
     {
-        // Prompt includes concrete JSON 2D frames skeleton and anti-pitfall rules
+        // Prompt includes concrete v2 multi-state skeleton and anti-pitfall rules
         var prompt = GripPetCatalogService.BuildAiPromptTemplate();
-        Assert.Contains("\"frames\": [", prompt);
+        Assert.Contains("\"states\":", prompt);
+        Assert.Contains("\"react\":", prompt);
         Assert.Contains("二维数组", prompt);
-        Assert.Contains("严禁并列重复写多个", prompt);
+        Assert.Contains("严禁重复同名键", prompt);
 
         // Even if a third-party AI wraps JSON in markdown fences, duplicates "frames" keys as 1D arrays,
         // puts ".": "transparent" in palette, and writes 17-char rows, TryParsePetJson still recovers cleanly.
@@ -292,6 +315,6 @@ public sealed class FavoritesAndGripPetTests : IDisposable
 
         var rendered = GripPetRenderer.RenderFrames(pet);
         Assert.Equal(2, rendered.Count);
-        Assert.Equal(64, rendered[0].Image.PixelWidth);
+        Assert.Equal(128, rendered[0].Image.PixelWidth);
     }
 }

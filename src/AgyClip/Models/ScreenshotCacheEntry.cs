@@ -17,6 +17,7 @@ public sealed class ScreenshotCacheEntry
     public double ScaleX { get; set; } = 1.0;
     public double ScaleY { get; set; } = 1.0;
     public long TotalBytes { get; set; }
+    public bool IsFavorite { get; set; }
     public List<ScreenshotAnnotation> Annotations { get; set; } = new();
     public ScreenshotFrameOptions Frame { get; set; } = ScreenshotFrameOptions.None;
 }
@@ -39,7 +40,7 @@ public interface IScreenshotCacheService
 
     string CacheDirectory { get; }
 
-    IReadOnlyList<ScreenshotCacheEntry> GetEntries(string? searchKeyword = null);
+    IReadOnlyList<ScreenshotCacheEntry> GetEntries(string? searchKeyword = null, bool favoritesOnly = false);
 
     ScreenshotCacheEntry? GetEntry(string id);
 
@@ -67,6 +68,8 @@ public interface IScreenshotCacheService
         IReadOnlyList<ScreenshotAnnotation> annotations,
         ScreenshotFrameOptions frame,
         int maxCacheMb);
+
+    bool SetFavorite(string id, bool isFavorite);
 
     bool Delete(string id);
 

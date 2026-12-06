@@ -271,7 +271,9 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             BuildElecMousePet(),
             BuildChompBallPet(),
             BuildPixelCatPet(),
-            BuildArcadeGhostPet()
+            BuildArcadeGhostPet(),
+            BuildCyberBotPet(),
+            BuildHappySlimePet()
         ];
     }
 
@@ -284,10 +286,12 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             ["D"] = "#F2B705", // warm shadow yellow
             ["R"] = "#FF3B30", // rosy electric cheeks
             ["W"] = "#FFFFFF", // eye highlight
-            ["S"] = "#40C4FF"  // spark flash
+            ["S"] = "#40C4FF", // electric spark cyan
+            ["Z"] = "#FFF176"  // bright lightning glow
         };
 
-        List<string> frameIdle =
+        // Frame 0: Calm resting static pose (shown after 10s idle)
+        List<string> frameRest =
         [
             ".KK..........KK.",
             "..KY........YK..",
@@ -307,7 +311,29 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             "................"
         ];
 
-        List<string> frameSpark =
+        // Frame 1: Left ear twitch & cheeky glance
+        List<string> frameEarTwitch =
+        [
+            "..KK.........KK.",
+            "...KY.......YK..",
+            "..KYY......YYK..",
+            "...YYY....YYY...",
+            "...YYYYYYYYYY...",
+            "..YYYYYYYYYYYY..",
+            "..YYWKYYYYWKYY..",
+            "..YYKKYYYYKKYY..",
+            "..YRYYYYYYYYRY..",
+            "..YRRYYKKYYRRY..",
+            "...YYYYYYYYYY...",
+            "...YYDYYYYDYY...",
+            "....YYYYYYYY....",
+            "....YYDYYDYY....",
+            ".....DD..DD.....",
+            "................"
+        ];
+
+        // Frame 2: Electric cheek sparks charging
+        List<string> frameSpark1 =
         [
             "S.KK........KK.S",
             "..KY........YK..",
@@ -318,7 +344,7 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             "..YYKWYYYYKWYY..",
             "..YYKKYYYYKKYY..",
             ".SYRYYYYYYYYRYS.",
-            "..YRRYYKKYYRRY..",
+            "Z.YRRYYKKYYRRY.Z",
             "...YYYYYYYYYY...",
             "...YYDYYYYDYY...",
             "....YYYYYYYY....",
@@ -327,6 +353,28 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             "................"
         ];
 
+        // Frame 3: Happy jump + bright lightning burst
+        List<string> frameJump =
+        [
+            "Z.KK........KK.Z",
+            "..KYY......YYK..",
+            "...YYY....YYY...",
+            "...YYYYYYYYYY...",
+            "..YYYYYYYYYYYY..",
+            "..YYKWYYYYKWYY..",
+            "..YYKKYYYYKKYY..",
+            "S.YRYYYYYYYYRY.S",
+            "..YRRYYKKYYRRY..",
+            "...YYYYYYYYYY...",
+            "..YYYDYYYYDYYY..",
+            "....YYYYYYYY....",
+            "....DD....DD....",
+            "................",
+            "................",
+            "................"
+        ];
+
+        // Frame 4: Cute squint blink
         List<string> frameBlink =
         [
             "................",
@@ -353,9 +401,9 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             Name = "电电鼠",
             NameEn = "Spark Mouse",
             Author = "SoonpySii",
-            Description = "会眨眼放电的黄色像素小萌鼠",
+            Description = "会抖耳朵、蹦跳放电与眨眼的像素小萌鼠",
             Mode = "pixel",
-            Fps = 3.5,
+            Fps = 4.5,
             BouncePx = 1.4,
             IsBuiltIn = true,
             Pixel = new GripPetPixelData
@@ -363,7 +411,7 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                 Width = 16,
                 Height = 16,
                 Palette = palette,
-                Frames = [frameIdle, frameIdle, frameSpark, frameBlink]
+                Frames = [frameRest, frameEarTwitch, frameSpark1, frameJump, frameSpark1, frameBlink]
             }
         };
     }
@@ -376,9 +424,32 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             ["H"] = "#FFE566",
             ["D"] = "#E6A800",
             ["K"] = "#1D1D1F",
-            ["O"] = "#FF6B00"
+            ["O"] = "#FF6B00",
+            ["W"] = "#FFF8E1"
         };
 
+        // Frame 0: Calm resting half-smile pose (static after 10s idle)
+        List<string> rest =
+        [
+            "................",
+            "....YYYYYY......",
+            "..YYHHHHYYYY....",
+            ".YYHHYYKYYYYY...",
+            ".YYYYYYKYYYYYY..",
+            "YYYYYYYYYYYY....",
+            "YYYYYYYYYY......",
+            "YYYYYYYY........",
+            "YYYYYYYYYY......",
+            "YYYYYYYYYYYY....",
+            ".YYYYYYYYYYYYY..",
+            ".YYYYYYYYYYYYY..",
+            "..YYDDDDYYYY....",
+            "....YYYYYY......",
+            "................",
+            "................"
+        ];
+
+        // Frame 1: Wide open mouth with energy pellet ahead
         List<string> wideOpen =
         [
             "................",
@@ -388,7 +459,7 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             ".YYYYYYKYYYY....",
             "YYYYYYYYYY......",
             "YYYYYYYY....OO..",
-            "YYYYYY......OO..",
+            "YYYYYY......OW..",
             "YYYYYYYY........",
             "YYYYYYYYYY......",
             ".YYYYYYYYYYYY...",
@@ -399,7 +470,8 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             "................"
         ];
 
-        List<string> halfOpen =
+        // Frame 2: Pellet moves closer
+        List<string> chompMid =
         [
             "................",
             "....YYYYYY......",
@@ -407,9 +479,9 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             ".YYHHYYKYYYYY...",
             ".YYYYYYKYYYYYY..",
             "YYYYYYYYYYYY....",
-            "YYYYYYYYYY..OO..",
-            "YYYYYYYY....OO..",
-            "YYYYYYYYYY......",
+            "YYYYYYYYY..OO...",
+            "YYYYYYYY...OW...",
+            "YYYYYYYYY.......",
             "YYYYYYYYYYYY....",
             ".YYYYYYYYYYYYY..",
             ".YYYYYYYYYYYYY..",
@@ -419,6 +491,7 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             "................"
         ];
 
+        // Frame 3: Chomp closed + gulp!
         List<string> closed =
         [
             "................",
@@ -439,23 +512,44 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             "................"
         ];
 
+        // Frame 4: Happy bounce with mini celebratory sparkle
+        List<string> happyGulp =
+        [
+            "............O...",
+            "....YYYYYY......",
+            "..YYHHHHYYYY.W..",
+            ".YYHHYYKKYYYY...",
+            ".YYYYYYYYYYYYY..",
+            "YYYYYYYYYYYYYY..",
+            "YYYYYYYYYYYYYY..",
+            "YYYYYYYYYYKKKK..",
+            "YYYYYYYYYYYYYY..",
+            "YYYYYYYYYYYYYY..",
+            ".YYYYYYYYYYYYY..",
+            "..YYDDDDYYYY....",
+            "....YYYYYY......",
+            "................",
+            "................",
+            "................"
+        ];
+
         return new GripPetDefinition
         {
             Id = "chomp-ball",
             Name = "吃豆小子",
             NameEn = "Chomp Ball",
             Author = "SoonpySii",
-            Description = "循环张嘴吃能量豆的街机小黄球",
+            Description = "循环张嘴吃豆并开心蹦跳的街机小黄球",
             Mode = "pixel",
-            Fps = 5.0,
-            BouncePx = 0.8,
+            Fps = 5.5,
+            BouncePx = 1.0,
             IsBuiltIn = true,
             Pixel = new GripPetPixelData
             {
                 Width = 16,
                 Height = 16,
                 Palette = palette,
-                Frames = [wideOpen, halfOpen, closed, halfOpen]
+                Frames = [rest, wideOpen, chompMid, closed, happyGulp, chompMid]
             }
         };
     }
@@ -469,10 +563,12 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             ["C"] = "#FFF3D6",
             ["P"] = "#FF7675",
             ["K"] = "#232326",
-            ["W"] = "#FFFFFF"
+            ["W"] = "#FFFFFF",
+            ["H"] = "#FF4D6D"
         };
 
-        List<string> cat1 =
+        // Frame 0: Calm resting cat pose
+        List<string> catRest =
         [
             "..OO........OO..",
             "..OPO......OPO..",
@@ -492,7 +588,8 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             "................"
         ];
 
-        List<string> cat2 =
+        // Frame 1: Tail wag up
+        List<string> catTailUp =
         [
             "..OO........OO..",
             "..OPO......OPO..",
@@ -503,7 +600,7 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             ".OOKKOOOOOOKKOO.",
             ".OOOOOOCCOOOOOO.",
             ".OOOOOCPPCOOOOO.",
-            "..OOOOCCCCOOOO..",
+            "..OOOOCCCCOOOO.O",
             "...OOOOOOOOOO..O",
             "..OCCCCCCCCCCO.O",
             "..OCCCCCCCCCCOO.",
@@ -512,6 +609,49 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             "................"
         ];
 
+        // Frame 2: Paw wave hello!
+        List<string> catWave =
+        [
+            "..OO........OO..",
+            "..OPO......OPO..",
+            "..OOODDDDDDOOO..",
+            "..OOOOOOOOOOOO..",
+            ".OOODDOOOODDOOO.",
+            ".OOKWOOOOOOKWOO.",
+            ".OOKKOOOOOOKKOO.",
+            ".OOOOOOCCOOOOOO.",
+            ".OOOOOCPPCOOOOO.",
+            "CCOOOOCCCCOOOO..",
+            "CC.OOOOOOOOOO..O",
+            "..OCCCCCCCCCCO.O",
+            "..OCCCCCCCCCCOO.",
+            "...OOOOOOOOOO...",
+            "........OO......",
+            "................"
+        ];
+
+        // Frame 3: Happy purr with floating heart
+        List<string> catHeart =
+        [
+            "..OO..H.H...OO..",
+            "..OPO.HHH..OPO..",
+            "..OOOD.H.DDOOO..",
+            "..OOOOOOOOOOOO..",
+            ".OOODDOOOODDOOO.",
+            ".OOOOOOOOOOOOOO.",
+            ".OOKKOOOOOOKKOO.",
+            ".OOOOOOCCOOOOOO.",
+            ".OOOOOCPPCOOOOO.",
+            "..OOOOCCCCOOOO..",
+            "...OOOOOOOOOO..O",
+            "..OCCCCCCCCCCO.O",
+            "..OCCCCCCCCCCO.O",
+            "...OOOOOOOOOO.OO",
+            "....OO....OO....",
+            "................"
+        ];
+
+        // Frame 4: Gentle blink
         List<string> catBlink =
         [
             "..OO........OO..",
@@ -538,9 +678,9 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             Name = "像素橘猫",
             NameEn = "Pixel Tabby",
             Author = "SoonpySii",
-            Description = "摇尾巴眨眼的温暖小橘猫",
+            Description = "摇尾巴、招手、冒爱心与眨眼的温暖小橘猫",
             Mode = "pixel",
-            Fps = 3.0,
+            Fps = 4.0,
             BouncePx = 1.0,
             IsBuiltIn = true,
             Pixel = new GripPetPixelData
@@ -548,7 +688,7 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                 Width = 16,
                 Height = 16,
                 Palette = palette,
-                Frames = [cat1, cat2, cat1, catBlink]
+                Frames = [catRest, catTailUp, catWave, catHeart, catTailUp, catBlink]
             }
         };
     }
@@ -560,9 +700,32 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             ["B"] = "#29B6F6",
             ["L"] = "#81D4FA",
             ["W"] = "#FFFFFF",
-            ["K"] = "#1A237E"
+            ["K"] = "#1A237E",
+            ["P"] = "#FF80AB"
         };
 
+        // Frame 0: Calm resting front gaze
+        List<string> ghostRest =
+        [
+            "....BBBBBB......",
+            "..BBLLLLBBBB....",
+            ".BBLLBBBBBBBB...",
+            ".BBBBBBBBBBBB...",
+            "BBBWWBBBBWWBBB..",
+            "BBBWWBBBBWWBBB..",
+            "BBBKWBBBBKWBBB..",
+            "BBBWWBBBBWWBBB..",
+            "BBBBBBBBBBBBBB..",
+            "BBBBBBBBBBBBBB..",
+            "BBBBBBBBBBBBBB..",
+            "BBBBBBBBBBBBBB..",
+            "BBB.BBBBBB.BBB..",
+            "BB...BBBB...BB..",
+            "................",
+            "................"
+        ];
+
+        // Frame 1: Glance left + wave A
         List<string> ghostLeft =
         [
             "....BBBBBB......",
@@ -577,12 +740,13 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             "BBBBBBBBBBBBBB..",
             "BBBBBBBBBBBBBB..",
             "BBBBBBBBBBBBBB..",
-            "BBB.BBBBBB.BBB..",
-            "BB...BBBB...BB..",
+            "BBBB.BBBB.BBBB..",
+            ".BB...BB...BB...",
             "................",
             "................"
         ];
 
+        // Frame 2: Glance right + wave B
         List<string> ghostRight =
         [
             "....BBBBBB......",
@@ -597,8 +761,50 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             "BBBBBBBBBBBBBB..",
             "BBBBBBBBBBBBBB..",
             "BBBBBBBBBBBBBB..",
+            "BBB.BBBBBB.BBB..",
+            "BB...BBBB...BB..",
+            "................",
+            "................"
+        ];
+
+        // Frame 3: Look up + float slightly higher
+        List<string> ghostUp =
+        [
+            "..BBLLLLBBBB....",
+            ".BBLLBBBBBBBB...",
+            ".BBBBBBBBBBBB...",
+            "BBBKWBBBBKWBBB..",
+            "BBBWWBBBBWWBBB..",
+            "BBBWWBBBBWWBBB..",
+            "BBBBBBBBBBBBBB..",
+            "BBBBBBBBBBBBBB..",
+            "BBBBBBBBBBBBBB..",
+            "BBBBBBBBBBBBBB..",
+            "BBBBBBBBBBBBBB..",
             "BBBB.BBBB.BBBB..",
             ".BB...BB...BB...",
+            "................",
+            "................",
+            "................"
+        ];
+
+        // Frame 4: Happy blushing smile
+        List<string> ghostHappy =
+        [
+            "....BBBBBB......",
+            "..BBLLLLBBBB....",
+            ".BBLLBBBBBBBB...",
+            ".BBBBBBBBBBBB...",
+            "BBBBBBBBBBBBBB..",
+            "BBKKKBBBBKKKBB..",
+            "BBK.KBBBBK.KBB..",
+            "BPBBBBBBBBBBPB..",
+            "BBBBBBBBBBBBBB..",
+            "BBBBBBBBBBBBBB..",
+            "BBBBBBBBBBBBBB..",
+            "BBBBBBBBBBBBBB..",
+            "BBB.BBBBBB.BBB..",
+            "BB...BBBB...BB..",
             "................",
             "................"
         ];
@@ -609,9 +815,9 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
             Name = "小幽灵",
             NameEn = "Arcade Ghost",
             Author = "SoonpySii",
-            Description = "左右张望飘浮的像素街机小幽灵",
+            Description = "四处张望、飘浮与开心脸红的像素小幽灵",
             Mode = "pixel",
-            Fps = 4.0,
+            Fps = 4.5,
             BouncePx = 1.6,
             IsBuiltIn = true,
             Pixel = new GripPetPixelData
@@ -619,7 +825,274 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                 Width = 16,
                 Height = 16,
                 Palette = palette,
-                Frames = [ghostLeft, ghostRight]
+                Frames = [ghostRest, ghostLeft, ghostUp, ghostRight, ghostHappy, ghostLeft]
+            }
+        };
+    }
+
+    private static GripPetDefinition BuildCyberBotPet()
+    {
+        var palette = new Dictionary<string, string>
+        {
+            ["S"] = "#90A4AE", // metallic silver
+            ["L"] = "#CFD8DC", // highlight silver
+            ["D"] = "#546E7A", // dark steel
+            ["K"] = "#1C2430", // visor screen
+            ["C"] = "#00E5FF", // cyan LED eyes
+            ["O"] = "#FF6B00", // antenna beacon
+            ["H"] = "#FF4D6D"  // heart display
+        };
+
+        List<string> botRest =
+        [
+            ".......OO.......",
+            ".......DD.......",
+            "...LLLLLLLLLL...",
+            "..LSSSSSSSSSSL..",
+            "..SDKKKKKKKKDS..",
+            "..SDKCCKKCCKDS..",
+            "..SDKCCKKCCKDS..",
+            "..SDKKKKKKKKDS..",
+            "..LSSSSSSSSSSL..",
+            "....DDDDDDDD....",
+            "...LSSSSSSSSSL..",
+            "..DSSLLLLLLSSD..",
+            "..DSSLLLLLLSSD..",
+            "....DD....DD....",
+            "....DD....DD....",
+            "................"
+        ];
+
+        List<string> botScan =
+        [
+            ".......CC.......",
+            ".......DD.......",
+            "...LLLLLLLLLL...",
+            "..LSSSSSSSSSSL..",
+            "..SDKKKKKKKKDS..",
+            "..SDKKCCKKCCDS..",
+            "..SDKKCCKKCCDS..",
+            "..SDKKKKKKKKDS..",
+            "..LSSSSSSSSSSL..",
+            "....DDDDDDDD....",
+            "...LSSSSSSSSSL..",
+            "..DSSLLLLLLSSD..",
+            "..DSSLLLLLLSSD..",
+            "....DD....DD....",
+            "....DD....DD....",
+            "................"
+        ];
+
+        List<string> botHappy =
+        [
+            "......OOOO......",
+            ".......DD.......",
+            "...LLLLLLLLLL...",
+            "..LSSSSSSSSSSL..",
+            "..SDKKKKKKKKDS..",
+            "..SDKC.KKC.KDS..",
+            "..SDC.CKC.CKDS..",
+            "..SDKKKKKKKKDS..",
+            "..LSSSSSSSSSSL..",
+            "....DDDDDDDD....",
+            "..DLSSSSSSSSSLD.",
+            "..DSSLLLLLLSSD..",
+            "....SSLLLLSS....",
+            "....DD....DD....",
+            "................",
+            "................"
+        ];
+
+        List<string> botHeart =
+        [
+            ".......HH.......",
+            ".......DD.......",
+            "...LLLLLLLLLL...",
+            "..LSSSSSSSSSSL..",
+            "..SDKKKKKKKKDS..",
+            "..SDKKHKKHKKDS..",
+            "..SDKKHHHHKKDS..",
+            "..SDKKKHHKKKDS..",
+            "..LSSSSSSSSSSL..",
+            "....DDDDDDDD....",
+            "...LSSSSSSSSSL..",
+            "..DSSLLLLLLSSD..",
+            "..DSSLLLLLLSSD..",
+            "....DD....DD....",
+            "....DD....DD....",
+            "................"
+        ];
+
+        List<string> botBlink =
+        [
+            ".......OO.......",
+            ".......DD.......",
+            "...LLLLLLLLLL...",
+            "..LSSSSSSSSSSL..",
+            "..SDKKKKKKKKDS..",
+            "..SDKKKKKKKKDS..",
+            "..SDKCCKKCCKDS..",
+            "..SDKKKKKKKKDS..",
+            "..LSSSSSSSSSSL..",
+            "....DDDDDDDD....",
+            "...LSSSSSSSSSL..",
+            "..DSSLLLLLLSSD..",
+            "..DSSLLLLLLSSD..",
+            "....DD....DD....",
+            "....DD....DD....",
+            "................"
+        ];
+
+        return new GripPetDefinition
+        {
+            Id = "cyber-bot",
+            Name = "像素小机甲",
+            NameEn = "Mini Bot",
+            Author = "SoonpySii",
+            Description = "天线闪烁、屏幕扫描并会比心的小机器人",
+            Mode = "pixel",
+            Fps = 4.0,
+            BouncePx = 1.0,
+            IsBuiltIn = true,
+            Pixel = new GripPetPixelData
+            {
+                Width = 16,
+                Height = 16,
+                Palette = palette,
+                Frames = [botRest, botScan, botHappy, botHeart, botBlink, botRest]
+            }
+        };
+    }
+
+    private static GripPetDefinition BuildHappySlimePet()
+    {
+        var palette = new Dictionary<string, string>
+        {
+            ["B"] = "#38BDF8", // jelly sky blue
+            ["L"] = "#BAE6FD", // glossy shine
+            ["D"] = "#0284C7", // deep outline/shadow
+            ["K"] = "#0F172A", // cute eyes
+            ["P"] = "#FB7185", // rosy blush
+            ["S"] = "#FDE047"  // sparkle star
+        };
+
+        List<string> slimeRest =
+        [
+            "................",
+            "................",
+            "................",
+            "......BBBB......",
+            "....BBLLBBBB....",
+            "...BBLBBBBBBB...",
+            "..BBBBBBBBBBBB..",
+            "..BBBKBBBBKBBB..",
+            ".BBBBKBBBBKBBBB.",
+            ".BBPBBBBBBBBPBB.",
+            ".BBBBBBBBBBBBBB.",
+            ".BBDDDDDDDDDDBB.",
+            "..DDDDDDDDDDDD..",
+            "................",
+            "................",
+            "................"
+        ];
+
+        List<string> slimeSquish =
+        [
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+            ".....BBBBBB.....",
+            "...BBLLBBBBBB...",
+            "..BBBBBBBBBBBB..",
+            ".BBBKBBBBBBKBBB.",
+            "BBBPBBBBBBBBPBBB",
+            "BBBBBBBBBBBBBBBB",
+            "BBBDDDDDDDDDDBBB",
+            ".DDDDDDDDDDDDDD.",
+            "................",
+            "................",
+            "................"
+        ];
+
+        List<string> slimeHop =
+        [
+            "......BBBB......",
+            "....BBLLBBBB....",
+            "...BBLBBBBBBB...",
+            "..BBBBBBBBBBBB..",
+            "..BBBKBBBBKBBB..",
+            "..BBBKBBBBKBBB..",
+            "..BPBBBBBBBBPB..",
+            "..BBBBBBBBBBBB..",
+            "...BBDDDDDDBB...",
+            "....DDDDDDDD....",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................",
+            "................"
+        ];
+
+        List<string> slimeSparkle =
+        [
+            ".............S..",
+            "................",
+            ".S....BBBB......",
+            "....BBLLBBBB....",
+            "...BBLBBBBBBB...",
+            "..BBBBBBBBBBBB..",
+            "..BBKKBBBBKKBB..",
+            ".BBBBBBBBBBBBBB.",
+            ".BBPBBBBBBBBPBB.",
+            ".BBBBBBBBBBBBBB.",
+            ".BBDDDDDDDDDDBB.",
+            "..DDDDDDDDDDDD..",
+            "................",
+            "................",
+            "................",
+            "................"
+        ];
+
+        List<string> slimeBlink =
+        [
+            "................",
+            "................",
+            "................",
+            "......BBBB......",
+            "....BBLLBBBB....",
+            "...BBLBBBBBBB...",
+            "..BBBBBBBBBBBB..",
+            "..BBBBBBBBBBBB..",
+            ".BBBKKBBBBKKBBB.",
+            ".BBPBBBBBBBBPBB.",
+            ".BBBBBBBBBBBBBB.",
+            ".BBDDDDDDDDDDBB.",
+            "..DDDDDDDDDDDD..",
+            "................",
+            "................",
+            "................"
+        ];
+
+        return new GripPetDefinition
+        {
+            Id = "happy-slime",
+            Name = "果冻史莱姆",
+            NameEn = "Jelly Slime",
+            Author = "SoonpySii",
+            Description = "Q弹压扁、跳起并闪烁星光的水蓝史莱姆",
+            Mode = "pixel",
+            Fps = 5.0,
+            BouncePx = 1.2,
+            IsBuiltIn = true,
+            Pixel = new GripPetPixelData
+            {
+                Width = 16,
+                Height = 16,
+                Palette = palette,
+                Frames = [slimeRest, slimeSquish, slimeHop, slimeSparkle, slimeSquish, slimeBlink]
             }
         };
     }

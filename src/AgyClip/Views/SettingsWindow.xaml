@@ -109,8 +109,8 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource Str_LabelGripPet}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <Border Grid.Column="1" Width="36" Height="36" Background="#F2F2F7" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left">
-                                <controls:GripPetControl x:Name="GripPetPreview" IsHorizontalGrip="False" PetSize="28" />
+                            <Border Grid.Column="1" Width="36" Height="36" Background="Transparent" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left">
+                                <controls:GripPetControl x:Name="GripPetPreview" IsHorizontalGrip="False" PetSize="30" AlwaysAnimate="True" />
                             </Border>
                             <ComboBox x:Name="GripPetComboBox" Grid.Column="2" Height="32" Background="#FFFFFF" Foreground="#1D1D1F" VerticalAlignment="Center" SelectionChanged="GripPetComboBox_SelectionChanged" />
                         </Grid>

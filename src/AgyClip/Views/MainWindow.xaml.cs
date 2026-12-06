@@ -87,7 +87,8 @@ public partial class MainWindow : Window
 
         WireChildViews();
 
-        MouseLeftButtonDown += (_, _) => { if (_edgeDock.IsCollapsed) _edgeDock.Expand(animate: true); };
+        MouseLeftButtonDown += (_, _) => { Controls.GripPetActivityBus.Pulse(); if (_edgeDock.IsCollapsed) _edgeDock.Expand(animate: true); };
+        PreviewMouseDown += (_, _) => Controls.GripPetActivityBus.Pulse();
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         Closing += OnClosing;
@@ -121,6 +122,7 @@ public partial class MainWindow : Window
         StandardView.ItemEditClicked += (_, vm) => OpenEditDialog(vm);
         StandardView.ItemDeleteClicked += (_, vm) => _viewModel.DeleteItem(vm);
         StandardView.ScreenshotCacheItemClicked += (_, vm) => _screenshotController.OpenCachedScreenshotForEdit(vm);
+        StandardView.ScreenshotCacheFavoriteClicked += (_, vm) => ShowToast(AppLocalization.T(_viewModel.ToggleScreenshotFavorite(vm) ? "Str_ToastFavorited" : "Str_ToastUnfavorited"));
         StandardView.ScreenshotCacheCopyClicked += (_, vm) => _screenshotController.CopyCachedScreenshot(vm);
         StandardView.ScreenshotCacheDeleteClicked += (_, vm) => _screenshotController.DeleteCachedScreenshot(vm);
         StandardView.ScreenshotCacheClearClicked += (_, _) => _screenshotController.ClearScreenshotCache();
@@ -422,7 +424,7 @@ public partial class MainWindow : Window
         else if (!focused) { _isSearchFocused = false; Win32WindowStyles.ApplyFloatingToolWindowStyles(_hwnd, noActivate: true); }
     }
 
-    private void ShowToast(string message) { _viewModel.ShowToast(message); _toastTimer.Stop(); _toastTimer.Start(); }
+    private void ShowToast(string message) { Controls.GripPetActivityBus.Pulse(); _viewModel.ShowToast(message); _toastTimer.Stop(); _toastTimer.Start(); }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {

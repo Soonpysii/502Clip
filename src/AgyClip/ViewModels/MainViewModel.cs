@@ -45,23 +45,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _scopeMode;
         set
         {
-            bool favCleared = false;
-            if (_isFavoritesOnly)
-            {
-                _isFavoritesOnly = false;
-                favCleared = true;
-            }
-
-            if (_scopeMode != value || favCleared)
+            if (_scopeMode != value)
             {
                 _scopeMode = value;
                 OnPropertyChanged();
-                if (favCleared)
-                {
-                    OnPropertyChanged(nameof(IsFavoritesOnly));
-                    OnPropertyChanged(nameof(EmptyTitleText));
-                    OnPropertyChanged(nameof(EmptyHintText));
-                }
                 OnPropertyChanged(nameof(IsCurrentAppTab));
                 OnPropertyChanged(nameof(IsGlobalTab));
                 OnPropertyChanged(nameof(IsAllTab));
@@ -84,20 +71,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (_isFavoritesOnly != value)
             {
                 _isFavoritesOnly = value;
-                if (value && _scopeMode == ViewScopeMode.ScreenshotHistory)
-                {
-                    _scopeMode = ViewScopeMode.AllHistory;
-                    OnPropertyChanged(nameof(ScopeMode));
-                }
                 OnPropertyChanged();
-                OnPropertyChanged(nameof(IsCurrentAppTab));
-                OnPropertyChanged(nameof(IsGlobalTab));
-                OnPropertyChanged(nameof(IsAllTab));
-                OnPropertyChanged(nameof(IsScreenshotHistoryTab));
-                OnPropertyChanged(nameof(IsClipboardScope));
                 OnPropertyChanged(nameof(EmptyTitleText));
                 OnPropertyChanged(nameof(EmptyHintText));
-                RefreshItems();
+                if (_scopeMode == ViewScopeMode.ScreenshotHistory)
+                    RefreshScreenshotCache();
+                else
+                    RefreshItems();
             }
         }
     }
@@ -112,29 +92,29 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool IsCurrentAppTab
     {
-        get => !_isFavoritesOnly && _scopeMode == ViewScopeMode.CurrentApp;
+        get => _scopeMode == ViewScopeMode.CurrentApp;
         set { if (value) ScopeMode = ViewScopeMode.CurrentApp; }
     }
 
     public bool IsGlobalTab
     {
-        get => !_isFavoritesOnly && _scopeMode == ViewScopeMode.GlobalSnippets;
+        get => _scopeMode == ViewScopeMode.GlobalSnippets;
         set { if (value) ScopeMode = ViewScopeMode.GlobalSnippets; }
     }
 
     public bool IsAllTab
     {
-        get => !_isFavoritesOnly && _scopeMode == ViewScopeMode.AllHistory;
+        get => _scopeMode == ViewScopeMode.AllHistory;
         set { if (value) ScopeMode = ViewScopeMode.AllHistory; }
     }
 
     public bool IsScreenshotHistoryTab
     {
-        get => !_isFavoritesOnly && _scopeMode == ViewScopeMode.ScreenshotHistory;
+        get => _scopeMode == ViewScopeMode.ScreenshotHistory;
         set { if (value) ScopeMode = ViewScopeMode.ScreenshotHistory; }
     }
 
-    public bool IsClipboardScope => _isFavoritesOnly || _scopeMode != ViewScopeMode.ScreenshotHistory;
+    public bool IsClipboardScope => _scopeMode != ViewScopeMode.ScreenshotHistory;
 
     public string ScreenshotCacheSummaryText
     {
@@ -377,8 +357,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             _activeGripPet = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(HasCustomGripPet));
         }
     }
+
+    public bool HasCustomGripPet => !string.Equals(_activeGripPet.Mode, "dots", StringComparison.OrdinalIgnoreCase);
 
     public MainViewModel(
         IClipLibraryService library,
@@ -460,6 +443,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
         return next;
     }
 
+    public bool ToggleScreenshotFavorite(ScreenshotCacheItemViewModel vm)
+    {
+        if (_screenshotCache is null) return false;
+        bool next = !vm.IsFavorite;
+        _screenshotCache.SetFavorite(vm.Id, next);
+        RefreshScreenshotCache();
+        return next;
+    }
+
     public void DeleteItem(ClipItemViewModel vm)
     {
         _library.DeleteItem(vm.Id);
@@ -504,7 +496,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         if (_screenshotCache is null) return;
 
-        var entries = _screenshotCache.GetEntries(_searchKeyword);
+        var entries = _screenshotCache.GetEntries(_searchKeyword, favoritesOnly: _isFavoritesOnly);
         ScreenshotCacheItems.Clear();
         for (int i = 0; i < entries.Count; i++)
         {

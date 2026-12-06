@@ -7,12 +7,24 @@ using UserControl = System.Windows.Controls.UserControl;
 namespace AgyClip.Views.Controls;
 
 /// <summary>
+/// Lightweight activity pulse bus so any 502Clip feature interaction wakes the desktop pet
+/// immediately, while letting it rest into a static frame after 10 seconds of inactivity.
+/// </summary>
+public static class GripPetActivityBus
+{
+    public static event Action? ActivityPulsed;
+    public static void Pulse() => ActivityPulsed?.Invoke();
+}
+
+/// <summary>
 /// Lightweight animated desktop-pet control that replaces the drag-grip dots when a ".502pet"
-/// cartoon icon is selected. Automatically pauses its DispatcherTimer whenever hidden or static
-/// so idle CPU usage stays at 0%.
+/// cartoon icon is selected. Animates smoothly while the user interacts with 502Clip and
+/// settles onto its calm resting static frame (frames[0], 0% CPU) after 10 seconds of idle.
 /// </summary>
 public partial class GripPetControl : UserControl
 {
+    private const long IdleSleepMs = 10_000;
+
     public static readonly DependencyProperty PetProperty = DependencyProperty.Register(
         nameof(Pet),
         typeof(GripPetDefinition),
@@ -31,10 +43,17 @@ public partial class GripPetControl : UserControl
         typeof(GripPetControl),
         new PropertyMetadata(24.0, OnAppearanceChanged));
 
+    public static readonly DependencyProperty AlwaysAnimateProperty = DependencyProperty.Register(
+        nameof(AlwaysAnimate),
+        typeof(bool),
+        typeof(GripPetControl),
+        new PropertyMetadata(false, OnAppearanceChanged));
+
     private readonly DispatcherTimer _timer;
     private IReadOnlyList<GripPetRenderedFrame> _frames = Array.Empty<GripPetRenderedFrame>();
     private int _frameIndex;
     private double _bounceAmp;
+    private long _lastActivityUtcMs;
 
     public GripPetDefinition? Pet
     {
@@ -54,15 +73,61 @@ public partial class GripPetControl : UserControl
         set => SetValue(PetSizeProperty, value);
     }
 
+    public bool AlwaysAnimate
+    {
+        get => (bool)GetValue(AlwaysAnimateProperty);
+        set => SetValue(AlwaysAnimateProperty, value);
+    }
+
     public GripPetControl()
     {
         InitializeComponent();
         _timer = new DispatcherTimer(DispatcherPriority.Render);
         _timer.Tick += OnFrameTick;
+        _lastActivityUtcMs = NowMs();
 
-        IsVisibleChanged += (_, _) => SyncPlaybackState();
-        Unloaded += (_, _) => _timer.Stop();
-        Loaded += (_, _) => SyncPlaybackState();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) WakeUp();
+            else RestStatic();
+        };
+        Loaded += (_, _) =>
+        {
+            GripPetActivityBus.ActivityPulsed -= OnExternalActivityPulsed;
+            GripPetActivityBus.ActivityPulsed += OnExternalActivityPulsed;
+            WakeUp();
+        };
+        Unloaded += (_, _) =>
+        {
+            GripPetActivityBus.ActivityPulsed -= OnExternalActivityPulsed;
+            _timer.Stop();
+        };
+        MouseEnter += (_, _) => WakeUp();
+    }
+
+    private void OnExternalActivityPulsed()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(WakeUp);
+            return;
+        }
+        WakeUp();
+    }
+
+    public void WakeUp()
+    {
+        _lastActivityUtcMs = NowMs();
+        SyncPlaybackState();
+    }
+
+    private void RestStatic()
+    {
+        _timer.Stop();
+        _frameIndex = 0;
+        BounceTransform.Y = 0;
+        if (_frames.Count > 0)
+            PetImage.Source = _frames[0].Image;
     }
 
     private static void OnPetChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -74,7 +139,10 @@ public partial class GripPetControl : UserControl
     private static void OnAppearanceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is GripPetControl ctrl)
+        {
             ctrl.SyncSizingAndDots();
+            ctrl.SyncPlaybackState();
+        }
     }
 
     private void RebuildVisual()
@@ -105,6 +173,7 @@ public partial class GripPetControl : UserControl
         PetImage.Source = _frames[0].Image;
         PetImage.Visibility = Visibility.Visible;
 
+        _lastActivityUtcMs = NowMs();
         SyncPlaybackState();
     }
 
@@ -129,10 +198,13 @@ public partial class GripPetControl : UserControl
 
     private void SyncPlaybackState()
     {
-        bool shouldAnimate = IsVisible && IsLoaded && (_frames.Count > 1 || (_frames.Count == 1 && _bounceAmp > 0.05));
+        bool hasAnimation = _frames.Count > 1 || (_frames.Count == 1 && _bounceAmp > 0.05);
+        bool withinActiveWindow = AlwaysAnimate || (NowMs() - _lastActivityUtcMs < IdleSleepMs);
+        bool shouldAnimate = IsVisible && IsLoaded && hasAnimation && withinActiveWindow;
+
         if (!shouldAnimate)
         {
-            _timer.Stop();
+            RestStatic();
             return;
         }
 
@@ -148,7 +220,13 @@ public partial class GripPetControl : UserControl
     {
         if (!IsVisible || _frames.Count == 0)
         {
-            _timer.Stop();
+            RestStatic();
+            return;
+        }
+
+        if (!AlwaysAnimate && (NowMs() - _lastActivityUtcMs >= IdleSleepMs))
+        {
+            RestStatic();
             return;
         }
 
@@ -166,4 +244,6 @@ public partial class GripPetControl : UserControl
             BounceTransform.Y = phase;
         }
     }
+
+    private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 }

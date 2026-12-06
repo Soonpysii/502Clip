@@ -38,11 +38,20 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         repo.Initialize();
 
         long id1 = repo.CreateManualSnippet("Hello Favorite One", "Fav1", null, "notepad.exe", "notepad.exe", PinScope.None);
+        Thread.Sleep(15);
         long id2 = repo.CreateManualSnippet("Regular Note Two", "Reg2", null, "notepad.exe", "notepad.exe", PinScope.None);
+        Thread.Sleep(15);
         long id3 = repo.CreateManualSnippet("Another Favorite Three", "Fav3", null, "code.exe", "code.exe", PinScope.None);
+
+        var orderBefore = repo.QueryItems(ViewScopeMode.AllHistory, null).Select(i => i.Id).ToList();
+        Assert.Equal([id3, id2, id1], orderBefore);
 
         repo.SetFavorite(id1, true);
         repo.SetFavorite(id3, true);
+
+        // Toggling favorite must NEVER change item sort order
+        var orderAfter = repo.QueryItems(ViewScopeMode.AllHistory, null).Select(i => i.Id).ToList();
+        Assert.Equal(orderBefore, orderAfter);
 
         // Favorites-only query returns starred items across all apps without changing scope tabs
         var favs = repo.QueryItems(ViewScopeMode.CurrentApp, "notepad.exe", favoritesOnly: true);
@@ -88,12 +97,14 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         var catalog = new GripPetCatalogService(petsDir);
         var pets = catalog.GetAllPets();
 
-        Assert.True(pets.Count >= 5);
+        Assert.True(pets.Count >= 7);
         Assert.Contains(pets, p => p.Id == "dots");
         Assert.Contains(pets, p => p.Id == "elec-mouse");
         Assert.Contains(pets, p => p.Id == "chomp-ball");
         Assert.Contains(pets, p => p.Id == "pixel-cat");
         Assert.Contains(pets, p => p.Id == "arcade-ghost");
+        Assert.Contains(pets, p => p.Id == "cyber-bot");
+        Assert.Contains(pets, p => p.Id == "happy-slime");
 
         foreach (var pet in pets.Where(p => p.Mode == "pixel"))
         {
@@ -188,5 +199,34 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         store.Update(s => s.GripPetId = "elec-mouse");
         store.Reload();
         Assert.Equal("elec-mouse", store.Current.GripPetId);
+    }
+
+    [Fact]
+    public void ScreenshotCache_SupportsFavoritesFilterAndPreservesOrder()
+    {
+        var cacheDir = Path.Combine(_tempDir, "shots");
+        var cache = new ScreenshotCacheService(cacheDir);
+
+        using var bmp = new Bitmap(64, 48, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp)) g.Clear(Color.SteelBlue);
+        var png = Win32ScreenCapture.CropToPngAndDib(bmp, new Rectangle(0, 0, 64, 48)).PngBytes;
+
+        var s1 = cache.SaveNew(png, png, 64, 48, 1, 1, new ScreenshotTargetInfo { AppKey = "a.exe", AppName = "AppA", WindowTitle = "One" }, [], ScreenshotFrameOptions.None, 100);
+        Thread.Sleep(15);
+        var s2 = cache.SaveNew(png, png, 64, 48, 1, 1, new ScreenshotTargetInfo { AppKey = "b.exe", AppName = "AppB", WindowTitle = "Two" }, [], ScreenshotFrameOptions.None, 100);
+
+        var beforeOrder = cache.GetEntries().Select(e => e.Id).ToList();
+        Assert.Equal([s2.Id, s1.Id], beforeOrder);
+
+        Assert.True(cache.SetFavorite(s1.Id, true));
+        Assert.Equal(beforeOrder, cache.GetEntries().Select(e => e.Id).ToList());
+
+        var favOnly = cache.GetEntries(favoritesOnly: true);
+        Assert.Single(favOnly);
+        Assert.Equal(s1.Id, favOnly[0].Id);
+
+        // Reload from disk verifies index.json persistence
+        var reloaded = new ScreenshotCacheService(cacheDir);
+        Assert.Single(reloaded.GetEntries(favoritesOnly: true));
     }
 }

@@ -14,14 +14,23 @@
 
         <!-- Top DIY Grip Pet + Compact Action Row + Pinned Badge -->
         <StackPanel Grid.Row="0" HorizontalAlignment="Center">
-            <Border Width="88" Height="26"
-                    Background="{StaticResource BgGripPillBrush}"
+            <Border Width="88" Height="28"
                     CornerRadius="7"
                     Margin="0,0,0,5"
                     Cursor="SizeAll"
                     ToolTip="{DynamicResource Str_GripPetTooltip}"
                     MouseRightButtonUp="GripPet_MouseRightButtonUp">
-                <controls:GripPetControl Pet="{Binding ActiveGripPet}" IsHorizontalGrip="True" PetSize="22" />
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="{StaticResource BgGripPillBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasCustomGripPet}" Value="True">
+                                <Setter Property="Background" Value="Transparent" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <controls:GripPetControl Pet="{Binding ActiveGripPet}" IsHorizontalGrip="True" PetSize="26" />
             </Border>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,5">

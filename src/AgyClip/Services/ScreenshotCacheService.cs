@@ -62,11 +62,13 @@ public sealed class ScreenshotCacheService : IScreenshotCacheService
         LoadIndex();
     }
 
-    public IReadOnlyList<ScreenshotCacheEntry> GetEntries(string? searchKeyword = null)
+    public IReadOnlyList<ScreenshotCacheEntry> GetEntries(string? searchKeyword = null, bool favoritesOnly = false)
     {
         lock (_sync)
         {
             IEnumerable<ScreenshotCacheEntry> query = _entries;
+            if (favoritesOnly)
+                query = query.Where(e => e.IsFavorite);
             if (!string.IsNullOrWhiteSpace(searchKeyword))
             {
                 var kw = searchKeyword!.Trim();
@@ -209,6 +211,29 @@ public sealed class ScreenshotCacheService : IScreenshotCacheService
         return snapshot;
     }
 
+    public bool SetFavorite(string id, bool isFavorite)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return false;
+
+        bool changed = false;
+        lock (_sync)
+        {
+            var existing = _entries.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (existing is null) return false;
+            if (existing.IsFavorite != isFavorite)
+            {
+                existing.IsFavorite = isFavorite;
+                existing.UpdatedAtUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                SaveIndexLocked();
+                changed = true;
+            }
+        }
+
+        if (changed)
+            CacheChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
     public bool Delete(string id)
     {
         if (string.IsNullOrWhiteSpace(id)) return false;
@@ -271,11 +296,23 @@ public sealed class ScreenshotCacheService : IScreenshotCacheService
         for (int i = 0; i < _entries.Count; i++)
             total += _entries[i].TotalBytes;
 
-        // Evict oldest LRU entries while always preserving at least the single newest capture
+        // Evict oldest non-favorite LRU entries first, preserving favorites and at least the single newest capture
         while (total > maxBytes && _entries.Count > 1)
         {
-            var oldest = _entries[_entries.Count - 1];
-            _entries.RemoveAt(_entries.Count - 1);
+            int victimIdx = -1;
+            for (int i = _entries.Count - 1; i >= 1; i--)
+            {
+                if (!_entries[i].IsFavorite)
+                {
+                    victimIdx = i;
+                    break;
+                }
+            }
+            if (victimIdx < 0)
+                victimIdx = _entries.Count - 1;
+
+            var oldest = _entries[victimIdx];
+            _entries.RemoveAt(victimIdx);
             total -= oldest.TotalBytes;
             DeleteFilesQuietly(oldest.Id);
         }
@@ -370,6 +407,7 @@ public sealed class ScreenshotCacheService : IScreenshotCacheService
         ScaleX = e.ScaleX,
         ScaleY = e.ScaleY,
         TotalBytes = e.TotalBytes,
+        IsFavorite = e.IsFavorite,
         Annotations = e.Annotations.ToList(),
         Frame = e.Frame ?? ScreenshotFrameOptions.None
     };

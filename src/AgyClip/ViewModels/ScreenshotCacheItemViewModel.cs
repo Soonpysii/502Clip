@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AgyClip.Models;
 using AgyClip.Services;
@@ -10,8 +11,17 @@ namespace AgyClip.ViewModels;
 /// </summary>
 public sealed class ScreenshotCacheItemViewModel
 {
+    private static readonly SolidColorBrush FavoriteActiveBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(245, 158, 11));
+    private static readonly SolidColorBrush FavoriteIdleBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(174, 174, 178));
+
     public ScreenshotCacheEntry Entry { get; }
     public string Id => Entry.Id;
+    public bool IsFavorite => Entry.IsFavorite;
+    public string FavoriteIcon => Entry.IsFavorite ? "★" : "☆";
+    public SolidColorBrush FavoriteBrush => Entry.IsFavorite ? FavoriteActiveBrush : FavoriteIdleBrush;
+    public string FavoriteTooltip => Entry.IsFavorite
+        ? AppLocalization.T("Str_FavoriteRemove")
+        : AppLocalization.T("Str_FavoriteAdd");
     public BitmapImage? Thumbnail { get; }
     public bool HasThumbnail => Thumbnail is not null;
 
@@ -67,5 +77,12 @@ public sealed class ScreenshotCacheItemViewModel
         if (local.Date == now.Date.AddDays(-1))
             return AppLocalization.F("Str_TimeYesterday", local.ToString("HH:mm", CultureInfo.InvariantCulture));
         return local.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    private static SolidColorBrush FreezeBrush(System.Windows.Media.Color color)
+    {
+        var b = new SolidColorBrush(color);
+        b.Freeze();
+        return b;
     }
 }

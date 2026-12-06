@@ -789,9 +789,9 @@ public sealed class SqliteClipRepository : IClipRepository
         {
             var conn = GetConnection();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "UPDATE clip_items SET is_favorite = $fav, updated_at = $now WHERE id = $id;";
+            // Intentionally preserve updated_at so toggling favorite never shifts item sort order
+            cmd.CommandText = "UPDATE clip_items SET is_favorite = $fav WHERE id = $id;";
             cmd.Parameters.AddWithValue("$fav", isFavorite ? 1 : 0);
-            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             cmd.Parameters.AddWithValue("$id", id);
             cmd.ExecuteNonQuery();
         }

@@ -30,6 +30,7 @@ public partial class StandardPanelView : UserControl
     public event EventHandler<ClipItemViewModel>? ItemEditClicked;
     public event EventHandler<ClipItemViewModel>? ItemDeleteClicked;
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheItemClicked;
+    public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheFavoriteClicked;
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheCopyClicked;
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheDeleteClicked;
     public event EventHandler? ScreenshotCacheClearClicked;
@@ -156,6 +157,13 @@ public partial class StandardPanelView : UserControl
 
         if (sender is FrameworkElement { DataContext: ScreenshotCacheItemViewModel vm })
             ScreenshotCacheItemClicked?.Invoke(this, vm);
+    }
+
+    private void ShotCardFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ScreenshotCacheItemViewModel vm })
+            ScreenshotCacheFavoriteClicked?.Invoke(this, vm);
     }
 
     private void ShotCardCopy_Click(object sender, RoutedEventArgs e)

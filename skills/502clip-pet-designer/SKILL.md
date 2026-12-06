@@ -44,9 +44,10 @@ A `.502pet` file is a single self-contained UTF-8 JSON object with 3 supported r
 }
 ```
 
-- `id`: lowercase ASCII `[a-z0-9-_]`, unique (avoid built-ins `dots`, `elec-mouse`, `chomp-ball`, `pixel-cat`, `arcade-ghost`).
-- `fps`: animation speed in frames per second (`0.5`–`24.0`). Recommended: `3.0`–`6.0` for cozy idle loops.
+- `id`: lowercase ASCII `[a-z0-9-_]`, unique (avoid built-ins `dots`, `elec-mouse`, `chomp-ball`, `pixel-cat`, `arcade-ghost`, `cyber-bot`, `happy-slime`).
+- `fps`: animation speed in frames per second (`0.5`–`24.0`). Recommended: `3.5`–`5.5` for expressive active loops.
 - `bouncePx`: optional gentle vertical floating/breathing bounce (`0.0`–`3.0` DIP). Set `0` for grounded pets, `0.8`–`1.6` for cute bouncy/floating pets.
+- **Activity-Driven 10s Idle Rule (`v1.2.1+`)**: Whenever the user interacts with 502Clip (copy, paste, save, screenshot, favorite, drag, hover), the pet animates through `frames[0..N]`. After **10 seconds of inactivity**, 502Clip automatically settles the pet onto **`frames[0]`** as a static resting image (0% CPU). Therefore, ALWAYS design `frames[0]` as a clean, balanced, adorable resting pose, and put lively reactions (blink, jump, spark, wave, heart, squish) in `frames[1..N]`!
 
 ---
 

@@ -22,7 +22,7 @@
                     MouseRightButtonUp="GripPet_MouseRightButtonUp">
                 <Border.Style>
                     <Style TargetType="Border">
-                        <Setter Property="Background" Value="{StaticResource BgGripPillBrush}" />
+                        <Setter Property="Background" Value="{DynamicResource BgGripPillBrush}" />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding HasCustomGripPet}" Value="True">
                                 <Setter Property="Background" Value="Transparent" />
@@ -102,7 +102,7 @@
                                     MouseRightButtonUp="Chip_MouseRightButtonUp">
                                 <TextBlock x:Name="VChipText"
                                            Text="{Binding CompactVerticalLabel}"
-                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
                                            FontSize="11.5"
                                            FontWeight="Medium"
                                            VerticalAlignment="Center"
@@ -111,13 +111,13 @@
                             <DataTemplate.Triggers>
                                 <Trigger SourceName="VChip" Property="IsMouseOver" Value="True">
                                     <Setter TargetName="VChip" Property="Background" Value="{Binding ChipHoverBrush}" />
-                                    <Setter TargetName="VChip" Property="BorderBrush" Value="{StaticResource TextMutedBrush}" />
+                                    <Setter TargetName="VChip" Property="BorderBrush" Value="{DynamicResource TextMutedBrush}" />
                                 </Trigger>
                                 <DataTrigger Binding="{Binding JustCopied}" Value="True">
-                                    <Setter TargetName="VChip" Property="Background" Value="{StaticResource SuccessChipBgBrush}" />
-                                    <Setter TargetName="VChip" Property="BorderBrush" Value="{StaticResource SuccessBrush}" />
+                                    <Setter TargetName="VChip" Property="Background" Value="{DynamicResource SuccessChipBgBrush}" />
+                                    <Setter TargetName="VChip" Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
                                     <Setter TargetName="VChipText" Property="Text" Value="✓" />
-                                    <Setter TargetName="VChipText" Property="Foreground" Value="{StaticResource SuccessChipInkBrush}" />
+                                    <Setter TargetName="VChipText" Property="Foreground" Value="{DynamicResource SuccessChipInkBrush}" />
                                     <Setter TargetName="VChipText" Property="FontWeight" Value="Bold" />
                                 </DataTrigger>
                             </DataTemplate.Triggers>
@@ -127,7 +127,7 @@
             </ScrollViewer>
 
             <TextBlock Text="{DynamicResource Str_EmptyCompactV}"
-                       Foreground="{StaticResource TextMutedBrush}"
+                       Foreground="{DynamicResource TextMutedBrush}"
                        FontSize="11"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
@@ -137,7 +137,7 @@
 
         <!-- Bottom Compact Mode Row + Screenshot + Vertical Resize Thumb -->
         <StackPanel Grid.Row="2" HorizontalAlignment="Center" Margin="0,4,0,0">
-            <Border Height="1" Width="76" Background="{StaticResource BorderDividerBrush}" Margin="0,0,0,4" />
+            <Border Height="1" Width="76" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,4" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                 <Button Width="22" Height="22" Style="{StaticResource IconButtonStyle}"
                         ToolTip="{DynamicResource Str_ScreenshotTooltip}" Click="Screenshot_Click">
@@ -168,7 +168,7 @@
                 <Thumb.Template>
                     <ControlTemplate TargetType="Thumb">
                         <Border Background="Transparent">
-                            <Border Height="2.5" Width="24" CornerRadius="1.5" Background="{StaticResource GripThumbBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Border Height="2.5" Width="24" CornerRadius="1.5" Background="{DynamicResource GripThumbBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                     </ControlTemplate>
                 </Thumb.Template>

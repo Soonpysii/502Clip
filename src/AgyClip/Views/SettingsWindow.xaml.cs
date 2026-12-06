@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Navigation;
+using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Services;
 
@@ -19,6 +20,7 @@ public partial class SettingsWindow : Window
     private readonly IGripPetCatalogService? _gripPetCatalog;
     private readonly ObservableCollection<AppMappingRow> _appMappings = new();
     private readonly string _originalLanguage;
+    private readonly string _originalTheme;
     private bool _isLoadingUi;
     private bool _saved;
 
@@ -36,7 +38,9 @@ public partial class SettingsWindow : Window
         _screenshotCache = screenshotCache;
         _gripPetCatalog = gripPetCatalog;
         _originalLanguage = AppLocalization.NormalizeLanguage(settingsStore.Current.Language);
+        _originalTheme = AppThemeService.NormalizeTheme(settingsStore.Current.Theme);
 
+        ThemeBridge.ApplyTitleBar(this);
         LoadUiFromSettings();
         LoadAboutInfo();
         Closed += OnClosed;
@@ -60,6 +64,7 @@ public partial class SettingsWindow : Window
             AutoPasteCheckBox.IsChecked = settings.AutoPasteOnClick;
             AutoCaptureCheckBox.IsChecked = settings.AutoCaptureClipboard;
             SelectComboByTag(LanguageComboBox, AppLocalization.NormalizeLanguage(settings.Language));
+            SelectComboByTag(ThemeComboBox, AppThemeService.NormalizeTheme(settings.Theme));
             SelectComboByTag(DisplayModeComboBox, settings.DisplayMode.ToString());
             SelectComboByTag(DockEdgeComboBox, settings.DefaultDockEdge.ToString());
             AutoHideCheckBox.IsChecked = settings.AutoHideWhenDocked;
@@ -125,6 +130,14 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void ThemeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingUi) return;
+        var themeTag = (ThemeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (!string.IsNullOrWhiteSpace(themeTag))
+            AppThemeService.SetTheme(themeTag);
+    }
+
     private void RefreshLocalizedHeaders()
     {
         ColAppHeader.Header = AppLocalization.T("Str_ColApp");
@@ -159,10 +172,12 @@ public partial class SettingsWindow : Window
         StartupService.SetStartupEnabled(runStartup);
 
         var selectedLang = AppLocalization.NormalizeLanguage((LanguageComboBox.SelectedItem as ComboBoxItem)?.Tag as string);
+        var selectedTheme = AppThemeService.NormalizeTheme((ThemeComboBox.SelectedItem as ComboBoxItem)?.Tag as string);
 
         _settingsStore.Update(s =>
         {
             s.Language = selectedLang;
+            s.Theme = selectedTheme;
 
             var modeTag = (DisplayModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
             if (Enum.TryParse<WindowDisplayMode>(modeTag, out var parsedMode))
@@ -213,6 +228,7 @@ public partial class SettingsWindow : Window
         });
 
         AppLocalization.SetLanguage(selectedLang);
+        AppThemeService.SetTheme(selectedTheme);
 
         var mappings = _appMappings.ToDictionary(
             r => r.AppKey,
@@ -236,7 +252,10 @@ public partial class SettingsWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         if (!_saved)
+        {
             AppLocalization.SetLanguage(_originalLanguage);
+            AppThemeService.SetTheme(_originalTheme);
+        }
     }
 
     private void RepoHyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)

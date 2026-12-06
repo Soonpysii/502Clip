@@ -9,14 +9,14 @@
               Data="{StaticResource IconGripVerticalGeo}"
               Width="14" Height="14"
               Stretch="Uniform"
-              Fill="{StaticResource TextSecondaryBrush}"
+              Fill="{DynamicResource TextSecondaryBrush}"
               HorizontalAlignment="Center"
               VerticalAlignment="Center" />
 
         <!-- Classic Horizontal 3-dot grip -->
         <TextBlock x:Name="DotsHorizontalText"
                    Text="⋯"
-                   Foreground="{StaticResource TextSecondaryBrush}"
+                   Foreground="{DynamicResource TextSecondaryBrush}"
                    FontSize="14"
                    FontWeight="Bold"
                    HorizontalAlignment="Center"

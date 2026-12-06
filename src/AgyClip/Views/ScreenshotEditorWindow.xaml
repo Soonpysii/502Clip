@@ -151,7 +151,7 @@
                     <TextBlock x:Name="MetaInfoText" FontSize="11.5" Foreground="#8E8E93" Margin="10,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock x:Name="StatusFeedbackText" HorizontalAlignment="Right" VerticalAlignment="Center"
-                           FontSize="12" FontWeight="Medium" Foreground="{StaticResource BrandOrangeBrush}" />
+                           FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrandOrangeBrush}" />
             </Grid>
         </Border>
 
@@ -257,7 +257,7 @@
                     <Border Width="1" Height="18" Background="#E2E2E8" Margin="6,0,8,0" />
 
                     <Button Content="{DynamicResource Str_ShotEditorSaveCache}"
-                            Background="{StaticResource BrandOrangeBrush}"
+                            Background="{DynamicResource BrandOrangeBrush}"
                             Foreground="#FFFFFF"
                             Style="{StaticResource PrimaryButtonStyle}"
                             Height="30" MinHeight="30" Padding="11,0" FontSize="12" Margin="0,0,5,0"
@@ -280,7 +280,7 @@
                 <StackPanel x:Name="OcrActionBar" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
                     <Button x:Name="OcrCopySelectedBtn"
                             Content="{DynamicResource Str_ShotOcrCopySelected}"
-                            Background="{StaticResource BrandOrangeBrush}"
+                            Background="{DynamicResource BrandOrangeBrush}"
                             Foreground="#FFFFFF"
                             Style="{StaticResource PrimaryButtonStyle}"
                             Height="30" MinHeight="30" Padding="11,0" FontSize="12" Margin="0,0,5,0"

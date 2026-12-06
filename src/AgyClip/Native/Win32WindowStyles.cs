@@ -127,6 +127,32 @@ public static class Win32WindowStyles
         }
     }
 
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    /// <summary>
+    /// Applies Windows 10 (1903+) / Windows 11 native dark or light title bar chrome.
+    /// </summary>
+    public static void ApplyImmersiveDarkTitleBar(IntPtr hwnd, bool isDark)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            int useDark = isDark ? 1 : 0;
+            if (DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, sizeof(int)) != 0)
+            {
+                _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, ref useDark, sizeof(int));
+            }
+        }
+        catch
+        {
+            // Ignore on unsupported Windows builds
+        }
+    }
+
     public static string FormatHotkeyDisplay(uint modifiers, uint vk)
     {
         var parts = new List<string>();

@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
@@ -46,6 +47,19 @@ public partial class GripPetManagerWindow : Window
     private GripPetDefinition? _activePet;
     private GripPetState _selectedPreviewState = GripPetState.Idle;
 
+    private static SolidColorBrush ResolveThemeBrush(string key, SolidColorBrush fallback) =>
+        System.Windows.Application.Current?.TryFindResource(key) as SolidColorBrush ?? fallback;
+
+    private static SolidColorBrush ThemeActiveBgBrush => ResolveThemeBrush("BrandOrangeSoftBrush", ActiveBgBrush);
+    private static SolidColorBrush ThemeIdleBorderBrush => ResolveThemeBrush("BorderSubtleBrush", IdleBorderBrush);
+    private static SolidColorBrush ThemeIdleBgBrush => ResolveThemeBrush("BgStageBrush", IdleBgBrush);
+    private static SolidColorBrush ThemeHoverBgBrush => ResolveThemeBrush("BgSubtleHoverBrush", HoverBgBrush);
+    private static SolidColorBrush ThemeMutedFgBrush => ResolveThemeBrush("TextSecondaryBrush", MutedFgBrush);
+    private static SolidColorBrush ThemePrimaryFgBrush => ResolveThemeBrush("TextPrimaryBrush", PrimaryFgBrush);
+    private static SolidColorBrush ThemeSuccessBgBrush => ResolveThemeBrush("SuccessBgBrush", SuccessBgBrush);
+    private static SolidColorBrush ThemeSuccessBorderBrush => ResolveThemeBrush("SuccessBrush", SuccessBorderBrush);
+    private static SolidColorBrush ThemeSuccessFgBrush => ResolveThemeBrush("SuccessChipInkBrush", SuccessFgBrush);
+
     public bool Changed { get; private set; }
 
     public GripPetManagerWindow(
@@ -54,6 +68,7 @@ public partial class GripPetManagerWindow : Window
         Action<string>? onPetSelected = null)
     {
         InitializeComponent();
+        ThemeBridge.ApplyTitleBar(this);
         _catalog = catalog;
         _settingsStore = settingsStore;
         _onPetSelected = onPetSelected;
@@ -143,9 +158,9 @@ public partial class GripPetManagerWindow : Window
         btn.Cursor = Cursors.Hand;
         btn.FontSize = 11.5;
         btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
-        btn.Background = active ? ActiveBgBrush : IdleBgBrush;
-        btn.Foreground = active ? ActiveBorderBrush : MutedFgBrush;
-        btn.BorderBrush = active ? ActiveBorderBrush : IdleBorderBrush;
+        btn.Background = active ? ThemeActiveBgBrush : ThemeIdleBgBrush;
+        btn.Foreground = active ? ActiveBorderBrush : ThemeMutedFgBrush;
+        btn.BorderBrush = active ? ActiveBorderBrush : ThemeIdleBorderBrush;
         btn.BorderThickness = new Thickness(active ? 1.4 : 1.0);
         btn.Padding = new Thickness(0);
 
@@ -174,8 +189,8 @@ public partial class GripPetManagerWindow : Window
             Padding = new Thickness(6, 8, 6, 7),
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(isActive ? 1.8 : 1.0),
-            BorderBrush = isActive ? ActiveBorderBrush : IdleBorderBrush,
-            Background = isActive ? ActiveBgBrush : IdleBgBrush,
+            BorderBrush = isActive ? ActiveBorderBrush : ThemeIdleBorderBrush,
+            Background = isActive ? ThemeActiveBgBrush : ThemeIdleBgBrush,
             Cursor = Cursors.Hand
         };
 
@@ -237,7 +252,7 @@ public partial class GripPetManagerWindow : Window
             Text = GripPetCatalogService.GetLocalizedName(pet),
             FontSize = 12,
             FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Medium,
-            Foreground = PrimaryFgBrush,
+            Foreground = ThemePrimaryFgBrush,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 4, 0, 2)
@@ -254,15 +269,15 @@ public partial class GripPetManagerWindow : Window
             Text = badgeLabel,
             FontSize = 10,
             FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal,
-            Foreground = isActive ? ActiveBorderBrush : MutedFgBrush,
+            Foreground = isActive ? ActiveBorderBrush : ThemeMutedFgBrush,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Center
         };
         Grid.SetRow(badgeText, 2);
         grid.Children.Add(badgeText);
 
         card.Child = grid;
-        card.MouseEnter += (_, _) => { if (!isActive) card.Background = HoverBgBrush; };
-        card.MouseLeave += (_, _) => { if (!isActive) card.Background = IdleBgBrush; };
+        card.MouseEnter += (_, _) => { if (!isActive) card.Background = ThemeHoverBgBrush; };
+        card.MouseLeave += (_, _) => { if (!isActive) card.Background = ThemeIdleBgBrush; };
         card.MouseLeftButtonUp += (_, _) => ActivatePet(pet.Id);
         return card;
     }
@@ -373,9 +388,9 @@ public partial class GripPetManagerWindow : Window
         if (copied)
         {
             CopyAiPromptBtn.Content = AppLocalization.T("Str_BtnCopyPetSkillDone");
-            CopyAiPromptBtn.Background = SuccessBgBrush;
-            CopyAiPromptBtn.BorderBrush = SuccessBorderBrush;
-            CopyAiPromptBtn.Foreground = SuccessFgBrush;
+            CopyAiPromptBtn.Background = ThemeSuccessBgBrush;
+            CopyAiPromptBtn.BorderBrush = ThemeSuccessBorderBrush;
+            CopyAiPromptBtn.Foreground = ThemeSuccessFgBrush;
             _copyBtnResetTimer.Stop();
             _copyBtnResetTimer.Start();
 
@@ -433,7 +448,7 @@ public partial class GripPetManagerWindow : Window
         if (canDrop)
         {
             DropBarBorder.BorderBrush = DropHighlightBorderBrush;
-            DropBarBorder.Background = DropHighlightBgBrush;
+            DropBarBorder.Background = ThemeActiveBgBrush;
         }
         e.Handled = true;
     }
@@ -454,7 +469,7 @@ public partial class GripPetManagerWindow : Window
     private void ResetDropBarVisual()
     {
         DropBarBorder.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
-        DropBarBorder.Background = Brushes.White;
+        DropBarBorder.SetResourceReference(Border.BackgroundProperty, "BgCardBrush");
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

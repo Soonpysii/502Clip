@@ -5,6 +5,7 @@ public sealed class AppSettings
     public DockEdge DefaultDockEdge { get; set; } = DockEdge.Right;
     public WindowDisplayMode DisplayMode { get; set; } = WindowDisplayMode.Standard;
     public string Language { get; set; } = "zh-CN";
+    public string Theme { get; set; } = "light";
     public bool AutoHideWhenDocked { get; set; } = true;
     public int CollapseDelayMs { get; set; } = 350;
     public int ExpandDelayMs { get; set; } = 80;

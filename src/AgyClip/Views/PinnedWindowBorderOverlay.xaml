@@ -13,7 +13,7 @@
         Height="10"
         ResizeMode="NoResize"
         IsHitTestVisible="False">
-    <Border BorderBrush="{StaticResource BrandOrangeBrush}"
+    <Border BorderBrush="{DynamicResource BrandOrangeBrush}"
             BorderThickness="2.5"
             CornerRadius="8"
             Background="Transparent"

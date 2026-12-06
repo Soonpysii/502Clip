@@ -10,8 +10,8 @@
         MinHeight="460"
         WindowStartupLocation="CenterScreen"
         Topmost="True"
-        Background="{StaticResource BgPrimaryBrush}"
-        Foreground="{StaticResource TextPrimaryBrush}"
+        Background="{DynamicResource BgPrimaryBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI"
         ResizeMode="CanResize">
 
@@ -21,30 +21,30 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TabControl Grid.Row="0" Background="#FFFFFF" BorderBrush="{StaticResource BorderSubtleBrush}" Padding="0">
+        <TabControl Grid.Row="0" Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" Padding="0">
             <!-- Tab 1: General & Appearance -->
             <TabItem Header="{DynamicResource Str_SettingsTabGeneral}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="18">
                     <StackPanel>
-                        <TextBlock Text="{DynamicResource Str_SectionBehavior}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="{DynamicResource Str_SectionBehavior}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{DynamicResource TextPrimaryBrush}" />
 
-                        <CheckBox x:Name="AutoPasteCheckBox" Content="{DynamicResource Str_OptAutoPaste}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" />
-                        <CheckBox x:Name="AutoCaptureCheckBox" Content="{DynamicResource Str_OptAutoCapture}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" />
-                        <CheckBox x:Name="AutoFollowCheckBox" Content="{DynamicResource Str_OptAutoFollow}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" />
-                        <CheckBox x:Name="ShowTopmostBorderCheckBox" Content="{DynamicResource Str_OptTopmostBorder}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" />
-                        <CheckBox x:Name="UnpinOnExitCheckBox" Content="{DynamicResource Str_OptUnpinOnExit}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,14" />
+                        <CheckBox x:Name="AutoPasteCheckBox" Content="{DynamicResource Str_OptAutoPaste}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                        <CheckBox x:Name="AutoCaptureCheckBox" Content="{DynamicResource Str_OptAutoCapture}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                        <CheckBox x:Name="AutoFollowCheckBox" Content="{DynamicResource Str_OptAutoFollow}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                        <CheckBox x:Name="ShowTopmostBorderCheckBox" Content="{DynamicResource Str_OptTopmostBorder}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                        <CheckBox x:Name="UnpinOnExitCheckBox" Content="{DynamicResource Str_OptUnpinOnExit}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,14" />
 
-                        <Border Height="1" Background="#EBEBF0" Margin="0,0,0,14" />
+                        <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,14" />
 
-                        <TextBlock Text="{DynamicResource Str_SectionAppearance}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="{DynamicResource Str_SectionAppearance}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{DynamicResource TextPrimaryBrush}" />
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="130" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_LabelLanguage}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <ComboBox x:Name="LanguageComboBox" Grid.Column="1" Height="30" Background="#FFFFFF" Foreground="#1D1D1F" SelectionChanged="LanguageComboBox_SelectionChanged">
+                            <TextBlock Text="{DynamicResource Str_LabelLanguage}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <ComboBox x:Name="LanguageComboBox" Grid.Column="1" Height="30" SelectionChanged="LanguageComboBox_SelectionChanged">
                                 <ComboBoxItem Content="简体中文" Tag="zh-CN" />
                                 <ComboBoxItem Content="English" Tag="en-US" />
                             </ComboBox>
@@ -55,8 +55,20 @@
                                 <ColumnDefinition Width="130" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_LabelDisplayMode}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <ComboBox x:Name="DisplayModeComboBox" Grid.Column="1" Height="30" Background="#FFFFFF" Foreground="#1D1D1F">
+                            <TextBlock Text="{DynamicResource Str_LabelTheme}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <ComboBox x:Name="ThemeComboBox" Grid.Column="1" Height="30" SelectionChanged="ThemeComboBox_SelectionChanged">
+                                <ComboBoxItem Content="{DynamicResource Str_ThemeLight}" Tag="light" />
+                                <ComboBoxItem Content="{DynamicResource Str_ThemeDark}" Tag="dark" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Str_LabelDisplayMode}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <ComboBox x:Name="DisplayModeComboBox" Grid.Column="1" Height="30">
                                 <ComboBoxItem Content="{DynamicResource Str_ModeStandard}" Tag="Standard" />
                                 <ComboBoxItem Content="{DynamicResource Str_ModeHorizontal}" Tag="CompactHorizontal" />
                                 <ComboBoxItem Content="{DynamicResource Str_ModeVertical}" Tag="CompactVertical" />
@@ -68,8 +80,8 @@
                                 <ColumnDefinition Width="130" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_LabelDockEdge}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <ComboBox x:Name="DockEdgeComboBox" Grid.Column="1" Height="30" Background="#FFFFFF" Foreground="#1D1D1F">
+                            <TextBlock Text="{DynamicResource Str_LabelDockEdge}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <ComboBox x:Name="DockEdgeComboBox" Grid.Column="1" Height="30">
                                 <ComboBoxItem Content="{DynamicResource Str_DockRight}" Tag="Right" />
                                 <ComboBoxItem Content="{DynamicResource Str_DockLeft}" Tag="Left" />
                                 <ComboBoxItem Content="{DynamicResource Str_DockTop}" Tag="Top" />
@@ -77,7 +89,7 @@
                             </ComboBox>
                         </Grid>
 
-                        <CheckBox x:Name="AutoHideCheckBox" Content="{DynamicResource Str_OptAutoHide}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,2,0,10" />
+                        <CheckBox x:Name="AutoHideCheckBox" Content="{DynamicResource Str_OptAutoHide}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2,0,10" />
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
@@ -85,9 +97,9 @@
                                 <ColumnDefinition Width="96" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_LabelCollapseDelay}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Text="{DynamicResource Str_LabelCollapseDelay}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
                             <TextBox x:Name="CollapseDelayBox" Grid.Column="1" Height="30" Style="{StaticResource AppleTextBoxStyle}" />
-                            <TextBlock Grid.Column="2" Text="ms" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="12" />
+                            <TextBlock Grid.Column="2" Text="ms" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
                         </Grid>
 
                         <Grid Margin="0,0,0,12">
@@ -96,9 +108,9 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="42" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_LabelEdgeOpacity}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Text="{DynamicResource Str_LabelEdgeOpacity}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
                             <Slider x:Name="OpacitySlider" Grid.Column="1" Minimum="0.25" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="False" VerticalAlignment="Center" />
-                            <TextBlock x:Name="OpacityValueText" Grid.Column="2" Text="80%" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock x:Name="OpacityValueText" Grid.Column="2" Text="80%" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
                         </Grid>
 
                         <!-- DIY Drag Grip Pet (.502pet) Picker -->
@@ -108,11 +120,11 @@
                                 <ColumnDefinition Width="44" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_LabelGripPet}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <Border Grid.Column="1" Width="36" Height="36" Background="Transparent" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left">
+                            <TextBlock Text="{DynamicResource Str_LabelGripPet}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <Border Grid.Column="1" Width="36" Height="36" Background="Transparent" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left">
                                 <controls:GripPetControl x:Name="GripPetPreview" IsHorizontalGrip="False" PetSize="30" AlwaysAnimate="True" />
                             </Border>
-                            <ComboBox x:Name="GripPetComboBox" Grid.Column="2" Height="32" Background="#FFFFFF" Foreground="#1D1D1F" VerticalAlignment="Center" SelectionChanged="GripPetComboBox_SelectionChanged" />
+                            <ComboBox x:Name="GripPetComboBox" Grid.Column="2" Height="32" VerticalAlignment="Center" SelectionChanged="GripPetComboBox_SelectionChanged" />
                         </Grid>
 
                         <StackPanel Orientation="Horizontal" Margin="130,0,0,14">
@@ -125,27 +137,27 @@
                                     Click="ManagePets_Click" />
                         </StackPanel>
 
-                        <Border Height="1" Background="#EBEBF0" Margin="0,0,0,14" />
+                        <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,14" />
 
-                        <TextBlock Text="{DynamicResource Str_SectionSystem}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="{DynamicResource Str_SectionSystem}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{DynamicResource TextPrimaryBrush}" />
 
-                        <CheckBox x:Name="StartupCheckBox" Content="{DynamicResource Str_OptStartup}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                        <CheckBox x:Name="StartupCheckBox" Content="{DynamicResource Str_OptStartup}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
 
                         <Grid Margin="0,0,0,8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="130" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_LabelHotkey}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Text="{DynamicResource Str_LabelHotkey}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <ComboBox x:Name="HotkeyModComboBox" Width="116" Height="30" Foreground="#1D1D1F" Margin="0,0,8,0">
+                                <ComboBox x:Name="HotkeyModComboBox" Width="116" Height="30" Margin="0,0,8,0">
                                     <ComboBoxItem Content="Alt" Tag="1" />
                                     <ComboBoxItem Content="Ctrl" Tag="2" />
                                     <ComboBoxItem Content="Ctrl + Alt" Tag="3" />
                                     <ComboBoxItem Content="Ctrl + Shift" Tag="6" />
                                     <ComboBoxItem Content="Alt + Shift" Tag="5" />
                                 </ComboBox>
-                                <ComboBox x:Name="HotkeyKeyComboBox" Width="88" Height="30" Foreground="#1D1D1F">
+                                <ComboBox x:Name="HotkeyKeyComboBox" Width="88" Height="30">
                                     <ComboBoxItem Content="A" Tag="65" />
                                     <ComboBoxItem Content="Q" Tag="81" />
                                     <ComboBoxItem Content="S" Tag="83" />
@@ -159,7 +171,7 @@
                         </Grid>
 
                         <TextBlock Text="{DynamicResource Str_HotkeySummary}"
-                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
                                    FontSize="11.5"
                                    Margin="130,0,0,0" />
                     </StackPanel>
@@ -177,10 +189,10 @@
                     </Grid.RowDefinitions>
 
                     <StackPanel Grid.Row="0" Margin="0,0,0,10">
-                        <TextBlock Text="{DynamicResource Str_SectionSharedGroups}" FontWeight="SemiBold" FontSize="13.5" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="{DynamicResource Str_SectionSharedGroups}" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource TextPrimaryBrush}" />
                         <TextBlock Text="{DynamicResource Str_SharedGroupsDesc}"
                                    TextWrapping="Wrap"
-                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
                                    FontSize="11.5"
                                    Margin="0,4,0,0" />
                     </StackPanel>
@@ -191,13 +203,13 @@
                               CanUserAddRows="False"
                               CanUserDeleteRows="False"
                               HeadersVisibility="Column"
-                              Background="#FFFFFF"
-                              RowBackground="#FFFFFF"
-                              AlternatingRowBackground="#F9F9FB"
-                              Foreground="#1D1D1F"
-                              BorderBrush="{StaticResource BorderSubtleBrush}"
+                              Background="{DynamicResource BgInputBrush}"
+                              RowBackground="{DynamicResource BgCardBrush}"
+                              AlternatingRowBackground="{DynamicResource BgSecondaryBrush}"
+                              Foreground="{DynamicResource TextPrimaryBrush}"
+                              BorderBrush="{DynamicResource BorderSubtleBrush}"
                               GridLinesVisibility="Horizontal"
-                              HorizontalGridLinesBrush="#EBEBF0">
+                              HorizontalGridLinesBrush="{DynamicResource BorderDividerBrush}">
                         <DataGrid.Columns>
                             <DataGridTextColumn x:Name="ColAppHeader" Header="{DynamicResource Str_ColApp}" Binding="{Binding DisplayName}" IsReadOnly="True" Width="140" />
                             <DataGridTextColumn x:Name="ColProcHeader" Header="{DynamicResource Str_ColProcess}" Binding="{Binding AppKey}" IsReadOnly="True" Width="125" />
@@ -208,7 +220,7 @@
                     <TextBlock Grid.Row="2"
                                Text="{DynamicResource Str_SectionIgnored}"
                                FontWeight="SemiBold"
-                               Foreground="{StaticResource TextPrimaryBrush}"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
                                FontSize="12.5"
                                Margin="0,12,0,5" />
 
@@ -218,9 +230,10 @@
                              VerticalScrollBarVisibility="Auto"
                              FontFamily="Consolas"
                              FontSize="12"
-                             Background="#FFFFFF"
-                             Foreground="{StaticResource TextPrimaryBrush}"
-                             BorderBrush="{StaticResource BorderSubtleBrush}"
+                             Background="{DynamicResource BgInputBrush}"
+                             Foreground="{DynamicResource TextPrimaryBrush}"
+                             CaretBrush="{DynamicResource CaretBrush}"
+                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                              Padding="8" />
                 </Grid>
             </TabItem>
@@ -229,17 +242,17 @@
             <TabItem Header="{DynamicResource Str_SettingsTabData}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="18">
                     <StackPanel>
-                        <TextBlock Text="{DynamicResource Str_SectionDataFile}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,8" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="{DynamicResource Str_SectionDataFile}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,8" Foreground="{DynamicResource TextPrimaryBrush}" />
 
-                        <Border Background="#F5F5F7" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,14">
+                        <Border Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock x:Name="DbPathText" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11.5" Foreground="#1D1D1F" />
-                                <TextBlock x:Name="DbStatsText" Margin="0,6,0,10" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                <TextBlock x:Name="DbPathText" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="DbStatsText" Margin="0,6,0,10" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                                 <Button Content="{DynamicResource Str_BtnOpenDir}" Style="{StaticResource SecondaryButtonStyle}" Height="32" HorizontalAlignment="Left" Click="OpenDbFolder_Click" />
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Text="{DynamicResource Str_SectionLimits}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="{DynamicResource Str_SectionLimits}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{DynamicResource TextPrimaryBrush}" />
 
                         <Grid Margin="0,0,0,8">
                             <Grid.ColumnDefinitions>
@@ -247,9 +260,9 @@
                                 <ColumnDefinition Width="96" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_LabelMaxPerApp}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Text="{DynamicResource Str_LabelMaxPerApp}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
                             <TextBox x:Name="MaxPerAppBox" Grid.Column="1" Height="30" Style="{StaticResource AppleTextBoxStyle}" />
-                            <TextBlock Grid.Column="2" Text="{DynamicResource Str_UnitItems}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="12" />
+                            <TextBlock Grid.Column="2" Text="{DynamicResource Str_UnitItems}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
                         </Grid>
 
                         <Grid Margin="0,0,0,8">
@@ -258,9 +271,9 @@
                                 <ColumnDefinition Width="96" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_LabelMaxGlobal}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Text="{DynamicResource Str_LabelMaxGlobal}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
                             <TextBox x:Name="MaxGlobalBox" Grid.Column="1" Height="30" Style="{StaticResource AppleTextBoxStyle}" />
-                            <TextBlock Grid.Column="2" Text="{DynamicResource Str_UnitItems}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="12" />
+                            <TextBlock Grid.Column="2" Text="{DynamicResource Str_UnitItems}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
                         </Grid>
 
                         <Grid Margin="0,0,0,14">
@@ -269,16 +282,16 @@
                                 <ColumnDefinition Width="96" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_LabelMaxItemMb}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Text="{DynamicResource Str_LabelMaxItemMb}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
                             <TextBox x:Name="MaxItemMbBox" Grid.Column="1" Height="30" Style="{StaticResource AppleTextBoxStyle}" />
-                            <TextBlock Grid.Column="2" Text="MB" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="12" />
+                            <TextBlock Grid.Column="2" Text="MB" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
                         </Grid>
 
-                        <Border Height="1" Background="#EBEBF0" Margin="0,2,0,14" />
+                        <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,2,0,14" />
 
-                        <TextBlock Text="{DynamicResource Str_SectionShotCache}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="{DynamicResource Str_SectionShotCache}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{DynamicResource TextPrimaryBrush}" />
 
-                        <CheckBox x:Name="EnableShotCacheCheckBox" Content="{DynamicResource Str_OptEnableShotCache}" Margin="0,0,0,10" />
+                        <CheckBox x:Name="EnableShotCacheCheckBox" Content="{DynamicResource Str_OptEnableShotCache}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
@@ -286,29 +299,29 @@
                                 <ColumnDefinition Width="96" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_LabelShotCacheMaxMb}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Text="{DynamicResource Str_LabelShotCacheMaxMb}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
                             <TextBox x:Name="ShotCacheMaxMbBox" Grid.Column="1" Height="30" Style="{StaticResource AppleTextBoxStyle}" />
-                            <TextBlock Grid.Column="2" Text="MB" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" FontSize="12" />
+                            <TextBlock Grid.Column="2" Text="MB" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
                         </Grid>
 
-                        <Border Background="#F5F5F7" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,14">
+                        <Border Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock x:Name="ShotCacheStatsText" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,10" />
+                                <TextBlock x:Name="ShotCacheStatsText" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,10" />
                                 <WrapPanel>
                                     <Button Content="{DynamicResource Str_BtnOpenCacheDir}" Style="{StaticResource SecondaryButtonStyle}" Height="30" Margin="0,0,8,0" Click="OpenShotCacheDir_Click" />
-                                    <Button Content="{DynamicResource Str_BtnClearShotCache}" Style="{StaticResource SecondaryButtonStyle}" Height="30" Foreground="{StaticResource DangerBrush}" Click="ClearShotCache_Click" />
+                                    <Button Content="{DynamicResource Str_BtnClearShotCache}" Style="{StaticResource SecondaryButtonStyle}" Height="30" Foreground="{DynamicResource DangerBrush}" Click="ClearShotCache_Click" />
                                 </WrapPanel>
                             </StackPanel>
                         </Border>
 
-                        <Border Height="1" Background="#EBEBF0" Margin="0,2,0,14" />
+                        <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,2,0,14" />
 
-                        <TextBlock Text="{DynamicResource Str_SectionBackup}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="{DynamicResource Str_SectionBackup}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{DynamicResource TextPrimaryBrush}" />
                         <WrapPanel>
                             <Button Content="{DynamicResource Str_BtnExport}" Style="{StaticResource PrimaryButtonStyle}" Height="32" Margin="0,0,8,8" Click="ExportBackup_Click" />
                             <Button Content="{DynamicResource Str_BtnMergeImport}" Style="{StaticResource SecondaryButtonStyle}" Height="32" Margin="0,0,8,8" Click="MergeImportBackup_Click" />
                             <Button Content="{DynamicResource Str_BtnReplaceImport}" Style="{StaticResource SecondaryButtonStyle}" Height="32" Margin="0,0,8,8" Click="ReplaceImportBackup_Click" />
-                            <Button Content="{DynamicResource Str_BtnClearHistory}" Style="{StaticResource SecondaryButtonStyle}" Height="32" Foreground="{StaticResource DangerBrush}" Margin="0,0,8,8" Click="ClearHistory_Click" />
+                            <Button Content="{DynamicResource Str_BtnClearHistory}" Style="{StaticResource SecondaryButtonStyle}" Height="32" Foreground="{DynamicResource DangerBrush}" Margin="0,0,8,8" Click="ClearHistory_Click" />
                         </WrapPanel>
                     </StackPanel>
                 </ScrollViewer>
@@ -329,10 +342,10 @@
                                 <TextBlock Text="502Clip"
                                            FontSize="20"
                                            FontWeight="Bold"
-                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
                                            VerticalAlignment="Center" />
-                                <Border Background="{StaticResource BrandOrangeSoftBrush}"
-                                        BorderBrush="{StaticResource BrandOrangeBrush}"
+                                <Border Background="{DynamicResource BrandOrangeSoftBrush}"
+                                        BorderBrush="{DynamicResource BrandOrangeBrush}"
                                         BorderThickness="1"
                                         CornerRadius="6"
                                         Padding="7,1.5"
@@ -342,44 +355,44 @@
                                                Text="v1.0.0"
                                                FontSize="11"
                                                FontWeight="SemiBold"
-                                               Foreground="{StaticResource BrandOrangeBrush}" />
+                                               Foreground="{DynamicResource BrandOrangeBrush}" />
                                 </Border>
                             </StackPanel>
                             <TextBlock Text="{DynamicResource Str_AboutTagline}"
                                        FontSize="12"
-                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
                                        HorizontalAlignment="Center"
                                        Margin="0,6,0,0" />
                         </StackPanel>
 
                         <!-- Structured Info Card -->
-                        <Border Background="#F7F7F9"
-                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                        <Border Background="{DynamicResource BgPrimaryBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
                                 BorderThickness="1"
                                 CornerRadius="11"
                                 Padding="16,12">
                             <StackPanel>
                                 <Grid Margin="0,2,0,9">
-                                    <TextBlock Text="{DynamicResource Str_AboutAuthorLabel}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12.5" />
-                                    <TextBlock Text="SoonpySii" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12.5" />
+                                    <TextBlock Text="{DynamicResource Str_AboutAuthorLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" />
+                                    <TextBlock Text="SoonpySii" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5" />
                                 </Grid>
-                                <Border Height="1" Background="#E9E9EE" Margin="0,0,0,9" />
+                                <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,9" />
                                 <Grid Margin="0,0,0,9">
-                                    <TextBlock Text="{DynamicResource Str_AboutVersionLabel}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12.5" />
-                                    <TextBlock x:Name="AboutVersionValue" Text="1.0.0" HorizontalAlignment="Right" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12.5" FontFamily="Consolas, Segoe UI" />
+                                    <TextBlock Text="{DynamicResource Str_AboutVersionLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" />
+                                    <TextBlock x:Name="AboutVersionValue" Text="1.0.0" HorizontalAlignment="Right" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5" FontFamily="Consolas, Segoe UI" />
                                 </Grid>
-                                <Border Height="1" Background="#E9E9EE" Margin="0,0,0,9" />
+                                <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,9" />
                                 <Grid Margin="0,0,0,9">
-                                    <TextBlock Text="{DynamicResource Str_AboutRuntimeLabel}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12.5" />
-                                    <TextBlock x:Name="AboutRuntimeValue" Text=".NET Framework 4.8 · Windows x64" HorizontalAlignment="Right" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12.5" />
+                                    <TextBlock Text="{DynamicResource Str_AboutRuntimeLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" />
+                                    <TextBlock x:Name="AboutRuntimeValue" Text=".NET Framework 4.8 · Windows x64" HorizontalAlignment="Right" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5" />
                                 </Grid>
-                                <Border Height="1" Background="#E9E9EE" Margin="0,0,0,9" />
+                                <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,9" />
                                 <Grid>
-                                    <TextBlock Text="{DynamicResource Str_AboutRepoLabel}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12.5" VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource Str_AboutRepoLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" VerticalAlignment="Center" />
                                     <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12.5">
                                         <Hyperlink NavigateUri="https://github.com/Soonpysii/502Clip"
                                                    RequestNavigate="RepoHyperlink_RequestNavigate"
-                                                   Foreground="{StaticResource BrandOrangeBrush}"
+                                                   Foreground="{DynamicResource BrandOrangeBrush}"
                                                    TextDecorations="None">
                                             github.com/Soonpysii/502Clip
                                         </Hyperlink>
@@ -390,7 +403,7 @@
 
                         <TextBlock Text="© 2026 SoonpySii · 502Clip"
                                    FontSize="11"
-                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
                                    HorizontalAlignment="Center"
                                    Margin="0,16,0,0" />
                     </StackPanel>

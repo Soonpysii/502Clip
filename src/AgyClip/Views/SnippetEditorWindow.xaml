@@ -9,8 +9,8 @@
         MinHeight="340"
         WindowStartupLocation="CenterScreen"
         Topmost="True"
-        Background="{StaticResource BgPrimaryBrush}"
-        Foreground="{StaticResource TextPrimaryBrush}"
+        Background="{DynamicResource BgPrimaryBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI"
         ResizeMode="CanResize">
 
@@ -24,7 +24,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="{DynamicResource Str_EditorTitle}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
+            <TextBlock Text="{DynamicResource Str_EditorTitle}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
             <TextBox x:Name="TitleTextBox" Height="31" Style="{StaticResource AppleTextBoxStyle}" />
         </StackPanel>
 
@@ -36,12 +36,10 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0">
-                <TextBlock Text="{DynamicResource Str_EditorScope}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
+                <TextBlock Text="{DynamicResource Str_EditorScope}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
                 <ComboBox x:Name="ScopeComboBox"
                           Height="31"
-                          Background="#FFFFFF"
-                          Foreground="#1D1D1F"
-                          BorderBrush="{StaticResource BorderSubtleBrush}"
+                          BorderBrush="{DynamicResource BorderSubtleBrush}"
                           FontSize="12.5">
                     <ComboBoxItem x:Name="CurrentAppScopeItem" Content="{DynamicResource Str_PinToApp}" Tag="AppPinned" />
                     <ComboBoxItem Content="{DynamicResource Str_EditorScopeGlobal}" Tag="GlobalPinned" />
@@ -50,17 +48,17 @@
             </StackPanel>
 
             <StackPanel Grid.Column="2">
-                <TextBlock Text="{DynamicResource Str_EditorNote}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
+                <TextBlock Text="{DynamicResource Str_EditorNote}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,5" />
                 <TextBox x:Name="NoteTextBox" Height="31" Style="{StaticResource AppleTextBoxStyle}" />
             </StackPanel>
         </Grid>
 
         <DockPanel Grid.Row="2" Margin="0,0,0,5" LastChildFill="False">
-            <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Str_EditorContent}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
+            <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Str_EditorContent}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" />
             <TextBlock x:Name="BinaryHintText"
                        DockPanel.Dock="Right"
                        Text="{DynamicResource Str_EditorBinaryHint}"
-                       Foreground="{StaticResource WarningBrush}"
+                       Foreground="{DynamicResource WarningBrush}"
                        FontSize="11"
                        Visibility="Collapsed" />
         </DockPanel>
@@ -74,10 +72,10 @@
                  HorizontalScrollBarVisibility="Auto"
                  FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
                  FontSize="12.5"
-                 Background="#FFFFFF"
-                 Foreground="{StaticResource TextPrimaryBrush}"
-                 CaretBrush="#1D1D1F"
-                 BorderBrush="{StaticResource BorderSubtleBrush}"
+                 Background="{DynamicResource BgInputBrush}"
+                 Foreground="{DynamicResource TextPrimaryBrush}"
+                 CaretBrush="{DynamicResource CaretBrush}"
+                 BorderBrush="{DynamicResource BorderSubtleBrush}"
                  BorderThickness="1"
                  Padding="10" />
 

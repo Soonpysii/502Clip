@@ -11,10 +11,13 @@ namespace AgyClip.ViewModels;
 
 public sealed class ClipItemViewModel : INotifyPropertyChanged
 {
-    private static readonly SolidColorBrush NeutralPillBg = FreezeBrush(System.Windows.Media.Color.FromRgb(242, 242, 247));
-    private static readonly SolidColorBrush NeutralPillFg = FreezeBrush(System.Windows.Media.Color.FromRgb(99, 99, 102));
+    private static readonly SolidColorBrush NeutralPillBgLight = FreezeBrush(System.Windows.Media.Color.FromRgb(242, 242, 247));
+    private static readonly SolidColorBrush NeutralPillFgLight = FreezeBrush(System.Windows.Media.Color.FromRgb(99, 99, 102));
+    private static readonly SolidColorBrush NeutralPillBgDark = FreezeBrush(System.Windows.Media.Color.FromRgb(46, 46, 56));
+    private static readonly SolidColorBrush NeutralPillFgDark = FreezeBrush(System.Windows.Media.Color.FromRgb(186, 186, 198));
     private static readonly SolidColorBrush AppPinBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(255, 159, 10));
-    private static readonly SolidColorBrush GlobalPinBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(29, 29, 31));
+    private static readonly SolidColorBrush GlobalPinBrushLight = FreezeBrush(System.Windows.Media.Color.FromRgb(29, 29, 31));
+    private static readonly SolidColorBrush GlobalPinBrushDark = FreezeBrush(System.Windows.Media.Color.FromRgb(235, 235, 242));
     private static readonly SolidColorBrush FavoriteActiveBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(245, 158, 11));
     private static readonly SolidColorBrush FavoriteIdleBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(142, 142, 147));
     private static readonly SolidColorBrush TransparentBrush = FreezeBrush(Colors.Transparent);
@@ -63,13 +66,13 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
         _ => AppLocalization.T("Str_TypeText")
     };
 
-    public SolidColorBrush TypeBadgeBrush => NeutralPillBg;
-    public SolidColorBrush TypeBadgeForeground => NeutralPillFg;
+    public SolidColorBrush TypeBadgeBrush => AppThemeService.IsDark ? NeutralPillBgDark : NeutralPillBgLight;
+    public SolidColorBrush TypeBadgeForeground => AppThemeService.IsDark ? NeutralPillFgDark : NeutralPillFgLight;
 
     public SolidColorBrush PinStripeBrush => Model.PinScope switch
     {
         PinScope.AppPinned => AppPinBrush,
-        PinScope.GlobalPinned => GlobalPinBrush,
+        PinScope.GlobalPinned => AppThemeService.IsDark ? GlobalPinBrushDark : GlobalPinBrushLight,
         _ => TransparentBrush
     };
 

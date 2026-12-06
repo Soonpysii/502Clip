@@ -132,7 +132,7 @@ public static class AppLocalization
 
         // Screenshot Overlay
         ["Str_ShotWindowTitle"] = ("502Clip 截图", "502Clip Capture"),
-        ["Str_ShotHint"] = ("拖拽框选区域 · Esc 关闭", "Drag to select · Esc to close"),
+        ["Str_ShotHint"] = ("单击自动捕捉窗口 · 拖拽自由框选 · C 复制色值 · Esc 取消", "Click to snap window · Drag to select · C copies color · Esc cancels"),
         ["Str_ShotSaveToClip"] = ("存入 502Clip", "Save to 502Clip"),
         ["Str_ShotArchive"] = ("收录", "Archive"),
         ["Str_ShotArchiveTooltip"] = ("收录到截图记录", "Save to Captures"),
@@ -234,6 +234,9 @@ public static class AppLocalization
         ["Str_OptUnpinOnExit"] = ("退出时取消窗口置顶", "Unpin windows on exit"),
         ["Str_SectionAppearance"] = ("外观", "Appearance"),
         ["Str_LabelLanguage"] = ("界面语言", "Language"),
+        ["Str_LabelTheme"] = ("界面主题", "Theme"),
+        ["Str_ThemeLight"] = ("浅色", "Light"),
+        ["Str_ThemeDark"] = ("深色", "Dark"),
         ["Str_LabelDisplayMode"] = ("窗口形态", "Window Mode"),
         ["Str_LabelDockEdge"] = ("贴边位置", "Dock Edge"),
         ["Str_DockRight"] = ("右侧贴边", "Right Edge"),

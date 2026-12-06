@@ -5,6 +5,7 @@ using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
 using AgyClip.Storage;
+using AgyClip.ViewModels;
 using AgyClip.Views.Controls;
 using Xunit;
 
@@ -316,5 +317,46 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         var rendered = GripPetRenderer.RenderFrames(pet);
         Assert.Equal(2, rendered.Count);
         Assert.Equal(128, rendered[0].Image.PixelWidth);
+    }
+
+    [Fact]
+    public void AppThemeAndWindowSnapDetector_WorkDeterministically()
+    {
+        // Theme normalization, persistence, and live dark swatch switching
+        var dbPath = Path.Combine(_tempDir, "theme_settings.db");
+        using var repo = new SqliteClipRepository(dbPath);
+        repo.Initialize();
+        var store = new AppSettingsStore(repo);
+
+        Assert.Equal("light", store.Current.Theme);
+        AppThemeService.SetTheme("dark");
+        Assert.True(AppThemeService.IsDark);
+        var darkBg = StripColorPalette.GetSwatch(0).Background.Color;
+
+        AppThemeService.SetTheme("light");
+        Assert.False(AppThemeService.IsDark);
+        var lightBg = StripColorPalette.GetSwatch(0).Background.Color;
+        Assert.NotEqual(lightBg, darkBg);
+
+        store.Update(s => s.Theme = AppThemeService.Dark);
+        store.Reload();
+        Assert.Equal("dark", store.Current.Theme);
+
+        // Z-order window & inner-child snap detector picks innermost child of topmost window
+        var targets = new List<Win32WindowElementDetector.SnapTarget>
+        {
+            new(new Rectangle(120, 120, 200, 150), IsChildControl: true),
+            new(new Rectangle(100, 100, 600, 400), IsChildControl: false),
+            new(new Rectangle(0, 0, 1920, 1080), IsChildControl: false)
+        };
+
+        var innerHit = Win32WindowElementDetector.FindBestTargetAt(targets, 150, 150);
+        Assert.Equal(new Rectangle(120, 120, 200, 150), innerHit);
+
+        var parentHit = Win32WindowElementDetector.FindBestTargetAt(targets, 450, 350);
+        Assert.Equal(new Rectangle(100, 100, 600, 400), parentHit);
+
+        var bgHit = Win32WindowElementDetector.FindBestTargetAt(targets, 1500, 900);
+        Assert.Equal(new Rectangle(0, 0, 1920, 1080), bgHit);
     }
 }

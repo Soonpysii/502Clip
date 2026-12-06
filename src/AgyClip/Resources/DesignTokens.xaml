@@ -59,6 +59,15 @@
     <SolidColorBrush x:Key="BgGripPillBrush" Color="{StaticResource BgGripPillColor}" />
     <SolidColorBrush x:Key="BgCardBrush" Color="{StaticResource BgCardColor}" />
     <SolidColorBrush x:Key="BgCardHoverBrush" Color="{StaticResource BgCardHoverColor}" />
+    <SolidColorBrush x:Key="BgElevatedBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="BgInputBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="BgMenuBrush" Color="#FCFFFFFF" />
+    <SolidColorBrush x:Key="BgHoverTintBrush" Color="#18000000" />
+    <SolidColorBrush x:Key="BgSubtleHoverBrush" Color="#EFEFF4" />
+    <SolidColorBrush x:Key="BgStageBrush" Color="#F7F8FC" />
+    <SolidColorBrush x:Key="CaretBrush" Color="#1D1D1F" />
+    <SolidColorBrush x:Key="SelectionBgBrush" Color="#D1D1D6" />
+    <SolidColorBrush x:Key="DropOverlayBgBrush" Color="#F0FFF3EB" />
 
     <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource BorderSubtleColor}" />
     <SolidColorBrush x:Key="BorderDividerBrush" Color="{StaticResource BorderDividerColor}" />

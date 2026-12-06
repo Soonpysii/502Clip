@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Services;
 
@@ -20,6 +21,7 @@ public partial class SnippetEditorWindow : Window
         PinScope defaultScope = PinScope.AppPinned)
     {
         InitializeComponent();
+        ThemeBridge.ApplyTitleBar(this);
 
         CurrentAppScopeItem.Content = AppLocalization.F("Str_EditorScopeAppPinned", currentAppDisplayName);
 

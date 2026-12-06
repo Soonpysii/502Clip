@@ -16,7 +16,7 @@
             <Setter Property="Width" Value="9" />
             <Setter Property="Height" Value="9" />
             <Setter Property="Background" Value="#FFFFFF" />
-            <Setter Property="BorderBrush" Value="{StaticResource BrandOrangeBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BrandOrangeBrush}" />
             <Setter Property="BorderThickness" Value="1.8" />
             <Setter Property="CornerRadius" Value="4.5" />
             <Setter Property="IsHitTestVisible" Value="False" />
@@ -188,11 +188,11 @@
                   Visibility="Collapsed"
                   Cursor="Arrow" />
 
-            <!-- Vivid 100% opaque orange alignment guides moved via pure TranslateTransform -->
+            <!-- Vivid 100% opaque brand-orange alignment guides moved via pure TranslateTransform -->
             <Line x:Name="HorizontalGuideLine"
                   X1="0" Y1="0" X2="1920" Y2="0"
-                  Stroke="#FFFF4400"
-                  StrokeThickness="1.5"
+                  Stroke="#FFFF6B00"
+                  StrokeThickness="1.25"
                   StrokeDashArray="5,3"
                   RenderOptions.EdgeMode="Aliased"
                   IsHitTestVisible="False"
@@ -203,8 +203,8 @@
             </Line>
             <Line x:Name="VerticalGuideLine"
                   X1="0" Y1="0" X2="0" Y2="1080"
-                  Stroke="#FFFF4400"
-                  StrokeThickness="1.5"
+                  Stroke="#FFFF6B00"
+                  StrokeThickness="1.25"
                   StrokeDashArray="5,3"
                   RenderOptions.EdgeMode="Aliased"
                   IsHitTestVisible="False"
@@ -214,28 +214,86 @@
                 </Line.RenderTransform>
             </Line>
 
-            <!-- Live cursor coordinates + sampled pixel HEX badge -->
+            <!-- Precision Magnifier + Live Coordinates + Color Picker HUD (auto-hides once selection completes) -->
             <Border x:Name="CursorInfoPill"
-                    Background="#DE1D1D1F"
-                    BorderBrush="#44FFFFFF"
+                    Background="#EC1A1C22"
+                    BorderBrush="#42FFFFFF"
                     BorderThickness="1"
                     CornerRadius="8"
-                    Padding="8,4"
+                    Padding="6"
                     Visibility="Collapsed"
                     IsHitTestVisible="False">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border x:Name="ColorSwatchDot"
-                            Width="11" Height="11"
-                            CornerRadius="3"
-                            BorderBrush="#CCFFFFFF"
+                <StackPanel>
+                    <Border Width="126"
+                            Height="126"
+                            CornerRadius="4"
+                            BorderBrush="#4AFFFFFF"
                             BorderThickness="1"
-                            Margin="0,0,6,0"
-                            VerticalAlignment="Center" />
-                    <TextBlock x:Name="CursorInfoText"
-                               Foreground="#FFFFFF"
-                               FontSize="11"
-                               FontFamily="Cascadia Mono, Consolas, Segoe UI"
-                               VerticalAlignment="Center" />
+                            Background="#121318"
+                            ClipToBounds="True">
+                        <Grid>
+                            <Image x:Name="MagnifierImage"
+                                   Width="126"
+                                   Height="126"
+                                   Stretch="Fill"
+                                   SnapsToDevicePixels="True"
+                                   RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                            <!-- Subtle 6px pixel grid overlay -->
+                            <Rectangle IsHitTestVisible="False">
+                                <Rectangle.Fill>
+                                    <DrawingBrush TileMode="Tile" Viewport="0,0,6,6" ViewportUnits="Absolute">
+                                        <DrawingBrush.Drawing>
+                                            <GeometryDrawing Brush="Transparent">
+                                                <GeometryDrawing.Pen>
+                                                    <Pen Brush="#1CFFFFFF" Thickness="0.5" />
+                                                </GeometryDrawing.Pen>
+                                                <GeometryDrawing.Geometry>
+                                                    <RectangleGeometry Rect="0,0,6,6" />
+                                                </GeometryDrawing.Geometry>
+                                            </GeometryDrawing>
+                                        </DrawingBrush.Drawing>
+                                    </DrawingBrush>
+                                </Rectangle.Fill>
+                            </Rectangle>
+                            <!-- Brand-orange crosshair inside magnifier -->
+                            <Line X1="0" Y1="63" X2="126" Y2="63" Stroke="#D8FF6B00" StrokeThickness="1" RenderOptions.EdgeMode="Aliased" />
+                            <Line X1="63" Y1="0" X2="63" Y2="126" Stroke="#D8FF6B00" StrokeThickness="1" RenderOptions.EdgeMode="Aliased" />
+                            <!-- Exact 1-pixel (6x6 DIP) orange center reticle -->
+                            <Border Width="7" Height="7"
+                                    BorderBrush="#FFFF6B00"
+                                    BorderThickness="1.4"
+                                    Background="Transparent"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <Grid Margin="1,6,1,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="CursorCoordText"
+                                   Grid.Column="0"
+                                   Foreground="#F2F2F7"
+                                   FontSize="10.5"
+                                   FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                                   VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="ColorSwatchDot"
+                                    Width="10" Height="10"
+                                    CornerRadius="2.5"
+                                    BorderBrush="#CCFFFFFF"
+                                    BorderThickness="1"
+                                    Margin="6,0,4,0"
+                                    VerticalAlignment="Center" />
+                            <TextBlock x:Name="CursorInfoText"
+                                       Foreground="#FFFFFF"
+                                       FontSize="10.5"
+                                       FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
 
@@ -252,7 +310,7 @@
                     <TranslateTransform x:Name="HintPillTranslate" Y="-10" />
                 </Border.RenderTransform>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse Width="7" Height="7" Fill="{StaticResource BrandOrangeBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                    <Ellipse Width="7" Height="7" Fill="{DynamicResource BrandOrangeBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
                     <TextBlock Text="{DynamicResource Str_ShotHint}"
                                Foreground="#FFFFFF"
                                FontSize="12"
@@ -263,7 +321,7 @@
 
             <!-- Crisp selection border frame -->
             <Border x:Name="SelectionBorder"
-                    BorderBrush="{StaticResource BrandOrangeBrush}"
+                    BorderBrush="{DynamicResource BrandOrangeBrush}"
                     BorderThickness="2"
                     Background="Transparent"
                     Visibility="Collapsed"
@@ -393,7 +451,7 @@
                         <Border Width="1" Height="18" Background="#E2E2E8" Margin="5,0,7,0" />
 
                         <Button Content="{DynamicResource Str_ShotArchive}"
-                                Background="{StaticResource BrandOrangeBrush}"
+                                Background="{DynamicResource BrandOrangeBrush}"
                                 Foreground="#FFFFFF"
                                 Style="{StaticResource PrimaryButtonStyle}"
                                 Height="30"
@@ -435,7 +493,7 @@
                     <StackPanel x:Name="OcrActionBar" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
                         <Button x:Name="OcrCopySelectedBtn"
                                 Content="{DynamicResource Str_ShotOcrCopySelected}"
-                                Background="{StaticResource BrandOrangeBrush}"
+                                Background="{DynamicResource BrandOrangeBrush}"
                                 Foreground="#FFFFFF"
                                 Style="{StaticResource PrimaryButtonStyle}"
                                 Height="30" MinHeight="30" Padding="11,0" FontSize="12" Margin="0,0,5,0"

@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
@@ -21,9 +22,14 @@ namespace AgyClip.Views;
 public partial class ScreenshotOverlayWindow : Window
 {
     private const double HandleHalfSize = 4.5;
+    private const int MagnifierGridSize = 21;
+    private const int MagnifierHalf = MagnifierGridSize / 2;
 
     private readonly Win32ScreenCapture.CapturedDesktop _desktop;
     private readonly Rectangle _virtualBoundsPx;
+    private readonly IReadOnlyList<Win32WindowElementDetector.SnapTarget> _snapTargets;
+    private readonly WriteableBitmap _magnifierBitmap;
+    private readonly byte[] _magnifierBuffer = new byte[MagnifierGridSize * MagnifierGridSize * 4];
     private readonly Func<Rectangle, IReadOnlyList<ScreenshotAnnotation>, double, double, ScreenshotFrameOptions, Task<bool>>? _onSelectionCommittedAsync;
     private readonly Func<Rectangle, double, double, Task<OcrRecognitionResult>>? _onOcrRequestedAsync;
     private readonly Action<string>? _onOcrCopyText;
@@ -40,6 +46,9 @@ public partial class ScreenshotOverlayWindow : Window
     private SelectionBounds _dragOrigin;
     private System.Windows.Point _startDip;
     private SelectionBounds _selection;
+    private SelectionBounds? _hoveredSnapBounds;
+    private SelectionBounds? _pendingSnapBounds;
+    private string _lastSampledHex = "#000000";
     private bool _hasSelection;
     private int _commitGeneration;
     private int _ocrGeneration;
@@ -64,11 +73,15 @@ public partial class ScreenshotOverlayWindow : Window
         Action? onOverlayVisible = null,
         Func<Rectangle, double, double, Task<OcrRecognitionResult>>? onOcrRequestedAsync = null,
         Action<string>? onOcrCopyText = null,
-        Action<string>? onOcrSaveTextToLibrary = null)
+        Action<string>? onOcrSaveTextToLibrary = null,
+        IReadOnlyList<Win32WindowElementDetector.SnapTarget>? snapTargets = null)
     {
         InitializeComponent();
         _desktop = desktop;
         _virtualBoundsPx = desktop.VirtualBoundsPx;
+        _snapTargets = snapTargets ?? Array.Empty<Win32WindowElementDetector.SnapTarget>();
+        _magnifierBitmap = new WriteableBitmap(MagnifierGridSize, MagnifierGridSize, 96, 96, PixelFormats.Bgr32, null);
+        MagnifierImage.Source = _magnifierBitmap;
         _onSelectionCommittedAsync = onSelectionCommittedAsync;
         _onOverlayVisible = onOverlayVisible;
         _onOcrRequestedAsync = onOcrRequestedAsync;
@@ -301,6 +314,13 @@ public partial class ScreenshotOverlayWindow : Window
             Complete(ScreenshotAction.CopyToClipboard);
             e.Handled = true;
         }
+        else if (e.Key == Key.C && !_hasSelection && _dragMode == SelectionDragMode.None && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (Win32Clipboard.WriteUnicodeText(hwnd, _lastSampledHex))
+                CursorInfoText.Text = "✓ " + _lastSampledHex;
+            e.Handled = true;
+        }
     }
 
     private void OnPreviewKeyUp(object sender, System.Windows.Input.KeyEventArgs e)
@@ -361,14 +381,22 @@ public partial class ScreenshotOverlayWindow : Window
         {
             _hasSelection = false;
             CopiedToClipboard = false;
+            _pendingSnapBounds = _hoveredSnapBounds;
+            _hoveredSnapBounds = null;
             _selection = new SelectionBounds(pt.X, pt.Y, 0, 0);
             _annotationController.Clear();
             SetActiveTool(AnnotationTool.None);
             SetFrameEnabled(false);
             UndoBtn.IsEnabled = false;
         }
+        else
+        {
+            _pendingSnapBounds = null;
+        }
 
-        HideAimingGuides();
+        if (_dragMode == SelectionDragMode.MoveSelection)
+            HideAimingGuides();
+
         InitialHintPill.Visibility = Visibility.Collapsed;
         ActionToolbar.Visibility = Visibility.Collapsed;
         UpdateSelectionVisuals(_selection, showCopiedSuffix: false, showHandles: _dragMode != SelectionDragMode.NewSelection);
@@ -407,6 +435,10 @@ public partial class ScreenshotOverlayWindow : Window
             ActualHeight);
 
         UpdateSelectionVisuals(_selection, showCopiedSuffix: false, showHandles: _dragMode != SelectionDragMode.NewSelection);
+        if (_dragMode == SelectionDragMode.NewSelection || _dragMode != SelectionDragMode.MoveSelection)
+            UpdateAimingGuides(cur, allowAutoSnap: false);
+        else
+            HideAimingGuides();
     }
 
     private void RootGrid_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -428,6 +460,13 @@ public partial class ScreenshotOverlayWindow : Window
         if (RootGrid.IsMouseCaptured)
             RootGrid.ReleaseMouseCapture();
 
+        if (!_selection.IsValid && _pendingSnapBounds is { IsValid: true } snapped)
+        {
+            _selection = snapped;
+        }
+        _pendingSnapBounds = null;
+        _hoveredSnapBounds = null;
+
         if (!_selection.IsValid)
         {
             _hasSelection = false;
@@ -446,6 +485,7 @@ public partial class ScreenshotOverlayWindow : Window
         }
 
         _hasSelection = true;
+        HideAimingGuides();
         SelectedRegionPx = ConvertDipToPhysicalCrop(_selection);
         CopiedToClipboard = false;
 
@@ -774,9 +814,13 @@ public partial class ScreenshotOverlayWindow : Window
         _annotationController.Undo();
     }
 
-    private void UpdateAimingGuides(System.Windows.Point pt)
+    private void UpdateAimingGuides(System.Windows.Point pt, bool allowAutoSnap = true)
     {
-        if (ActualWidth <= 0 || ActualHeight <= 0) return;
+        if (ActualWidth <= 0 || ActualHeight <= 0 || _ocrController.IsActive || (_hasSelection && _dragMode == SelectionDragMode.None))
+        {
+            HideAimingGuides();
+            return;
+        }
 
         double x = Net48Compat.Clamp(pt.X, 0, ActualWidth);
         double y = Net48Compat.Clamp(pt.Y, 0, ActualHeight);
@@ -789,19 +833,120 @@ public partial class ScreenshotOverlayWindow : Window
             VerticalGuideLine.Visibility = Visibility.Visible;
         }
 
-        int px = (int)Math.Round(x * (_virtualBoundsPx.Width / ActualWidth));
-        int py = (int)Math.Round(y * (_virtualBoundsPx.Height / ActualHeight));
+        double scaleX = _virtualBoundsPx.Width / ActualWidth;
+        double scaleY = _virtualBoundsPx.Height / ActualHeight;
+        int px = (int)Math.Round(x * scaleX);
+        int py = (int)Math.Round(y * scaleY);
         var sample = _desktop.SamplePixel(px, py);
 
+        UpdateMagnifierPixels(px, py);
+        _lastSampledHex = $"#{sample.R:X2}{sample.G:X2}{sample.B:X2}";
         _swatchBrush.Color = MediaColor.FromRgb(sample.R, sample.G, sample.B);
-        CursorInfoText.Text = $"{px}, {py} · #{sample.R:X2}{sample.G:X2}{sample.B:X2}";
+        CursorCoordText.Text = $"{px}, {py}";
+        CursorInfoText.Text = _lastSampledHex;
         if (CursorInfoPill.Visibility != Visibility.Visible)
             CursorInfoPill.Visibility = Visibility.Visible;
 
-        double pillLeft = x + 18 + 168 <= ActualWidth ? x + 18 : Math.Max(8, x - 178);
-        double pillTop = y + 18 + 30 <= ActualHeight ? y + 18 : Math.Max(8, y - 38);
+        const double hudW = 142;
+        const double hudH = 160;
+        double pillLeft = x + 18 + hudW <= ActualWidth - 6 ? x + 18 : Math.Max(6, x - hudW - 14);
+        double pillTop = y + 18 + hudH <= ActualHeight - 6 ? y + 18 : Math.Max(6, y - hudH - 14);
         Canvas.SetLeft(CursorInfoPill, pillLeft);
         Canvas.SetTop(CursorInfoPill, pillTop);
+
+        if (allowAutoSnap && !_hasSelection && _dragMode == SelectionDragMode.None)
+            UpdateAutoSnapHover(px, py, scaleX, scaleY);
+    }
+
+    private void UpdateMagnifierPixels(int centerPx, int centerPy)
+    {
+        var src = _desktop.Pixels;
+        int srcW = _desktop.PixelWidth;
+        int srcH = _desktop.PixelHeight;
+        int srcStride = _desktop.Stride;
+        if (src.Length == 0 || srcW <= 0 || srcH <= 0) return;
+
+        int dstOff = 0;
+        for (int dy = -MagnifierHalf; dy <= MagnifierHalf; dy++)
+        {
+            int sy = centerPy + dy;
+            bool yInRange = sy >= 0 && sy < srcH;
+            int rowBase = sy * srcStride;
+            for (int dx = -MagnifierHalf; dx <= MagnifierHalf; dx++)
+            {
+                int sx = centerPx + dx;
+                if (yInRange && sx >= 0 && sx < srcW)
+                {
+                    int srcOff = rowBase + (sx << 2);
+                    _magnifierBuffer[dstOff] = src[srcOff];
+                    _magnifierBuffer[dstOff + 1] = src[srcOff + 1];
+                    _magnifierBuffer[dstOff + 2] = src[srcOff + 2];
+                    _magnifierBuffer[dstOff + 3] = 255;
+                }
+                else
+                {
+                    _magnifierBuffer[dstOff] = 24;
+                    _magnifierBuffer[dstOff + 1] = 24;
+                    _magnifierBuffer[dstOff + 2] = 28;
+                    _magnifierBuffer[dstOff + 3] = 255;
+                }
+                dstOff += 4;
+            }
+        }
+
+        _magnifierBitmap.WritePixels(
+            new Int32Rect(0, 0, MagnifierGridSize, MagnifierGridSize),
+            _magnifierBuffer,
+            MagnifierGridSize * 4,
+            0);
+    }
+
+    private void UpdateAutoSnapHover(int px, int py, double scaleX, double scaleY)
+    {
+        var hitPx = Win32WindowElementDetector.FindBestTargetAt(_snapTargets, px, py);
+        if (!hitPx.HasValue)
+        {
+            if (_hoveredSnapBounds.HasValue)
+            {
+                _hoveredSnapBounds = null;
+                ResetDimFullScreen(ActualWidth, ActualHeight);
+                SelectionBorder.Visibility = Visibility.Collapsed;
+                SizeBadge.Visibility = Visibility.Collapsed;
+            }
+            return;
+        }
+
+        var r = hitPx.Value;
+        var dipBounds = new SelectionBounds(
+            r.X / scaleX,
+            r.Y / scaleY,
+            r.Width / scaleX,
+            r.Height / scaleY);
+
+        if (_hoveredSnapBounds.HasValue &&
+            Math.Abs(_hoveredSnapBounds.Value.X - dipBounds.X) < 0.5 &&
+            Math.Abs(_hoveredSnapBounds.Value.Y - dipBounds.Y) < 0.5 &&
+            Math.Abs(_hoveredSnapBounds.Value.Width - dipBounds.Width) < 0.5 &&
+            Math.Abs(_hoveredSnapBounds.Value.Height - dipBounds.Height) < 0.5)
+        {
+            return;
+        }
+
+        _hoveredSnapBounds = dipBounds;
+        UpdateDimStrips(dipBounds);
+        SelectionBorder.Visibility = Visibility.Visible;
+        Canvas.SetLeft(SelectionBorder, dipBounds.X - 2);
+        Canvas.SetTop(SelectionBorder, dipBounds.Y - 2);
+        SelectionBorder.Width = dipBounds.Width + 4;
+        SelectionBorder.Height = dipBounds.Height + 4;
+        SetHandlesVisibility(Visibility.Collapsed);
+
+        SizeBadgeText.Text = $"{r.Width} × {r.Height}";
+        SizeBadge.Visibility = Visibility.Visible;
+        double badgeTop = dipBounds.Y >= 32 ? dipBounds.Y - 30 : dipBounds.Y + 6;
+        double badgeLeft = Net48Compat.Clamp(dipBounds.X, 4, Math.Max(4, ActualWidth - 180));
+        Canvas.SetLeft(SizeBadge, badgeLeft);
+        Canvas.SetTop(SizeBadge, badgeTop);
     }
 
     private void HideAimingGuides()

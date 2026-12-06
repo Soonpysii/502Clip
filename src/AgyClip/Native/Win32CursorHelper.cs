@@ -84,8 +84,8 @@ public static class Win32CursorHelper
 
     public static WpfCursor? TryCreateColorfulCrosshairCursor()
     {
-        const int size = 40;
-        const int c = 20;
+        const int size = 36;
+        const int c = 18;
 
         using var bmp = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
         using (var g = Graphics.FromImage(bmp))
@@ -94,28 +94,15 @@ public static class Win32CursorHelper
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            // Bold pure-black + crisp white double outline for maximum contrast on ANY background
-            DrawCrossArms(g, c, Color.FromArgb(255, 18, 18, 22), width: 6.8f, gap: 5f, length: 18f);
-            DrawCrossArms(g, c, Color.FromArgb(255, 255, 255, 255), width: 4.8f, gap: 5f, length: 17.5f);
+            // Crisp dark contrast outline + pure brand-orange (#FF6B00) precision crosshair arms
+            DrawCrossArms(g, c, Color.FromArgb(230, 18, 18, 22), width: 4.4f, gap: 3.6f, length: 15.5f);
+            DrawCrossArms(g, c, Color.FromArgb(255, 255, 107, 0), width: 2.2f, gap: 3.6f, length: 15.0f);
 
-            // Vivid 100% opaque saturated arms: Vertical = Neon Red-Orange, Horizontal = Vivid Cyan
-            using (var orangePen = new Pen(Color.FromArgb(255, 255, 68, 0), 3.0f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            {
-                g.DrawLine(orangePen, c, c - 17f, c, c - 5.2f);
-                g.DrawLine(orangePen, c, c + 5.2f, c, c + 17f);
-            }
-
-            using (var cyanPen = new Pen(Color.FromArgb(255, 0, 198, 255), 3.0f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            {
-                g.DrawLine(cyanPen, c - 17f, c, c - 5.2f, c);
-                g.DrawLine(cyanPen, c + 5.2f, c, c + 17f, c);
-            }
-
-            // High-visibility center ring (black rim + bright neon yellow inner ring, transparent 2px center)
-            using var darkRim = new Pen(Color.FromArgb(255, 18, 18, 22), 1.8f);
-            using var yellowRing = new Pen(Color.FromArgb(255, 255, 230, 0), 1.6f);
-            g.DrawEllipse(darkRim, c - 3.8f, c - 3.8f, 7.6f, 7.6f);
-            g.DrawEllipse(yellowRing, c - 2.6f, c - 2.6f, 5.2f, 5.2f);
+            // Subtle open center pixel reticle so the exact sampled pixel stays unobstructed
+            using var centerOutline = new Pen(Color.FromArgb(235, 18, 18, 22), 2.0f);
+            using var centerOrange = new Pen(Color.FromArgb(255, 255, 107, 0), 1.2f);
+            g.DrawRectangle(centerOutline, c - 2.5f, c - 2.5f, 5.0f, 5.0f);
+            g.DrawRectangle(centerOrange, c - 2.5f, c - 2.5f, 5.0f, 5.0f);
         }
 
         IntPtr hColor = IntPtr.Zero;

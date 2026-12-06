@@ -7,7 +7,7 @@
                 Width="14"
                 HorizontalAlignment="Left"
                 VerticalAlignment="Stretch"
-                Background="{StaticResource AccentBrush}"
+                Background="{DynamicResource AccentBrush}"
                 BorderBrush="#FFFFFF"
                 BorderThickness="1,1,0,1"
                 CornerRadius="9,0,0,9"
@@ -15,9 +15,9 @@
                 Visibility="Collapsed"
                 ToolTip="{DynamicResource Str_CollapseHandleTooltip}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Ellipse Width="4" Height="4" Fill="{StaticResource SuccessBrush}" Margin="0,0,0,8" />
+                <Ellipse Width="4" Height="4" Fill="{DynamicResource SuccessBrush}" Margin="0,0,0,8" />
                 <TextBlock Text="‹" Foreground="#FFFFFF" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,-2,0,8" />
-                <Border Width="2" Height="22" CornerRadius="1" Background="{StaticResource TextMutedBrush}" />
+                <Border Width="2" Height="22" CornerRadius="1" Background="{DynamicResource TextMutedBrush}" />
             </StackPanel>
         </Border>
 
@@ -25,7 +25,7 @@
                 Width="14"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Stretch"
-                Background="{StaticResource AccentBrush}"
+                Background="{DynamicResource AccentBrush}"
                 BorderBrush="#FFFFFF"
                 BorderThickness="0,1,1,1"
                 CornerRadius="0,9,9,0"
@@ -33,9 +33,9 @@
                 Visibility="Collapsed"
                 ToolTip="{DynamicResource Str_CollapseHandleTooltip}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Ellipse Width="4" Height="4" Fill="{StaticResource SuccessBrush}" Margin="0,0,0,8" />
+                <Ellipse Width="4" Height="4" Fill="{DynamicResource SuccessBrush}" Margin="0,0,0,8" />
                 <TextBlock Text="›" Foreground="#FFFFFF" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,-2,0,8" />
-                <Border Width="2" Height="22" CornerRadius="1" Background="{StaticResource TextMutedBrush}" />
+                <Border Width="2" Height="22" CornerRadius="1" Background="{DynamicResource TextMutedBrush}" />
             </StackPanel>
         </Border>
 
@@ -43,7 +43,7 @@
                 Height="14"
                 VerticalAlignment="Bottom"
                 HorizontalAlignment="Stretch"
-                Background="{StaticResource AccentBrush}"
+                Background="{DynamicResource AccentBrush}"
                 BorderBrush="#FFFFFF"
                 BorderThickness="1,0,1,1"
                 CornerRadius="0,0,9,9"
@@ -51,7 +51,7 @@
                 Visibility="Collapsed"
                 ToolTip="{DynamicResource Str_CollapseHandleTooltip}">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Ellipse Width="4" Height="4" Fill="{StaticResource SuccessBrush}" Margin="0,0,8,0" />
+                <Ellipse Width="4" Height="4" Fill="{DynamicResource SuccessBrush}" Margin="0,0,8,0" />
                 <Border Width="26" Height="2.5" CornerRadius="1.5" Background="#FFFFFF" />
             </StackPanel>
         </Border>

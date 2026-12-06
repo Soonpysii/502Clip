@@ -381,6 +381,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _isLockedExpanded = !settings.AutoHideWhenDocked;
         _activeAppDisplayName = AppLocalization.T("Str_GlobalScope");
         _activeGripPet = gripPetCatalog?.GetActivePet(settings.GripPetId) ?? new GripPetDefinition();
+        AppThemeService.ThemeChanged += (_, _) =>
+        {
+            var disp = System.Windows.Application.Current?.Dispatcher;
+            if (disp is null || disp.CheckAccess()) RefreshItems();
+            else disp.BeginInvoke(RefreshItems);
+        };
     }
 
     public void RefreshActiveGripPet()

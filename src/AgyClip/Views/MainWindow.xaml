@@ -19,8 +19,8 @@
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
 
     <Border x:Name="RootShell"
-            Background="{StaticResource ShellSurfaceBrush}"
-            BorderBrush="{StaticResource BorderStrongBrush}"
+            Background="{DynamicResource ShellSurfaceBrush}"
+            BorderBrush="{DynamicResource BorderStrongBrush}"
             BorderThickness="1"
             CornerRadius="15"
             Margin="0"
@@ -31,7 +31,7 @@
 
         <Grid>
             <!-- Subtle macOS glass specular inner rim -->
-            <Border BorderBrush="{StaticResource ShellInnerHighlightBrush}"
+            <Border BorderBrush="{DynamicResource ShellInnerHighlightBrush}"
                     BorderThickness="1"
                     CornerRadius="14"
                     Panel.ZIndex="10"
@@ -49,8 +49,8 @@
                                         Visibility="{Binding IsCompactVerticalMode, Converter={StaticResource BoolToVis}}" />
 
             <!-- Magnetic Drop-Target Overlay when dragging an external window onto 502Clip -->
-            <Border Background="#F0FFF3EB"
-                    BorderBrush="{StaticResource BrandOrangeBrush}"
+            <Border Background="{DynamicResource DropOverlayBgBrush}"
+                    BorderBrush="{DynamicResource BrandOrangeBrush}"
                     BorderThickness="2"
                     CornerRadius="14"
                     Panel.ZIndex="50"
@@ -69,7 +69,7 @@
                             </Style>
                         </StackPanel.Style>
                         <TextBlock Text="📌" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <TextBlock Text="{Binding WindowDropHintText}" Foreground="{StaticResource BrandOrangeBrush}"
+                        <TextBlock Text="{Binding WindowDropHintText}" Foreground="{DynamicResource BrandOrangeBrush}"
                                    FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
 
@@ -85,7 +85,7 @@
                             </Style>
                         </StackPanel.Style>
                         <TextBlock Text="📌" FontSize="18" HorizontalAlignment="Center" Margin="0,0,0,4" />
-                        <TextBlock Text="{Binding WindowDropHintText}" Foreground="{StaticResource BrandOrangeBrush}"
+                        <TextBlock Text="{Binding WindowDropHintText}" Foreground="{DynamicResource BrandOrangeBrush}"
                                    FontSize="12" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
                 </Grid>

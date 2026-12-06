@@ -51,6 +51,7 @@ public partial class App : System.Windows.Application
 
         _settingsStore = new AppSettingsStore(_repository);
         LocalizationBridge.Initialize(_settingsStore.Current.Language);
+        ThemeBridge.Initialize(_settingsStore.Current.Theme);
         _libraryService = new ClipLibraryService(_repository, _settingsStore);
         var baseDir = Path.GetDirectoryName(dbPath) ?? AppContext.BaseDirectory;
         _screenshotCache = new ScreenshotCacheService(Path.Combine(baseDir, "screenshot_cache"));

@@ -264,6 +264,25 @@ public static class Win32Clipboard
         }
     }
 
+    public static bool WriteUnicodeText(IntPtr ownerHwnd, string text)
+    {
+        if (text is null)
+            return false;
+
+        var bytes = Encoding.Unicode.GetBytes(text + "\0");
+        var formats = new List<ClipFormatData>(1)
+        {
+            new()
+            {
+                FormatId = ClipboardFormatIds.UnicodeText,
+                FormatName = "CF_UNICODETEXT",
+                IsCustom = false,
+                RawData = bytes
+            }
+        };
+        return WriteFormatsToClipboard(ownerHwnd, formats);
+    }
+
     public static bool WriteFormatsToClipboard(IntPtr ownerHwnd, IReadOnlyList<ClipFormatData> formats)
     {
         if (formats.Count == 0)

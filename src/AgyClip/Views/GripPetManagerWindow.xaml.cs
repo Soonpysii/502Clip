@@ -3,9 +3,11 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AgyClip.Models;
+using AgyClip.Native;
 using AgyClip.Services;
 using AgyClip.Views.Controls;
 using Brushes = System.Windows.Media.Brushes;
@@ -366,7 +368,8 @@ public partial class GripPetManagerWindow : Window
     private void CopyAiPrompt_Click(object sender, RoutedEventArgs e)
     {
         var prompt = GripPetCatalogService.BuildAiPromptTemplate();
-        bool copied = TryWriteClipboardWithRetry(prompt);
+        var hwnd = new WindowInteropHelper(this).Handle;
+        bool copied = Win32Clipboard.WriteUnicodeText(hwnd, prompt) || TryWriteClipboardWithRetry(prompt);
         if (copied)
         {
             CopyAiPromptBtn.Content = AppLocalization.T("Str_BtnCopyPetSkillDone");
@@ -395,7 +398,7 @@ public partial class GripPetManagerWindow : Window
         {
             try
             {
-                System.Windows.Clipboard.SetDataObject(text, true);
+                System.Windows.Forms.Clipboard.SetText(text, System.Windows.Forms.TextDataFormat.UnicodeText);
                 return true;
             }
             catch

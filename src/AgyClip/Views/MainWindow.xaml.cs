@@ -102,6 +102,7 @@ public partial class MainWindow : Window
     private void WireChildViews()
     {
         StandardView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
+        StandardView.GripPetContextMenuRequested += (_, target) => ShowGripPetMenu(target);
         StandardView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
         StandardView.PinnedWindowsBadgeClicked += (_, _) => _windowPinController.UnpinAll();
         StandardView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);

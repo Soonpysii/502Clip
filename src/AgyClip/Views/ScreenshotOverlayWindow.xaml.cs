@@ -703,7 +703,8 @@ public partial class ScreenshotOverlayWindow : Window
         var text = _ocrController.SelectedText;
         if (string.IsNullOrEmpty(text)) return;
         _onOcrCopyText?.Invoke(text);
-        Complete(ScreenshotAction.Cancel);
+        ExitOcrMode();
+        SizeBadgeText.Text = AppLocalization.T("Str_ToastOcrCopied");
     }
 
     private void OcrSaveClip_Click(object sender, RoutedEventArgs e)
@@ -711,7 +712,8 @@ public partial class ScreenshotOverlayWindow : Window
         var text = _ocrController.SelectedCount > 0 ? _ocrController.SelectedText : _ocrController.AllText;
         if (string.IsNullOrEmpty(text)) return;
         _onOcrSaveTextToLibrary?.Invoke(text);
-        Complete(ScreenshotAction.Cancel);
+        ExitOcrMode();
+        SizeBadgeText.Text = AppLocalization.T("Str_ToastSnippetSaved");
     }
 
     private void OcrCopyAll_Click(object sender, RoutedEventArgs e)
@@ -719,7 +721,8 @@ public partial class ScreenshotOverlayWindow : Window
         var text = _ocrController.AllText;
         if (string.IsNullOrEmpty(text)) return;
         _onOcrCopyText?.Invoke(text);
-        Complete(ScreenshotAction.Cancel);
+        ExitOcrMode();
+        SizeBadgeText.Text = AppLocalization.T("Str_ToastOcrCopied");
     }
 
     private void OcrToggleSplitMode_Click(object sender, RoutedEventArgs e)

@@ -98,7 +98,7 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         var catalog = new GripPetCatalogService(petsDir);
         var pets = catalog.GetAllPets();
 
-        Assert.True(pets.Count >= 7);
+        Assert.True(pets.Count >= 11);
         Assert.Contains(pets, p => p.Id == "dots");
         Assert.Contains(pets, p => p.Id == "elec-mouse");
         Assert.Contains(pets, p => p.Id == "chomp-ball");
@@ -106,12 +106,19 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.Contains(pets, p => p.Id == "arcade-ghost");
         Assert.Contains(pets, p => p.Id == "cyber-bot");
         Assert.Contains(pets, p => p.Id == "happy-slime");
+        Assert.Contains(pets, p => p.Id == "pixel-mario");
+        Assert.Contains(pets, p => p.Id == "pixel-luigi");
+        Assert.Contains(pets, p => p.Id == "iron-hero");
+        Assert.Contains(pets, p => p.Id == "princess-zelda");
 
         // Reference .502pet assets and guide must be seeded automatically so pets/ is never empty
         Assert.True(File.Exists(Path.Combine(petsDir, "elec-mouse.502pet")));
-        Assert.True(File.Exists(Path.Combine(petsDir, "chomp-ball.502pet")));
+        Assert.True(File.Exists(Path.Combine(petsDir, "pixel-mario.502pet")));
+        Assert.True(File.Exists(Path.Combine(petsDir, "pixel-luigi.502pet")));
+        Assert.True(File.Exists(Path.Combine(petsDir, "iron-hero.502pet")));
+        Assert.True(File.Exists(Path.Combine(petsDir, "princess-zelda.502pet")));
         Assert.True(File.Exists(Path.Combine(petsDir, "README-制作指南.txt")));
-        Assert.Equal(7, pets.Count); // Seeded reference copies must not duplicate built-ins
+        Assert.Equal(11, pets.Count); // Seeded reference copies must not duplicate built-ins
 
         foreach (var pet in pets.Where(p => p.Mode == "pixel"))
         {

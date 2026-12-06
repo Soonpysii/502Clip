@@ -30,7 +30,11 @@ internal static class BuiltInGripPetFactory
             BuildPixelCatPet(),
             BuildArcadeGhostPet(),
             BuildCyberBotPet(),
-            BuildHappySlimePet()
+            BuildHappySlimePet(),
+            BuildMarioPet(),
+            BuildLuigiPet(),
+            BuildIronManPet(),
+            BuildZeldaPet()
         ];
     }
 
@@ -886,6 +890,690 @@ internal static class BuiltInGripPetFactory
             "32×32 高清果冻史莱姆：待机 Q 弹呼吸、交互高跳星屑、拖拽水滴拉长、闲置摊平吐泡",
             palette, 8.0, 1.0, idleFrames, reactFrames, dragFrames, sleepFrames,
             idleFps: 7.5, reactFps: 10.5, dragFps: 10.0);
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. 马里奥 (Mario) — 32x32 · 4 States
+    // -------------------------------------------------------------------------
+    private static GripPetDefinition BuildMarioPet()
+    {
+        var palette = new Dictionary<string, string>
+        {
+            ["O"] = "#231915", // dark warm outline
+            ["R"] = "#E52521", // Mario signature red
+            ["L"] = "#FF6B63", // cap highlight red
+            ["B"] = "#1D4ED8", // royal blue overalls
+            ["D"] = "#1E3A8A", // deep overalls shade
+            ["S"] = "#FFB88C", // warm peach skin
+            ["H"] = "#5C3317", // brown hair, mustache & boots
+            ["K"] = "#18181B", // eyes
+            ["W"] = "#FFFFFF", // white gloves & cap badge
+            ["Y"] = "#FFD426", // gold buttons & coin
+            ["C"] = "#38BDF8", // wind/speed accent
+            ["Z"] = "#94A3B8"  // Zzz
+        };
+
+        List<string> DrawMario(int dy, bool blink, bool jumpCoin, bool dragFly, bool sleepPose, int phase)
+        {
+            var c = new PixelCanvas32();
+            int cy = 16 + dy;
+
+            if (sleepPose)
+            {
+                // Sitting cozy with red cap pulled gently forward
+                c.FillEllipse(16, 15, 8, 5, 'R');
+                c.FillRect(9, 16, 15, 2, 'R');
+                c.FillRect(14, 12, 4, 3, 'W');
+                c.Set(15, 13, 'R'); c.Set(16, 13, 'R');
+                c.FillEllipse(16, 20, 6, 4, 'S');
+                c.FillRect(10, 18, 2, 3, 'H'); c.FillRect(20, 18, 2, 3, 'H');
+                c.FillEllipse(16, 25, 7, 4, 'B');
+                c.FillRect(10, 24, 3, 2, 'R'); c.FillRect(19, 24, 3, 2, 'R');
+                c.FillEllipse(11, 28, 3, 2, 'H'); c.FillEllipse(21, 28, 3, 2, 'H');
+                c.AddOutline('O');
+                c.DrawLine(12, 19, 14, 19, 'K');
+                c.DrawLine(18, 19, 20, 19, 'K');
+                c.FillRect(13, 21, 6, 2, 'H'); // mustache
+                c.Set(13, 25, 'Y'); c.Set(19, 25, 'Y');
+                c.DrawZzz(23, 5, 'Z');
+                c.DrawSmallZ(20, 9, 'Z');
+                return c.ToRows();
+            }
+
+            // Red peaked cap
+            c.FillEllipse(16, cy - 8, 8, 4, 'R');
+            c.FillRect(8, cy - 7, 17, 3, 'R');
+            c.FillEllipse(14, cy - 10, 4, 1, 'L');
+            c.FillRect(14, cy - 10, 4, 3, 'W');
+            c.Set(15, cy - 9, 'R'); c.Set(16, cy - 9, 'R');
+
+            // Face & sideburns
+            c.FillEllipse(16, cy - 2, 7, 5, 'S');
+            c.FillRect(9, cy - 4, 2, 4, 'H');
+            c.FillRect(21, cy - 4, 2, 4, 'H');
+
+            // Arms + white gloves
+            if (jumpCoin)
+            {
+                // Right arm punched high in classic coin-hit jump
+                c.FillRect(21, cy - 6, 3, 7, 'R');
+                c.FillEllipse(23, cy - 8, 2, 2, 'W');
+                c.FillRect(7, cy + 4, 4, 3, 'R');
+                c.FillEllipse(7, cy + 6, 2, 2, 'W');
+            }
+            else if (dragFly)
+            {
+                int flap = phase % 2 == 0 ? -1 : 1;
+                c.FillRect(6, cy + 2 + flap, 5, 3, 'R');
+                c.FillEllipse(5, cy + 3 + flap, 2, 2, 'W');
+                c.FillRect(21, cy + 2 - flap, 5, 3, 'R');
+                c.FillEllipse(27, cy + 3 - flap, 2, 2, 'W');
+            }
+            else
+            {
+                int armBob = phase % 2 == 0 ? 0 : 1;
+                c.FillRect(8, cy + 3 + armBob, 3, 5, 'R');
+                c.FillEllipse(8, cy + 8 + armBob, 2, 2, 'W');
+                c.FillRect(21, cy + 3 - armBob, 3, 5, 'R');
+                c.FillEllipse(24, cy + 8 - armBob, 2, 2, 'W');
+            }
+
+            // Overalls torso
+            c.FillRect(11, cy + 2, 10, 8, 'B');
+            c.FillRect(11, cy + 7, 10, 3, 'D');
+            c.FillRect(11, cy + 2, 3, 3, 'R');
+            c.FillRect(18, cy + 2, 3, 3, 'R');
+
+            // Legs & brown boots
+            if (jumpCoin || dragFly)
+            {
+                int kick = phase % 2 == 0 ? -1 : 1;
+                c.FillRect(11, cy + 9 + kick, 4, 3, 'B');
+                c.FillRect(17, cy + 9 - kick, 4, 3, 'B');
+                c.FillEllipse(11, cy + 12 + kick, 3, 2, 'H');
+                c.FillEllipse(20, cy + 12 - kick, 3, 2, 'H');
+            }
+            else
+            {
+                c.FillRect(11, cy + 9, 4, 3, 'B');
+                c.FillRect(17, cy + 9, 4, 3, 'B');
+                c.FillEllipse(12, cy + 12, 3, 2, 'H');
+                c.FillEllipse(20, cy + 12, 3, 2, 'H');
+            }
+
+            c.AddOutline('O');
+
+            // Gold buttons on overalls
+            c.FillRect(13, cy + 5, 2, 2, 'Y');
+            c.FillRect(17, cy + 5, 2, 2, 'Y');
+
+            // Eyes & classic mustache
+            if (blink)
+            {
+                c.DrawLine(12, cy - 3, 14, cy - 3, 'K');
+                c.DrawLine(18, cy - 3, 20, cy - 3, 'K');
+            }
+            else
+            {
+                c.FillRect(12, cy - 4, 2, 3, 'K');
+                c.FillRect(18, cy - 4, 2, 3, 'K');
+                c.Set(12, cy - 4, 'W');
+                c.Set(18, cy - 4, 'W');
+            }
+            // Big round nose & thick mustache
+            c.FillRect(15, cy - 2, 2, 2, 'S');
+            c.FillRect(12, cy, 8, 2, 'H');
+            c.Set(11, cy + 1, 'H'); c.Set(20, cy + 1, 'H');
+
+            // Floating gold coin & sparkles on jump react
+            if (jumpCoin)
+            {
+                int coinY = 4 - (phase % 2);
+                c.FillEllipse(24, coinY, 2, 3, 'Y');
+                c.DrawLine(24, coinY - 1, 24, coinY + 1, 'W');
+                c.DrawSparkle(5, 6 + (phase % 2) * 2, 'Y');
+            }
+            else if (dragFly)
+            {
+                c.DrawLine(1, cy - 3 + (phase % 2), 4, cy - 3 + (phase % 2), 'C');
+                c.DrawLine(1, cy + 8 - (phase % 2), 4, cy + 8 - (phase % 2), 'Y');
+            }
+
+            return c.ToRows();
+        }
+
+        var idleFrames = new List<List<string>>
+        {
+            DrawMario(0, false, false, false, false, 0),
+            DrawMario(0, false, false, false, false, 1),
+            DrawMario(-1, false, false, false, false, 2),
+            DrawMario(0, true, false, false, false, 3),
+            DrawMario(0, false, false, false, false, 4),
+            DrawMario(1, false, false, false, false, 5)
+        };
+
+        var reactFrames = new List<List<string>>
+        {
+            DrawMario(1, false, false, false, false, 0),
+            DrawMario(-2, false, true, false, false, 1),
+            DrawMario(-3, false, true, false, false, 2),
+            DrawMario(-3, false, true, false, false, 3),
+            DrawMario(-1, false, true, false, false, 4),
+            DrawMario(0, false, true, false, false, 5)
+        };
+
+        var dragFrames = new List<List<string>>
+        {
+            DrawMario(-1, false, false, true, false, 0),
+            DrawMario(-2, false, false, true, false, 1),
+            DrawMario(-1, false, false, true, false, 2),
+            DrawMario(-2, true, false, true, false, 3)
+        };
+
+        var sleepFrames = new List<List<string>>
+        {
+            DrawMario(0, true, false, false, true, 0)
+        };
+
+        return CreateBuiltInPixelPet(
+            "pixel-mario", "马里奥", "Mario",
+            "32×32 高清像素马里奥：待机轻晃眨眼、交互挥拳顶金币跳跃、拖拽展臂飞行、闲置拉帽打盹",
+            palette, 8.0, 1.2, idleFrames, reactFrames, dragFrames, sleepFrames,
+            idleFps: 7.5, reactFps: 10.5, dragFps: 10.0);
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. 路易吉 (Luigi) — 32x32 · 4 States
+    // -------------------------------------------------------------------------
+    private static GripPetDefinition BuildLuigiPet()
+    {
+        var palette = new Dictionary<string, string>
+        {
+            ["O"] = "#1B2118", // deep outline
+            ["G"] = "#00A84B", // Luigi emerald green
+            ["L"] = "#4ADE80", // green cap highlight
+            ["B"] = "#1E3A8A", // deep indigo overalls
+            ["D"] = "#172554", // dark overalls shade
+            ["S"] = "#FFBF94", // warm skin
+            ["H"] = "#4A2811", // sleek dark mustache & hair
+            ["K"] = "#18181B", // eyes
+            ["W"] = "#FFFFFF", // white gloves & emblem
+            ["Y"] = "#FACC15", // gold buttons & star
+            ["C"] = "#38BDF8", // sweat drop / wind
+            ["Z"] = "#94A3B8"  // Zzz
+        };
+
+        List<string> DrawLuigi(int dy, bool blink, bool flutterJump, bool dragScared, bool sleepPose, int phase)
+        {
+            var c = new PixelCanvas32();
+            int cy = 16 + dy;
+
+            if (sleepPose)
+            {
+                c.FillEllipse(16, 14, 7, 5, 'G');
+                c.FillRect(10, 15, 13, 2, 'G');
+                c.FillRect(14, 11, 4, 3, 'W');
+                c.Set(15, 12, 'G'); c.Set(15, 13, 'G'); c.Set(16, 13, 'G');
+                c.FillEllipse(16, 19, 6, 4, 'S');
+                c.FillEllipse(16, 25, 6, 4, 'B');
+                c.FillRect(11, 24, 2, 2, 'G'); c.FillRect(19, 24, 2, 2, 'G');
+                c.FillEllipse(12, 28, 3, 2, 'H'); c.FillEllipse(20, 28, 3, 2, 'H');
+                c.AddOutline('O');
+                c.DrawLine(12, 19, 14, 19, 'K');
+                c.DrawLine(18, 19, 20, 19, 'K');
+                c.FillRect(13, 21, 6, 1, 'H');
+                c.Set(13, 25, 'Y'); c.Set(19, 25, 'Y');
+                c.DrawZzz(23, 5, 'Z');
+                c.DrawSmallZ(20, 9, 'Z');
+                return c.ToRows();
+            }
+
+            // Slightly taller/slimmer Luigi green cap
+            c.FillEllipse(16, cy - 9, 7, 4, 'G');
+            c.FillRect(9, cy - 8, 15, 3, 'G');
+            c.FillEllipse(14, cy - 11, 3, 1, 'L');
+            c.FillRect(14, cy - 11, 4, 3, 'W');
+            c.Set(15, cy - 10, 'G'); c.Set(15, cy - 9, 'G'); c.Set(16, cy - 9, 'G');
+
+            // Slightly elongated oval face & sideburns
+            c.FillEllipse(16, cy - 2, 6, 5, 'S');
+            c.FillRect(10, cy - 5, 2, 4, 'H');
+            c.FillRect(20, cy - 5, 2, 4, 'H');
+
+            // Arms + white gloves
+            if (dragScared || flutterJump)
+            {
+                int wave = phase % 2 == 0 ? -1 : 1;
+                c.FillRect(7, cy - 2 + wave, 4, 5, 'G');
+                c.FillEllipse(7, cy - 3 + wave, 2, 2, 'W');
+                c.FillRect(21, cy - 2 - wave, 4, 5, 'G');
+                c.FillEllipse(25, cy - 3 - wave, 2, 2, 'W');
+            }
+            else
+            {
+                int armBob = phase % 2 == 0 ? 0 : 1;
+                c.FillRect(9, cy + 3 + armBob, 2, 6, 'G');
+                c.FillEllipse(9, cy + 9 + armBob, 2, 2, 'W');
+                c.FillRect(21, cy + 3 - armBob, 2, 6, 'G');
+                c.FillEllipse(23, cy + 9 - armBob, 2, 2, 'W');
+            }
+
+            // Slimmer tall overalls torso
+            c.FillRect(11, cy + 2, 10, 8, 'B');
+            c.FillRect(11, cy + 7, 10, 3, 'D');
+            c.FillRect(11, cy + 2, 3, 3, 'G');
+            c.FillRect(18, cy + 2, 3, 3, 'G');
+
+            // Flutter-kicking legs on react / drag
+            if (flutterJump || dragScared)
+            {
+                int kick = phase % 2 == 0 ? -2 : 2;
+                c.FillRect(11, cy + 9 + (kick > 0 ? 1 : -1), 3, 3, 'B');
+                c.FillRect(18, cy + 9 - (kick > 0 ? 1 : -1), 3, 3, 'B');
+                c.FillEllipse(11, cy + 12 + (kick > 0 ? 1 : -1), 3, 2, 'H');
+                c.FillEllipse(20, cy + 12 - (kick > 0 ? 1 : -1), 3, 2, 'H');
+            }
+            else
+            {
+                c.FillRect(12, cy + 9, 3, 3, 'B');
+                c.FillRect(17, cy + 9, 3, 3, 'B');
+                c.FillEllipse(12, cy + 12, 3, 2, 'H');
+                c.FillEllipse(20, cy + 12, 3, 2, 'H');
+            }
+
+            c.AddOutline('O');
+
+            // Gold buttons
+            c.FillRect(13, cy + 5, 2, 2, 'Y');
+            c.FillRect(17, cy + 5, 2, 2, 'Y');
+
+            // Eyes & sleek curved mustache
+            if (blink)
+            {
+                c.DrawLine(13, cy - 3, 14, cy - 3, 'K');
+                c.DrawLine(18, cy - 3, 19, cy - 3, 'K');
+            }
+            else
+            {
+                c.FillRect(13, cy - 5, 2, 3, 'K');
+                c.FillRect(17, cy - 5, 2, 3, 'K');
+                c.Set(13, cy - 5, 'W');
+                c.Set(17, cy - 5, 'W');
+            }
+            c.FillRect(13, cy, 6, 1, 'H');
+            c.Set(12, cy - 1, 'H'); c.Set(19, cy - 1, 'H');
+
+            if (flutterJump)
+            {
+                c.DrawSparkle(4, 5 + (phase % 2) * 2, 'L');
+                c.DrawSparkle(27, 6 + ((phase + 1) % 2) * 2, 'Y');
+            }
+            else if (dragScared)
+            {
+                // Cute panic sweat drop
+                c.FillRect(24, cy - 7 + (phase % 2), 2, 3, 'C');
+                c.Set(24, cy - 7 + (phase % 2), 'W');
+            }
+
+            return c.ToRows();
+        }
+
+        var idleFrames = new List<List<string>>
+        {
+            DrawLuigi(0, false, false, false, false, 0),
+            DrawLuigi(0, false, false, false, false, 1),
+            DrawLuigi(-1, false, false, false, false, 2),
+            DrawLuigi(0, true, false, false, false, 3),
+            DrawLuigi(0, false, false, false, false, 4),
+            DrawLuigi(1, false, false, false, false, 5)
+        };
+
+        var reactFrames = new List<List<string>>
+        {
+            DrawLuigi(1, false, false, false, false, 0),
+            DrawLuigi(-2, false, true, false, false, 1),
+            DrawLuigi(-3, false, true, false, false, 2),
+            DrawLuigi(-3, false, true, false, false, 3),
+            DrawLuigi(-2, false, true, false, false, 4),
+            DrawLuigi(0, false, true, false, false, 5)
+        };
+
+        var dragFrames = new List<List<string>>
+        {
+            DrawLuigi(-1, false, false, true, false, 0),
+            DrawLuigi(-2, false, false, true, false, 1),
+            DrawLuigi(-1, false, false, true, false, 2),
+            DrawLuigi(-2, true, false, true, false, 3)
+        };
+
+        var sleepFrames = new List<List<string>>
+        {
+            DrawLuigi(0, true, false, false, true, 0)
+        };
+
+        return CreateBuiltInPixelPet(
+            "pixel-luigi", "路易吉", "Luigi",
+            "32×32 高清像素路易吉：待机轻摆眨眼、交互经典双腿扑腾高跳、拖拽慌张挥手、闲置静坐打盹",
+            palette, 8.0, 1.2, idleFrames, reactFrames, dragFrames, sleepFrames,
+            idleFps: 7.5, reactFps: 11.0, dragFps: 11.0);
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. 钢铁侠 (Iron Hero) — 32x32 · 4 States
+    // -------------------------------------------------------------------------
+    private static GripPetDefinition BuildIronManPet()
+    {
+        var palette = new Dictionary<string, string>
+        {
+            ["O"] = "#1F1215", // armor outline
+            ["R"] = "#C81D25", // crimson armor red
+            ["D"] = "#7F1D1D", // dark crimson shade
+            ["L"] = "#FF6B6B", // glossy armor highlight
+            ["G"] = "#FACC15", // metallic gold faceplate & trim
+            ["A"] = "#CA8A04", // gold shadow
+            ["C"] = "#22D3EE", // glowing arc reactor & eyes
+            ["W"] = "#FFFFFF", // bright energy core
+            ["F"] = "#FB923C", // jet flame orange
+            ["Z"] = "#94A3B8"  // standby Zzz
+        };
+
+        List<string> DrawIronMan(int dy, bool eyesBright, bool repulsorBlast, bool rocketFly, bool sleepPose, int phase)
+        {
+            var c = new PixelCanvas32();
+            int cy = 15 + dy;
+
+            // Iconic crimson & gold helmet
+            c.FillEllipse(16, cy - 5, 8, 7, 'R');
+            c.FillRect(9, cy - 9, 14, 2, 'L');
+            // Gold faceplate with forehead notch
+            c.FillRect(11, cy - 8, 10, 9, 'G');
+            c.FillRect(14, cy - 10, 4, 3, 'R'); // crimson brow center strip
+            c.FillRect(12, cy - 1, 8, 2, 'A'); // chin line
+
+            // Armored shoulders & chestplate
+            c.FillEllipse(8, cy + 4, 3, 3, 'R');
+            c.FillEllipse(24, cy + 4, 3, 3, 'R');
+            c.FillRect(10, cy + 2, 12, 9, 'R');
+            c.FillRect(10, cy + 8, 12, 3, 'D');
+            c.FillRect(12, cy + 9, 8, 1, 'G'); // waist gold trim
+
+            // Arms & gauntlets
+            if (repulsorBlast)
+            {
+                c.FillRect(5, cy + 3, 5, 3, 'G');
+                c.FillRect(22, cy + 3, 5, 3, 'G');
+                c.FillEllipse(4, cy + 4, 2, 2, 'R');
+                c.FillEllipse(28, cy + 4, 2, 2, 'R');
+            }
+            else
+            {
+                c.FillRect(7, cy + 5, 3, 5, 'G');
+                c.FillRect(22, cy + 5, 3, 5, 'G');
+                c.FillRect(7, cy + 8, 3, 2, 'R');
+                c.FillRect(22, cy + 8, 3, 2, 'R');
+            }
+
+            // Armored legs
+            c.FillRect(11, cy + 10, 4, 4, 'G');
+            c.FillRect(17, cy + 10, 4, 4, 'G');
+            c.FillRect(11, cy + 12, 4, 2, 'R');
+            c.FillRect(17, cy + 12, 4, 2, 'R');
+
+            c.AddOutline('O');
+
+            // Glowing Arc Reactor on chest
+            c.FillRect(14, cy + 4, 4, 3, sleepPose ? 'A' : 'C');
+            if (!sleepPose)
+            {
+                c.Set(15, cy + 5, 'W');
+                c.Set(16, cy + 5, 'W');
+            }
+
+            // Helmet glowing LED eyes
+            if (sleepPose)
+            {
+                c.DrawLine(12, cy - 4, 14, cy - 4, 'O');
+                c.DrawLine(18, cy - 4, 20, cy - 4, 'O');
+                c.DrawZzz(23, 3, 'Z');
+                return c.ToRows();
+            }
+
+            char eyeCol = eyesBright ? 'W' : 'C';
+            c.FillRect(11, cy - 5, 4, 2, 'C');
+            c.FillRect(17, cy - 5, 4, 2, 'C');
+            c.DrawLine(12, cy - 5, 13, cy - 5, eyeCol);
+            c.DrawLine(18, cy - 5, 19, cy - 5, eyeCol);
+
+            // Repulsor energy bursts on React
+            if (repulsorBlast)
+            {
+                int glow = phase % 2 == 0 ? 2 : 3;
+                c.FillEllipse(2, cy + 4, glow, glow, 'C');
+                c.Set(2, cy + 4, 'W');
+                c.FillEllipse(29, cy + 4, glow, glow, 'C');
+                c.Set(29, cy + 4, 'W');
+                c.DrawSparkle(5, 5 + (phase % 2) * 2, 'G');
+                c.DrawSparkle(26, 4 + ((phase + 1) % 2) * 2, 'C');
+            }
+
+            // Boot thruster jets on Drag (and tiny hover flicker on Idle)
+            if (rocketFly)
+            {
+                int fl = 4 + (phase % 2) * 2;
+                c.FillTriangle(11, cy + 14, 15, cy + 14, 13, cy + 14 + fl, 'F');
+                c.FillTriangle(17, cy + 14, 21, cy + 14, 19, cy + 14 + fl, 'F');
+                c.DrawLine(13, cy + 14, 13, cy + 16, 'W');
+                c.DrawLine(19, cy + 14, 19, cy + 16, 'W');
+            }
+            else if (phase % 2 == 0 && !repulsorBlast)
+            {
+                c.Set(13, cy + 15, 'C');
+                c.Set(19, cy + 15, 'C');
+            }
+
+            return c.ToRows();
+        }
+
+        var idleFrames = new List<List<string>>
+        {
+            DrawIronMan(0, true, false, false, false, 0),
+            DrawIronMan(-1, true, false, false, false, 1),
+            DrawIronMan(-1, false, false, false, false, 2),
+            DrawIronMan(0, true, false, false, false, 3),
+            DrawIronMan(1, true, false, false, false, 4),
+            DrawIronMan(0, false, false, false, false, 5)
+        };
+
+        var reactFrames = new List<List<string>>
+        {
+            DrawIronMan(0, true, true, false, false, 0),
+            DrawIronMan(-2, true, true, false, false, 1),
+            DrawIronMan(-3, true, true, false, false, 2),
+            DrawIronMan(-2, true, true, false, false, 3),
+            DrawIronMan(-1, true, true, false, false, 4),
+            DrawIronMan(0, true, true, false, false, 5)
+        };
+
+        var dragFrames = new List<List<string>>
+        {
+            DrawIronMan(-2, true, false, true, false, 0),
+            DrawIronMan(-3, true, false, true, false, 1),
+            DrawIronMan(-2, false, false, true, false, 2),
+            DrawIronMan(-3, true, false, true, false, 3)
+        };
+
+        var sleepFrames = new List<List<string>>
+        {
+            DrawIronMan(1, false, false, false, true, 0)
+        };
+
+        return CreateBuiltInPixelPet(
+            "iron-hero", "钢铁侠", "Iron Hero",
+            "32×32 高清像素钢铁侠：待机反应堆脉冲悬浮、交互掌心冲击波充能、拖拽双脚喷射飞行、闲置低功耗待机",
+            palette, 8.5, 1.3, idleFrames, reactFrames, dragFrames, sleepFrames,
+            idleFps: 8.0, reactFps: 11.0, dragFps: 12.0);
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. 塞尔达公主 (Princess Zelda) — 32x32 · 4 States
+    // -------------------------------------------------------------------------
+    private static GripPetDefinition BuildZeldaPet()
+    {
+        var palette = new Dictionary<string, string>
+        {
+            ["O"] = "#342246", // soft royal plum outline
+            ["H"] = "#F7D05A", // golden blonde hair
+            ["L"] = "#FFF2B2", // bright hair & magic highlight
+            ["D"] = "#C99728", // golden hair shade & tiara
+            ["S"] = "#FFD8BE", // fair porcelain skin
+            ["P"] = "#8B5CF6", // royal lavender gown
+            ["V"] = "#6D28D9", // deeper royal purple trim
+            ["W"] = "#FFFFFF", // ivory gown front & eye shine
+            ["C"] = "#0EA5E9", // sapphire tiara gem & blue eyes
+            ["R"] = "#FB7185", // rosy blush
+            ["Y"] = "#FDE047", // golden Triforce light magic
+            ["Z"] = "#94A3B8"  // sleepy Zzz
+        };
+
+        List<string> DrawZelda(int dy, int hairSway, bool blink, bool triforceCast, bool magicFloat, bool sleepPose, int phase)
+        {
+            var c = new PixelCanvas32();
+            int cy = 16 + dy;
+
+            // Long flowing golden hair behind head & shoulders
+            c.FillEllipse(16, cy - 3, 9, 8, 'H');
+            c.FillRect(8 + hairSway, cy - 2, 4, 12, 'H');
+            c.FillRect(20 + hairSway, cy - 2, 4, 12, 'H');
+            c.FillRect(9 + hairSway, cy + 6, 2, 4, 'D');
+            c.FillRect(21 + hairSway, cy + 6, 2, 4, 'D');
+            c.FillEllipse(14, cy - 8, 4, 2, 'L');
+
+            // Pointy Hylian ears peeking through hair
+            c.DrawLine(6, cy - 2, 8, cy - 1, 'S');
+            c.DrawLine(25, cy - 2, 23, cy - 1, 'S');
+
+            // Royal purple & ivory gown
+            c.FillTriangle(16, cy + 2, 7, cy + 13, 25, cy + 13, 'P');
+            c.FillTriangle(16, cy + 4, 11, cy + 13, 21, cy + 13, 'W');
+            c.FillRect(10, cy + 12, 12, 2, 'V');
+            // Golden royal waist sash
+            c.FillRect(12, cy + 4, 8, 2, 'D');
+            c.Set(15, cy + 4, 'Y'); c.Set(16, cy + 4, 'Y');
+
+            // Graceful sleeves/hands
+            if (triforceCast)
+            {
+                c.FillRect(7, cy + 1, 4, 3, 'P');
+                c.FillRect(21, cy + 1, 4, 3, 'P');
+                c.FillRect(6, cy, 2, 2, 'S');
+                c.FillRect(24, cy, 2, 2, 'S');
+            }
+            else
+            {
+                c.FillRect(9, cy + 4, 3, 4, 'P');
+                c.FillRect(20, cy + 4, 3, 4, 'P');
+            }
+
+            // Face
+            c.FillEllipse(16, cy - 2, 6, 5, 'S');
+            // Side bangs framing forehead
+            c.DrawLine(10, cy - 6, 13, cy - 4, 'H');
+            c.DrawLine(22, cy - 6, 19, cy - 4, 'H');
+
+            // Golden royal tiara + sapphire gem
+            c.DrawLine(11, cy - 8, 21, cy - 8, 'D');
+            c.FillTriangle(14, cy - 8, 18, cy - 8, 16, cy - 12, 'Y');
+            c.Set(16, cy - 9, 'C');
+
+            c.AddOutline('O');
+
+            // Rosy cheeks
+            c.Set(11, cy, 'R');
+            c.Set(21, cy, 'R');
+
+            if (sleepPose)
+            {
+                c.DrawLine(12, cy - 2, 14, cy - 2, 'O');
+                c.DrawLine(18, cy - 2, 20, cy - 2, 'O');
+                c.DrawZzz(23, 4, 'Z');
+                c.DrawSmallZ(20, 8, 'Y');
+                return c.ToRows();
+            }
+
+            // Expressive royal blue eyes
+            if (blink)
+            {
+                c.DrawLine(12, cy - 2, 14, cy - 2, 'O');
+                c.DrawLine(18, cy - 2, 20, cy - 2, 'O');
+            }
+            else
+            {
+                c.FillRect(12, cy - 3, 2, 3, 'C');
+                c.FillRect(18, cy - 3, 2, 3, 'C');
+                c.Set(12, cy - 3, 'W');
+                c.Set(18, cy - 3, 'W');
+            }
+
+            // Golden Triforce & light magic sparkles on React
+            if (triforceCast)
+            {
+                int ty = 3 + (phase % 2);
+                c.Set(26, ty, 'Y');
+                c.Set(25, ty + 1, 'Y'); c.Set(27, ty + 1, 'Y');
+                c.DrawLine(24, ty + 2, 28, ty + 2, 'Y');
+                c.Set(26, ty + 1, 'L');
+                c.DrawSparkle(4, 6 + (phase % 2) * 2, 'Y');
+                c.DrawSparkle(27, 13 + ((phase + 1) % 2) * 2, 'L');
+            }
+            else if (magicFloat)
+            {
+                // Levitating fairy aura sparkles beneath gown
+                c.DrawSparkle(8 + (phase % 2) * 3, cy + 13, 'Y');
+                c.DrawSparkle(23 - (phase % 2) * 3, cy + 13, 'C');
+                c.DrawSparkle(4, cy - 3 + (phase % 2) * 2, 'L');
+            }
+
+            return c.ToRows();
+        }
+
+        var idleFrames = new List<List<string>>
+        {
+            DrawZelda(0, 0, false, false, false, false, 0),
+            DrawZelda(0, 1, false, false, false, false, 1),
+            DrawZelda(-1, 1, false, false, false, false, 2),
+            DrawZelda(0, 0, true, false, false, false, 3),
+            DrawZelda(0, -1, false, false, false, false, 4),
+            DrawZelda(1, 0, false, false, false, false, 5)
+        };
+
+        var reactFrames = new List<List<string>>
+        {
+            DrawZelda(0, 0, false, true, false, false, 0),
+            DrawZelda(-1, 1, false, true, false, false, 1),
+            DrawZelda(-2, 0, false, true, false, false, 2),
+            DrawZelda(-2, -1, false, true, false, false, 3),
+            DrawZelda(-1, 0, false, true, false, false, 4),
+            DrawZelda(0, 0, false, true, false, false, 5)
+        };
+
+        var dragFrames = new List<List<string>>
+        {
+            DrawZelda(-1, 1, false, false, true, false, 0),
+            DrawZelda(-2, 1, false, false, true, false, 1),
+            DrawZelda(-1, -1, false, false, true, false, 2),
+            DrawZelda(-2, 0, true, false, true, false, 3)
+        };
+
+        var sleepFrames = new List<List<string>>
+        {
+            DrawZelda(1, 0, true, false, false, true, 0)
+        };
+
+        return CreateBuiltInPixelPet(
+            "princess-zelda", "塞尔达公主", "Princess Zelda",
+            "32×32 高清像素塞尔达公主：待机金发轻摇眨眼、交互释放金色三角圣光、拖拽魔法星辉悬浮、闲置静谧休眠",
+            palette, 7.5, 1.1, idleFrames, reactFrames, dragFrames, sleepFrames,
+            idleFps: 7.0, reactFps: 9.5, dragFps: 9.5);
     }
 
     private static GripPetDefinition CreateBuiltInPixelPet(

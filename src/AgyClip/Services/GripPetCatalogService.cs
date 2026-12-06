@@ -212,7 +212,7 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
         502Clip 桌宠素材目录（.502pet v2 · 32×32 多状态）
         ==================================================
 
-        本目录已内置 6 套官方 32×32 多状态动画桌宠（elec-mouse、chomp-ball、pixel-cat、arcade-ghost、cyber-bot、happy-slime）供参考学习。
+        本目录已内置 10 套官方 32×32 多状态动画桌宠（elec-mouse、chomp-ball、pixel-cat、arcade-ghost、cyber-bot、happy-slime、pixel-mario、pixel-luigi、iron-hero、princess-zelda）供参考学习。
         每套桌宠包含 4 种独立状态动画：
         - idle  ：待机活跃（鼠标移入或操作后 10 秒内）
         - react ：交互欢呼（复制、粘贴、存入、截屏、收藏时触发）

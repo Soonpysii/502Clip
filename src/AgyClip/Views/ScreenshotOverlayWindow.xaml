@@ -258,13 +258,6 @@
                             <!-- Brand-orange crosshair inside magnifier -->
                             <Line X1="0" Y1="63" X2="126" Y2="63" Stroke="#D8FF6B00" StrokeThickness="1" RenderOptions.EdgeMode="Aliased" />
                             <Line X1="63" Y1="0" X2="63" Y2="126" Stroke="#D8FF6B00" StrokeThickness="1" RenderOptions.EdgeMode="Aliased" />
-                            <!-- Exact 1-pixel (6x6 DIP) orange center reticle -->
-                            <Border Width="7" Height="7"
-                                    BorderBrush="#FFFF6B00"
-                                    BorderThickness="1.4"
-                                    Background="Transparent"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center" />
                         </Grid>
                     </Border>
 

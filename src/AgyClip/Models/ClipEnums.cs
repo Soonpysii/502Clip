@@ -21,7 +21,8 @@ public enum ViewScopeMode
 {
     CurrentApp = 0,
     GlobalSnippets = 1,
-    AllHistory = 2
+    AllHistory = 2,
+    ScreenshotHistory = 3
 }
 
 public enum DockEdge

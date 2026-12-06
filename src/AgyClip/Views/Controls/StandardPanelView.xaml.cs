@@ -28,6 +28,10 @@ public partial class StandardPanelView : UserControl
     public event EventHandler<ClipItemViewModel>? ItemPinClicked;
     public event EventHandler<ClipItemViewModel>? ItemEditClicked;
     public event EventHandler<ClipItemViewModel>? ItemDeleteClicked;
+    public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheItemClicked;
+    public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheCopyClicked;
+    public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheDeleteClicked;
+    public event EventHandler? ScreenshotCacheClearClicked;
     public event EventHandler<(double Dx, double Dy)>? ResizeDelta;
     public event EventHandler? ResizeCompleted;
 
@@ -131,4 +135,30 @@ public partial class StandardPanelView : UserControl
         if (sender is FrameworkElement { DataContext: ClipItemViewModel vm })
             ItemDeleteClicked?.Invoke(this, vm);
     }
+
+    private void ShotCard_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (WindowDragController.IsAncestorOfType<System.Windows.Controls.Button>(e.OriginalSource as DependencyObject))
+            return;
+
+        if (sender is FrameworkElement { DataContext: ScreenshotCacheItemViewModel vm })
+            ScreenshotCacheItemClicked?.Invoke(this, vm);
+    }
+
+    private void ShotCardCopy_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ScreenshotCacheItemViewModel vm })
+            ScreenshotCacheCopyClicked?.Invoke(this, vm);
+    }
+
+    private void ShotCardDelete_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ScreenshotCacheItemViewModel vm })
+            ScreenshotCacheDeleteClicked?.Invoke(this, vm);
+    }
+
+    private void ShotCacheClear_Click(object sender, RoutedEventArgs e) =>
+        ScreenshotCacheClearClicked?.Invoke(this, EventArgs.Empty);
 }

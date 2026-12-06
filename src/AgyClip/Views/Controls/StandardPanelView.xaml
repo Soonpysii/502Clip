@@ -142,12 +142,13 @@
             </Button>
         </Grid>
 
-        <!-- Row 2: macOS Segmented Control -->
+        <!-- Row 2: macOS Segmented Control (4 tabs including Screenshot History) -->
         <Border Grid.Row="2" Background="{StaticResource BgSegmentedTrackBrush}" CornerRadius="9" Padding="2.5" Margin="0,0,0,9">
-            <UniformGrid Columns="3">
+            <UniformGrid Columns="4">
                 <RadioButton Content="{DynamicResource Str_TabCurrentApp}" GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsCurrentAppTab}" />
                 <RadioButton Content="{DynamicResource Str_TabGlobal}" GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsGlobalTab}" />
                 <RadioButton Content="{DynamicResource Str_TabAll}" GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsAllTab}" />
+                <RadioButton Content="{DynamicResource Str_TabScreenshots}" GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsScreenshotHistoryTab}" />
             </UniformGrid>
         </Border>
 
@@ -192,7 +193,7 @@
                 </Button>
             </Grid>
 
-            <DockPanel LastChildFill="False">
+            <DockPanel LastChildFill="False" Visibility="{Binding IsClipboardScope, Converter={StaticResource BoolToVis}}">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
                     <RadioButton Content="{DynamicResource Str_FilterAll}" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" IsChecked="True" Tag="All" Checked="TypeChip_Checked" />
                     <RadioButton Content="{DynamicResource Str_FilterText}" GroupName="TypeChips" Style="{StaticResource FilterChipRadioStyle}" Tag="Text" Checked="TypeChip_Checked" />
@@ -210,10 +211,28 @@
                           Cursor="Hand"
                           ToolTip="{DynamicResource Str_AutoPasteTooltip}" />
             </DockPanel>
+
+            <DockPanel LastChildFill="False" Visibility="{Binding IsScreenshotHistoryTab, Converter={StaticResource BoolToVis}}">
+                <TextBlock DockPanel.Dock="Left"
+                           Text="{Binding ScreenshotCacheSummaryText}"
+                           FontSize="11.5"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           VerticalAlignment="Center" />
+                <Button DockPanel.Dock="Right"
+                        Content="{DynamicResource Str_ShotCacheClearBtn}"
+                        Style="{StaticResource IconButtonStyle}"
+                        Width="Auto"
+                        Height="22"
+                        Padding="8,0"
+                        FontSize="11"
+                        Foreground="{StaticResource DangerBrush}"
+                        Click="ShotCacheClear_Click" />
+            </DockPanel>
         </StackPanel>
 
-        <!-- Row 4: UI-Virtualized Clean White Cards List -->
+        <!-- Row 4: UI-Virtualized Clean White Cards List (Clipboard OR Screenshot Cache History) -->
         <Grid Grid.Row="4">
+            <Grid Visibility="{Binding IsClipboardScope, Converter={StaticResource BoolToVis}}">
             <ListBox ItemsSource="{Binding Items}"
                      Background="Transparent"
                      BorderThickness="0"
@@ -348,6 +367,137 @@
                 <TextBlock Text="{DynamicResource Str_EmptyHint}"
                            Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" LineHeight="18" TextAlignment="Center" TextWrapping="Wrap" />
             </StackPanel>
+            </Grid>
+
+            <!-- Screenshot Cache History Virtualized List -->
+            <Grid Visibility="{Binding IsScreenshotHistoryTab, Converter={StaticResource BoolToVis}}">
+                <ListBox ItemsSource="{Binding ScreenshotCacheItems}"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Padding="0"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="True"
+                         ScrollViewer.PanningMode="VerticalOnly"
+                         VirtualizingStackPanel.IsVirtualizing="True"
+                         VirtualizingStackPanel.VirtualizationMode="Recycling"
+                         VirtualizingStackPanel.ScrollUnit="Pixel">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="BorderThickness" Value="0" />
+                            <Setter Property="Focusable" Value="False" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <ContentPresenter />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:ScreenshotCacheItemViewModel}">
+                            <Border x:Name="ShotCard"
+                                    Background="{StaticResource BgCardBrush}"
+                                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="11"
+                                    Margin="0,1,2,8"
+                                    Cursor="Hand"
+                                    ToolTip="{Binding TooltipSummary}"
+                                    ToolTipService.InitialShowDelay="450"
+                                    MouseLeftButtonUp="ShotCard_MouseLeftButtonUp">
+                                <Grid Margin="10,9,10,9">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <Border Grid.Row="0"
+                                            Background="#F2F2F7"
+                                            BorderBrush="#E5E5EA"
+                                            BorderThickness="1"
+                                            CornerRadius="7"
+                                            MaxHeight="116"
+                                            Margin="0,0,0,7"
+                                            ClipToBounds="True"
+                                            Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVis}}">
+                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxHeight="114" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </Border>
+
+                                    <Grid Grid.Row="1">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding TargetAppName}" FontSize="12.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="150" />
+                                            <Border Background="{StaticResource BrandOrangeSoftBrush}"
+                                                    CornerRadius="4" Padding="5,1" Margin="6,0,0,0"
+                                                    Visibility="{Binding HasEditBadge, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="{Binding EditBadgeText}" FontSize="10" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource BrandOrangeBrush}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="ShotCopyBtn" Content="⎘" Style="{StaticResource IconButtonStyle}" Width="22" Height="22" FontSize="11.5"
+                                                    Visibility="Collapsed" ToolTip="{DynamicResource Str_ShotCacheCopyImg}" Click="ShotCardCopy_Click" />
+                                            <Button x:Name="ShotDelBtn" Content="×" Style="{StaticResource IconButtonStyle}" Width="22" Height="22" FontSize="12"
+                                                    Visibility="Collapsed" Foreground="{StaticResource DangerBrush}" ToolTip="{DynamicResource Str_ShotCacheDelete}" Click="ShotCardDelete_Click" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Grid Grid.Row="2" Margin="0,3,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding TargetWindowTitle}" FontSize="11"
+                                                   Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"
+                                                   Visibility="{Binding HasWindowTitle, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Grid.Column="0" Text="{Binding MetaLine}" FontSize="10.5"
+                                                   Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasWindowTitle}" Value="False">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Grid.Column="1" Text="{Binding TimeDisplay}" FontSize="10.5"
+                                                   Foreground="{StaticResource TextMutedBrush}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <Trigger SourceName="ShotCard" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="ShotCard" Property="Background" Value="{StaticResource BgCardHoverBrush}" />
+                                    <Setter TargetName="ShotCard" Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
+                                    <Setter TargetName="ShotCopyBtn" Property="Visibility" Value="Visible" />
+                                    <Setter TargetName="ShotDelBtn" Property="Visibility" Value="Visible" />
+                                </Trigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24"
+                            Visibility="{Binding IsScreenshotCacheEmpty, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{DynamicResource Str_ShotCacheEmptyTitle}" Foreground="{StaticResource TextPrimaryBrush}" FontWeight="SemiBold" FontSize="13.5" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                    <TextBlock Text="{Binding ScreenshotCacheEmptyHintText}"
+                               Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" LineHeight="18" TextAlignment="Center" TextWrapping="Wrap" />
+                </StackPanel>
+            </Grid>
 
             <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,10"
                     Background="{StaticResource PrimaryButtonGradientBrush}"

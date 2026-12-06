@@ -8,7 +8,8 @@ public enum AnnotationTool
     Arrow = 3,
     Freehand = 4,
     Mosaic = 5,
-    Text = 6
+    Text = 6,
+    StepNumber = 7
 }
 
 public readonly record struct AnnotationPoint(double X, double Y);
@@ -23,4 +24,5 @@ public sealed record ScreenshotAnnotation(
     AnnotationPoint Start,
     AnnotationPoint End,
     IReadOnlyList<AnnotationPoint>? Points = null,
-    string? Text = null);
+    string? Text = null,
+    int StepNumber = 0);

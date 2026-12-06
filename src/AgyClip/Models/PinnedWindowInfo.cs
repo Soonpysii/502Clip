@@ -19,7 +19,8 @@ public enum ScreenshotAction
     Cancel,
     CopyToClipboard,
     SaveToLibraryAndCopy,
-    SavePngFile
+    SavePngFile,
+    ArchiveToScreenshotCache
 }
 
 /// <summary>

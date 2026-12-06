@@ -194,7 +194,9 @@ public sealed class ScreenCaptureTests
             new(AnnotationTool.Freehand, 0xFF34C759, 3.0, new(130, 80), new(180, 110),
                 Points: [new(130, 80), new(150, 95), new(180, 110)]),
             new(AnnotationTool.Mosaic, 0xFFFF3B30, 4.0, new(170, 10), new(220, 60)),
-            new(AnnotationTool.Text, 0xFFFFCC00, 3.5, new(20, 125), new(20, 125), Text: "502Clip")
+            new(AnnotationTool.Text, 0xFFFFCC00, 3.5, new(20, 125), new(20, 125), Text: "502Clip"),
+            new(AnnotationTool.StepNumber, 0xFFFF6B00, 3.5, new(50, 130), new(50, 130), StepNumber: 1),
+            new(AnnotationTool.StepNumber, 0xFF007AFF, 3.5, new(90, 130), new(90, 130), StepNumber: 12)
         };
 
         var plain = Win32ScreenCapture.CropToPngAndDib(bgra, w, h, stride, new Rectangle(0, 0, w, h));
@@ -206,5 +208,106 @@ public sealed class ScreenCaptureTests
         Assert.NotNull(annotated.DibBytes);
         Assert.False(plain.PngBytes.AsSpan().SequenceEqual(annotated.PngBytes));
         Assert.False(plain.DibBytes.AsSpan().SequenceEqual(annotated.DibBytes));
+    }
+
+    [Theory]
+    [InlineData(ScreenshotFrameStyle.None, 0, 0)]
+    [InlineData(ScreenshotFrameStyle.Minimal, 4, 4)]
+    [InlineData(ScreenshotFrameStyle.Card, 24, 24)]
+    [InlineData(ScreenshotFrameStyle.Elevated, 40, 46)]
+    public void ScreenshotFrameRenderer_AppliesAllFramePresets_WithExpectedDimensions(
+        ScreenshotFrameStyle style,
+        int expectedExtraW,
+        int expectedExtraH)
+    {
+        const int w = 120;
+        const int h = 80;
+        const int stride = w * 4;
+        var bgra = new byte[stride * h];
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            bgra[i] = 240;
+            bgra[i + 1] = 180;
+            bgra[i + 2] = 60;
+            bgra[i + 3] = 255;
+        }
+
+        var frame = new ScreenshotFrameOptions(style, 0xFFD1D1D6, 2);
+        var result = Win32ScreenCapture.CropToPngAndDib(
+            bgra, w, h, stride, new Rectangle(0, 0, w, h),
+            annotations: null, scaleX: 1.0, scaleY: 1.0, frame: frame);
+
+        Assert.Equal(w + expectedExtraW, result.Width);
+        Assert.Equal(h + expectedExtraH, result.Height);
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, result.PngBytes.Take(8).ToArray());
+        Assert.NotNull(result.DibBytes);
+        Assert.Equal(result.Width, BitConverter.ToInt32(result.DibBytes!, 4));
+        Assert.Equal(result.Height, Math.Abs(BitConverter.ToInt32(result.DibBytes!, 8)));
+        Assert.Equal((ushort)24, BitConverter.ToUInt16(result.DibBytes!, 14));
+    }
+
+    [Fact]
+    public void BigBangTokenizer_SupportsSmartPhraseAndCharSplit_AndJoinsCleanly()
+    {
+        var lines = new List<OcrLineBox>
+        {
+            new("测试的502Clip功能", new OcrRect(0, 0, 220, 20),
+            [
+                new("测", new OcrRect(0, 0, 16, 20)),
+                new("试", new OcrRect(16, 0, 16, 20)),
+                new("的", new OcrRect(32, 0, 16, 20)),
+                new("502Clip", new OcrRect(52, 0, 70, 20)),
+                new("功", new OcrRect(126, 0, 16, 20)),
+                new("能", new OcrRect(142, 0, 16, 20))
+            ]),
+            new("Hello World", new OcrRect(0, 26, 120, 20),
+            [
+                new("Hello", new OcrRect(0, 26, 52, 20)),
+                new("World", new OcrRect(60, 26, 56, 20))
+            ])
+        };
+
+        var phrases = BigBangTokenizer.Tokenize(lines, charMode: false);
+        Assert.Equal(["测试", "的", "502Clip", "功能", "Hello", "World"], phrases.Select(t => t.Text).ToArray());
+
+        var chars = BigBangTokenizer.Tokenize(lines, charMode: true);
+        Assert.Contains(chars, t => t.Text == "测");
+        Assert.Contains(chars, t => t.Text == "试");
+        Assert.Contains(chars, t => t.Text == "功");
+        Assert.Contains(chars, t => t.Text == "502Clip");
+        Assert.Contains(chars, t => t.Text == "Hello");
+
+        var joined = BigBangTokenizer.JoinSelectedTokens([phrases[0], phrases[2], phrases[4], phrases[5]]);
+        Assert.Equal($"测试502Clip{Environment.NewLine}Hello World", joined);
+    }
+
+    [Fact]
+    public async Task WindowsOcrService_RecognizesRenderedHighContrastTextAsync()
+    {
+        using var bmp = new Bitmap(480, 140, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.White);
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using var font = new Font("Segoe UI", 36f, FontStyle.Bold, GraphicsUnit.Pixel);
+            g.DrawString("Hello 502Clip", font, Brushes.Black, 24f, 40f);
+        }
+
+        // Convert to raw BGRA bytes via PNG round-trip helper
+        var cropped = Win32ScreenCapture.CropToPngAndDib(bmp, new Rectangle(0, 0, 480, 140));
+        var decoded = Win32ScreenCapture.DecodePngToBgra(cropped.PngBytes);
+        Assert.Equal(480, decoded.Width);
+        Assert.Equal(140, decoded.Height);
+
+        var result = await WindowsOcrService.RecognizeBgraAsync(
+            decoded.BgraPixels, decoded.Width, decoded.Height, decoded.Stride,
+            scaleX: 1.0, scaleY: 1.0);
+
+        if (!result.IsAvailable)
+            return; // Graceful skip on minimal Windows Server / headless images without OCR language packs
+
+        Assert.NotEmpty(result.Lines);
+        var fullText = BigBangTokenizer.JoinAllLines(result.Lines);
+        Assert.Contains("502", fullText, StringComparison.OrdinalIgnoreCase);
     }
 }

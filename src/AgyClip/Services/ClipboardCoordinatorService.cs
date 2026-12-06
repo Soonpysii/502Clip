@@ -161,6 +161,38 @@ public sealed class ClipboardCoordinatorService
         }
     }
 
+    public bool WritePlainTextToClipboard(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+
+        var formats = new List<ClipFormatData>
+        {
+            new()
+            {
+                FormatId = ClipboardFormatIds.UnicodeText,
+                FormatName = ClipboardFormatIds.ResolveStandardName(ClipboardFormatIds.UnicodeText),
+                IsCustom = false,
+                RawData = ClipContentHelper.EncodeUnicodeClipboardBytes(text)
+            }
+        };
+
+        _isWritingSelf = true;
+        try
+        {
+            bool ok = Win32Clipboard.WriteFormatsToClipboard(_listenerHwnd, formats);
+            if (ok)
+            {
+                _lastSelfWriteSeq = Win32Clipboard.GetClipboardSequenceNumber();
+                _lastSelfWriteTick = Net48Compat.TickCount64;
+            }
+            return ok;
+        }
+        finally
+        {
+            _isWritingSelf = false;
+        }
+    }
+
     public ClipItem? SaveScreenshotToLibraryAndClipboard(
         byte[] pngBytes,
         byte[]? dibBytes,

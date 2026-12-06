@@ -15,6 +15,7 @@ public partial class SettingsWindow : Window
 {
     private readonly IClipLibraryService _library;
     private readonly IAppSettingsStore _settingsStore;
+    private readonly IScreenshotCacheService? _screenshotCache;
     private readonly ObservableCollection<AppMappingRow> _appMappings = new();
     private readonly string _originalLanguage;
     private bool _isLoadingUi;
@@ -22,11 +23,12 @@ public partial class SettingsWindow : Window
 
     public bool DataWasModified { get; private set; }
 
-    public SettingsWindow(IClipLibraryService library, IAppSettingsStore settingsStore)
+    public SettingsWindow(IClipLibraryService library, IAppSettingsStore settingsStore, IScreenshotCacheService? screenshotCache = null)
     {
         InitializeComponent();
         _library = library;
         _settingsStore = settingsStore;
+        _screenshotCache = screenshotCache;
         _originalLanguage = AppLocalization.NormalizeLanguage(settingsStore.Current.Language);
 
         LoadUiFromSettings();
@@ -90,8 +92,11 @@ public partial class SettingsWindow : Window
             MaxPerAppBox.Text = settings.MaxHistoryPerApp.ToString();
             MaxGlobalBox.Text = settings.MaxGlobalHistory.ToString();
             MaxItemMbBox.Text = settings.MaxItemSizeMb.ToString();
+            EnableShotCacheCheckBox.IsChecked = settings.EnableScreenshotCache;
+            ShotCacheMaxMbBox.Text = settings.ScreenshotCacheMaxMb.ToString();
 
             RefreshDbStats();
+            RefreshShotCacheStats();
             RefreshLocalizedHeaders();
         }
         finally
@@ -184,6 +189,10 @@ public partial class SettingsWindow : Window
             if (int.TryParse(MaxItemMbBox.Text.Trim(), out int maxMb) && maxMb >= 0)
                 s.MaxItemSizeMb = maxMb;
 
+            s.EnableScreenshotCache = EnableShotCacheCheckBox.IsChecked == true;
+            if (int.TryParse(ShotCacheMaxMbBox.Text.Trim(), out int shotMaxMb) && shotMaxMb >= 10)
+                s.ScreenshotCacheMaxMb = Net48Compat.Clamp(shotMaxMb, 10, 2048);
+
             s.IgnoredProcesses = IgnoredProcessesBox.Text
                 .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(p => p.Trim())
@@ -199,6 +208,7 @@ public partial class SettingsWindow : Window
             r => string.IsNullOrWhiteSpace(r.ProfileKey) ? r.AppKey : r.ProfileKey.Trim().ToLowerInvariant(),
             StringComparer.OrdinalIgnoreCase);
         _library.ApplyAppGroupMappings(mappings);
+        _screenshotCache?.EnforceQuota(_settingsStore.Current.ScreenshotCacheMaxMb);
 
         _saved = true;
         DataWasModified = true;
@@ -342,6 +352,34 @@ public partial class SettingsWindow : Window
         DataWasModified = true;
         RefreshDbStats();
         System.Windows.MessageBox.Show(this, AppLocalization.F("Str_MsgClearSuccess", deleted), AppLocalization.T("Str_PromptTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void RefreshShotCacheStats()
+    {
+        if (_screenshotCache is null)
+        {
+            ShotCacheStatsText.Text = AppLocalization.F("Str_ShotCacheStatsFmt", "0 B", 0);
+            return;
+        }
+        var stats = _screenshotCache.GetStats();
+        ShotCacheStatsText.Text = AppLocalization.F("Str_ShotCacheStatsFmt", ClipContentHelper.FormatBytes(stats.TotalBytes), stats.EntryCount);
+    }
+
+    private void OpenShotCacheDir_Click(object sender, RoutedEventArgs e)
+    {
+        if (_screenshotCache is null) return;
+        Directory.CreateDirectory(_screenshotCache.CacheDirectory);
+        Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"\"{_screenshotCache.CacheDirectory}\"", UseShellExecute = true });
+    }
+
+    private void ClearShotCache_Click(object sender, RoutedEventArgs e)
+    {
+        if (_screenshotCache is null) return;
+        var confirm = System.Windows.MessageBox.Show(this, AppLocalization.T("Str_ShotCacheClearConfirm"), AppLocalization.T("Str_BtnClearShotCache"), MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+        _screenshotCache.ClearAll();
+        DataWasModified = true;
+        RefreshShotCacheStats();
     }
 
     public sealed class AppMappingRow

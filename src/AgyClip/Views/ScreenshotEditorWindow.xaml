@@ -1,0 +1,384 @@
+<Window x:Class="AgyClip.Views.ScreenshotEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{DynamicResource Str_ShotEditorTitle}"
+        Icon="pack://application:,,,/Resources/502Clip.ico"
+        Width="860"
+        Height="640"
+        MinWidth="620"
+        MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        Background="#F2F2F7"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
+
+    <Window.Resources>
+        <Style x:Key="EditorToolToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Margin" Value="0,0,2,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#3A3A3C" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#EFEFF4" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#FFF1E6" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#FF6B00" />
+                                <Setter Property="Foreground" Value="#FF6B00" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="EditorIconBtnStyle" TargetType="Button">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#3A3A3C" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#EFEFF4" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.32" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="EditorSubPillRadioStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#3A3A3C" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="Margin" Value="0,0,3,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#EFEFF4" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#FFF1E6" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#FF6B00" />
+                                <Setter Property="Foreground" Value="#FF6B00" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="EditorSwatchStyle" TargetType="RadioButton">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Margin" Value="2,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Ring"
+                                Width="20" Height="20"
+                                CornerRadius="10"
+                                BorderBrush="Transparent"
+                                BorderThickness="1.8"
+                                Padding="2">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Ring" Property="BorderBrush" Value="#C7C7CC" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Ring" Property="BorderBrush" Value="#1D1D1F" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header metadata bar -->
+        <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E5E5EA" BorderThickness="0,0,0,1" Padding="14,9">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="TargetInfoText" FontSize="13" FontWeight="SemiBold" Foreground="#1D1D1F" TextTrimming="CharacterEllipsis" MaxWidth="480" />
+                    <TextBlock x:Name="MetaInfoText" FontSize="11.5" Foreground="#8E8E93" Margin="10,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock x:Name="StatusFeedbackText" HorizontalAlignment="Right" VerticalAlignment="Center"
+                           FontSize="12" FontWeight="Medium" Foreground="{StaticResource BrandOrangeBrush}" />
+            </Grid>
+        </Border>
+
+        <!-- Center responsive non-destructive canvas -->
+        <Border Grid.Row="1" Background="#E9E9EF" Padding="18">
+            <Viewbox Stretch="Uniform" StretchDirection="DownOnly">
+                <Border x:Name="FrameContainer" Background="Transparent" BorderThickness="0" CornerRadius="0" Padding="0">
+                    <Grid x:Name="CanvasSurface"
+                          MouseLeftButtonDown="CanvasSurface_MouseLeftButtonDown"
+                          MouseMove="CanvasSurface_MouseMove"
+                          MouseLeftButtonUp="CanvasSurface_MouseLeftButtonUp">
+                        <Image x:Name="SourceImage" Stretch="Fill" SnapsToDevicePixels="True" />
+                        <Canvas x:Name="AnnotationCanvas" ClipToBounds="True" />
+                        <Grid x:Name="OcrOverlayHost" Visibility="Collapsed" Cursor="Arrow" />
+                    </Grid>
+                </Border>
+            </Viewbox>
+        </Border>
+
+        <!-- Bottom Apple toolbar -->
+        <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="#E5E5EA" BorderThickness="0,1,0,0" Padding="12,8">
+            <StackPanel HorizontalAlignment="Center">
+                <StackPanel x:Name="MainToolbarRow" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <ToggleButton x:Name="RectToolBtn" Style="{StaticResource EditorToolToggleStyle}"
+                                  ToolTip="{DynamicResource Str_ShotToolRect}" Click="ToolButton_Click" Tag="Rectangle">
+                        <Rectangle Width="13" Height="10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                   StrokeThickness="1.6" RadiusX="1.5" RadiusY="1.5" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="EllipseToolBtn" Style="{StaticResource EditorToolToggleStyle}"
+                                  ToolTip="{DynamicResource Str_ShotToolEllipse}" Click="ToolButton_Click" Tag="Ellipse">
+                        <Ellipse Width="13" Height="11" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                 StrokeThickness="1.6" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="ArrowToolBtn" Style="{StaticResource EditorToolToggleStyle}"
+                                  ToolTip="{DynamicResource Str_ShotToolArrow}" Click="ToolButton_Click" Tag="Arrow">
+                        <Path Data="M 2,11 L 11,2 M 6,2 L 11,2 L 11,7"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                              StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              Width="13" Height="13" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="PenToolBtn" Style="{StaticResource EditorToolToggleStyle}"
+                                  ToolTip="{DynamicResource Str_ShotToolPen}" Click="ToolButton_Click" Tag="Freehand">
+                        <Path Data="M 1.5,10.5 C 4,3 7,12 11.5,3.5"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                              StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Width="13" Height="13" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="MosaicToolBtn" Style="{StaticResource EditorToolToggleStyle}"
+                                  ToolTip="{DynamicResource Str_ShotToolMosaic}" Click="ToolButton_Click" Tag="Mosaic">
+                        <Grid Width="12" Height="12">
+                            <Rectangle Width="5" Height="5" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                       Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                            <Rectangle Width="5" Height="5" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                       Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                            <Rectangle Width="5" Height="5" HorizontalAlignment="Right" VerticalAlignment="Top" Opacity="0.32"
+                                       Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                            <Rectangle Width="5" Height="5" HorizontalAlignment="Left" VerticalAlignment="Bottom" Opacity="0.32"
+                                       Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                        </Grid>
+                    </ToggleButton>
+                    <ToggleButton x:Name="TextToolBtn" Style="{StaticResource EditorToolToggleStyle}"
+                                  ToolTip="{DynamicResource Str_ShotToolText}" Click="ToolButton_Click" Tag="Text">
+                        <TextBlock Text="T" FontSize="14" FontWeight="Bold" FontFamily="Georgia, Segoe UI"
+                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="StepNumberToolBtn" Style="{StaticResource EditorToolToggleStyle}"
+                                  ToolTip="{DynamicResource Str_ShotToolStepNumber}" Click="ToolButton_Click" Tag="StepNumber">
+                        <Grid Width="15" Height="15">
+                            <Ellipse Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                     StrokeThickness="1.5" />
+                            <TextBlock Text="1" FontSize="9.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                        </Grid>
+                    </ToggleButton>
+
+                    <Border Width="1" Height="16" Background="#E6E6EC" Margin="3,0,5,0" />
+
+                    <ToggleButton x:Name="FrameToolBtn" Style="{StaticResource EditorToolToggleStyle}"
+                                  ToolTip="{DynamicResource Str_ShotToolFrame}" Click="FrameButton_Click">
+                        <Grid Width="14" Height="12">
+                            <Rectangle Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                       StrokeThickness="1.4" RadiusX="2.5" RadiusY="2.5" />
+                            <Rectangle Margin="3" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                       StrokeThickness="1.1" Opacity="0.7" />
+                        </Grid>
+                    </ToggleButton>
+
+                    <Button x:Name="OcrToolBtn" Style="{StaticResource EditorIconBtnStyle}" Width="36" Margin="0,0,2,0"
+                            ToolTip="{DynamicResource Str_ShotToolOcr}" Click="OcrButton_Click">
+                        <TextBlock Text="OCR" FontSize="10.5" FontWeight="Bold"
+                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                    </Button>
+
+                    <Button x:Name="UndoBtn" Style="{StaticResource EditorIconBtnStyle}"
+                            IsEnabled="False"
+                            ToolTip="{DynamicResource Str_ShotToolUndo}" Click="UndoButton_Click">
+                        <Path Data="M 5.5,3 L 2,6.5 L 5.5,10 M 2.5,6.5 L 9,6.5 C 11,6.5 12,8 12,9.8"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              Width="13" Height="13" />
+                    </Button>
+
+                    <Border Width="1" Height="18" Background="#E2E2E8" Margin="6,0,8,0" />
+
+                    <Button Content="{DynamicResource Str_ShotEditorSaveCache}"
+                            Background="{StaticResource BrandOrangeBrush}"
+                            Foreground="#FFFFFF"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Height="30" MinHeight="30" Padding="11,0" FontSize="12" Margin="0,0,5,0"
+                            Click="SaveChangesButton_Click" />
+                    <Button Content="{DynamicResource Str_ShotEditorCopy}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Height="30" MinHeight="30" Padding="10,0" FontSize="12" Margin="0,0,5,0"
+                            Click="CopyImageButton_Click" />
+                    <Button Content="{DynamicResource Str_ShotSaveToClip}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Height="30" MinHeight="30" Padding="10,0" FontSize="12" Margin="0,0,5,0"
+                            Click="SaveToClipButton_Click" />
+                    <Button Content="{DynamicResource Str_ShotSavePng}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Height="30" MinHeight="30" Padding="10,0" FontSize="12"
+                            Click="SavePngButton_Click" />
+                </StackPanel>
+
+                <!-- Big-Bang OCR action bar -->
+                <StackPanel x:Name="OcrActionBar" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                    <Button x:Name="OcrCopySelectedBtn"
+                            Content="{DynamicResource Str_ShotOcrCopySelected}"
+                            Background="{StaticResource BrandOrangeBrush}"
+                            Foreground="#FFFFFF"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Height="30" MinHeight="30" Padding="11,0" FontSize="12" Margin="0,0,5,0"
+                            IsEnabled="False"
+                            Click="OcrCopySelected_Click" />
+                    <Button x:Name="OcrSaveClipBtn"
+                            Content="{DynamicResource Str_ShotOcrSaveClip}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Height="30" MinHeight="30" Padding="10,0" FontSize="12" Margin="0,0,5,0"
+                            IsEnabled="False"
+                            Click="OcrSaveClip_Click" />
+                    <Button x:Name="OcrCopyAllBtn"
+                            Content="{DynamicResource Str_ShotOcrCopyAll}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Height="30" MinHeight="30" Padding="10,0" FontSize="12" Margin="0,0,5,0"
+                            IsEnabled="False"
+                            Click="OcrCopyAll_Click" />
+                    <Border Width="1" Height="16" Background="#E2E2E8" Margin="2,0,6,0" />
+                    <Button x:Name="OcrSplitModeBtn"
+                            Content="{DynamicResource Str_ShotOcrSplitChars}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Height="28" MinHeight="28" Padding="9,0" FontSize="11.5" Margin="0,0,4,0"
+                            Click="OcrToggleSplitMode_Click" />
+                    <Button Content="{DynamicResource Str_ShotOcrSelectAll}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Height="28" MinHeight="28" Padding="9,0" FontSize="11.5" Margin="0,0,4,0"
+                            Click="OcrSelectAll_Click" />
+                    <Button Content="{DynamicResource Str_ShotOcrClear}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Height="28" MinHeight="28" Padding="9,0" FontSize="11.5" Margin="0,0,6,0"
+                            Click="OcrClearSelection_Click" />
+                    <Button Content="{DynamicResource Str_ShotOcrBack}"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Height="30" MinHeight="30" Padding="11,0" FontSize="12"
+                            Click="OcrBack_Click" />
+                </StackPanel>
+
+                <!-- Annotation stroke & color sub-bar -->
+                <Border x:Name="AnnotationStyleBar" Visibility="Collapsed" BorderBrush="#ECECF1" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,6,0,0">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <RadioButton GroupName="EdStroke" Style="{StaticResource EditorSwatchStyle}" Tag="2.2" Click="StrokeSize_Click">
+                            <Ellipse Width="5" Height="5" Fill="#3A3A3C" />
+                        </RadioButton>
+                        <RadioButton GroupName="EdStroke" Style="{StaticResource EditorSwatchStyle}" Tag="3.5" IsChecked="True" Click="StrokeSize_Click">
+                            <Ellipse Width="8" Height="8" Fill="#3A3A3C" />
+                        </RadioButton>
+                        <RadioButton GroupName="EdStroke" Style="{StaticResource EditorSwatchStyle}" Tag="6.0" Click="StrokeSize_Click">
+                            <Ellipse Width="11" Height="11" Fill="#3A3A3C" />
+                        </RadioButton>
+                        <StackPanel x:Name="ColorSwatchesPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Width="1" Height="14" Background="#E2E2E8" Margin="6,0" />
+                            <RadioButton GroupName="EdColor" Style="{StaticResource EditorSwatchStyle}" Tag="FFFF3B30" IsChecked="True" Click="ColorSwatch_Click">
+                                <Ellipse Width="12" Height="12" Fill="#FF3B30" />
+                            </RadioButton>
+                            <RadioButton GroupName="EdColor" Style="{StaticResource EditorSwatchStyle}" Tag="FFFF6B00" Click="ColorSwatch_Click">
+                                <Ellipse Width="12" Height="12" Fill="#FF6B00" />
+                            </RadioButton>
+                            <RadioButton GroupName="EdColor" Style="{StaticResource EditorSwatchStyle}" Tag="FFFFCC00" Click="ColorSwatch_Click">
+                                <Ellipse Width="12" Height="12" Fill="#FFCC00" />
+                            </RadioButton>
+                            <RadioButton GroupName="EdColor" Style="{StaticResource EditorSwatchStyle}" Tag="FF34C759" Click="ColorSwatch_Click">
+                                <Ellipse Width="12" Height="12" Fill="#34C759" />
+                            </RadioButton>
+                            <RadioButton GroupName="EdColor" Style="{StaticResource EditorSwatchStyle}" Tag="FF007AFF" Click="ColorSwatch_Click">
+                                <Ellipse Width="12" Height="12" Fill="#007AFF" />
+                            </RadioButton>
+                            <RadioButton GroupName="EdColor" Style="{StaticResource EditorSwatchStyle}" Tag="FF1D1D1F" Click="ColorSwatch_Click">
+                                <Ellipse Width="12" Height="12" Fill="#1D1D1F" />
+                            </RadioButton>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Frame preset & color sub-bar -->
+                <Border x:Name="FrameStyleBar" Visibility="Collapsed" BorderBrush="#ECECF1" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,6,0,0">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <RadioButton x:Name="FrameMinimalRadio" GroupName="EdFrameStyle" Style="{StaticResource EditorSubPillRadioStyle}"
+                                     Content="{DynamicResource Str_ShotFrameMinimal}" Tag="Minimal" Click="FrameStyle_Click" />
+                        <RadioButton x:Name="FrameCardRadio" GroupName="EdFrameStyle" Style="{StaticResource EditorSubPillRadioStyle}"
+                                     Content="{DynamicResource Str_ShotFrameCard}" Tag="Card" Click="FrameStyle_Click" />
+                        <RadioButton x:Name="FrameElevatedRadio" GroupName="EdFrameStyle" Style="{StaticResource EditorSubPillRadioStyle}"
+                                     Content="{DynamicResource Str_ShotFrameElevated}" Tag="Elevated" Click="FrameStyle_Click" />
+                        <Border Width="1" Height="14" Background="#E2E2E8" Margin="6,0" />
+                        <RadioButton x:Name="FrameColorSilver" GroupName="EdFrameColor" Style="{StaticResource EditorSwatchStyle}" Tag="FFD1D1D6" Click="FrameColor_Click">
+                            <Ellipse Width="12" Height="12" Fill="#D1D1D6" Stroke="#AEAEB2" StrokeThickness="0.8" />
+                        </RadioButton>
+                        <RadioButton x:Name="FrameColorDark" GroupName="EdFrameColor" Style="{StaticResource EditorSwatchStyle}" Tag="FF1D1D1F" Click="FrameColor_Click">
+                            <Ellipse Width="12" Height="12" Fill="#1D1D1F" />
+                        </RadioButton>
+                        <RadioButton x:Name="FrameColorOrange" GroupName="EdFrameColor" Style="{StaticResource EditorSwatchStyle}" Tag="FFFF6B00" Click="FrameColor_Click">
+                            <Ellipse Width="12" Height="12" Fill="#FF6B00" />
+                        </RadioButton>
+                        <RadioButton x:Name="FrameColorBlue" GroupName="EdFrameColor" Style="{StaticResource EditorSwatchStyle}" Tag="FF007AFF" Click="FrameColor_Click">
+                            <Ellipse Width="12" Height="12" Fill="#007AFF" />
+                        </RadioButton>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

@@ -24,13 +24,17 @@ public partial class ScreenshotOverlayWindow : Window
 
     private readonly Win32ScreenCapture.CapturedDesktop _desktop;
     private readonly Rectangle _virtualBoundsPx;
-    private readonly Func<Rectangle, IReadOnlyList<ScreenshotAnnotation>, double, double, Task<bool>>? _onSelectionCommittedAsync;
+    private readonly Func<Rectangle, IReadOnlyList<ScreenshotAnnotation>, double, double, ScreenshotFrameOptions, Task<bool>>? _onSelectionCommittedAsync;
+    private readonly Func<Rectangle, double, double, Task<OcrRecognitionResult>>? _onOcrRequestedAsync;
+    private readonly Action<string>? _onOcrCopyText;
+    private readonly Action<string>? _onOcrSaveTextToLibrary;
     private readonly Action? _onOverlayVisible;
     private readonly Border[] _handles;
     private readonly ToggleButton[] _toolButtons;
     private readonly Cursor _crosshairCursor;
     private readonly SolidColorBrush _swatchBrush = new(MediaColor.FromRgb(255, 255, 255));
     private readonly ScreenshotAnnotationCanvasController _annotationController;
+    private readonly ScreenshotOcrOverlayController _ocrController;
 
     private SelectionDragMode _dragMode = SelectionDragMode.None;
     private SelectionBounds _dragOrigin;
@@ -38,8 +42,12 @@ public partial class ScreenshotOverlayWindow : Window
     private SelectionBounds _selection;
     private bool _hasSelection;
     private int _commitGeneration;
+    private int _ocrGeneration;
     private Cursor? _lastAppliedCursor;
     private HwndSource? _hwndSource;
+    private ScreenshotFrameStyle _preferredFrameStyle = ScreenshotFrameStyle.Minimal;
+    private uint _frameBorderArgb = 0xFFD1D1D6;
+    private ScreenshotFrameOptions _activeFrame = ScreenshotFrameOptions.None;
 
     public ScreenshotAction ChosenAction { get; private set; } = ScreenshotAction.Cancel;
     public Rectangle SelectedRegionPx { get; private set; }
@@ -47,25 +55,33 @@ public partial class ScreenshotOverlayWindow : Window
     public double CaptureScaleX => ActualWidth > 0 ? _virtualBoundsPx.Width / ActualWidth : 1.0;
     public double CaptureScaleY => ActualHeight > 0 ? _virtualBoundsPx.Height / ActualHeight : 1.0;
     public IReadOnlyList<ScreenshotAnnotation> Annotations => _annotationController.SnapshotAnnotations();
+    public ScreenshotFrameOptions ActiveFrame => _activeFrame;
 
     public ScreenshotOverlayWindow(
         Win32ScreenCapture.CapturedDesktop desktop,
         DpiScale initialDpi,
-        Func<Rectangle, IReadOnlyList<ScreenshotAnnotation>, double, double, Task<bool>>? onSelectionCommittedAsync = null,
-        Action? onOverlayVisible = null)
+        Func<Rectangle, IReadOnlyList<ScreenshotAnnotation>, double, double, ScreenshotFrameOptions, Task<bool>>? onSelectionCommittedAsync = null,
+        Action? onOverlayVisible = null,
+        Func<Rectangle, double, double, Task<OcrRecognitionResult>>? onOcrRequestedAsync = null,
+        Action<string>? onOcrCopyText = null,
+        Action<string>? onOcrSaveTextToLibrary = null)
     {
         InitializeComponent();
         _desktop = desktop;
         _virtualBoundsPx = desktop.VirtualBoundsPx;
         _onSelectionCommittedAsync = onSelectionCommittedAsync;
         _onOverlayVisible = onOverlayVisible;
+        _onOcrRequestedAsync = onOcrRequestedAsync;
+        _onOcrCopyText = onOcrCopyText;
+        _onOcrSaveTextToLibrary = onOcrSaveTextToLibrary;
         DesktopImage.Source = desktop.FrozenSource;
         ColorSwatchDot.Background = _swatchBrush;
         _handles = [HandleNW, HandleN, HandleNE, HandleE, HandleSE, HandleS, HandleSW, HandleW];
-        _toolButtons = [RectToolBtn, EllipseToolBtn, ArrowToolBtn, PenToolBtn, MosaicToolBtn, TextToolBtn];
+        _toolButtons = [RectToolBtn, EllipseToolBtn, ArrowToolBtn, PenToolBtn, MosaicToolBtn, TextToolBtn, StepNumberToolBtn];
         _annotationController = new ScreenshotAnnotationCanvasController(AnnotationCanvas, desktop, OnAnnotationsChanged);
+        _ocrController = new ScreenshotOcrOverlayController(OcrOverlayHost);
+        _ocrController.SelectionChanged += (_, _) => SyncOcrToolbarState();
 
-        // Process-cached colorful hardware crosshair cursor (zero per-launch GDI+ build latency)
         _crosshairCursor = Win32CursorHelper.GetSharedColorfulCrosshairCursor() ?? Cursors.Cross;
         Cursor = _crosshairCursor;
         SetGridCursor(_crosshairCursor);
@@ -97,8 +113,6 @@ public partial class ScreenshotOverlayWindow : Window
 
     private IntPtr WndProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        // Prevent releasing Alt from global Alt+A hotkey from entering Win32 SC_KEYMENU modal menu loop
-        // (which freezes WM_MOUSEMOVE until Esc is pressed!)
         if (msg == Win32WindowStyles.WM_SYSCOMMAND &&
             (wParam.ToInt64() & 0xFFF0) == Win32WindowStyles.SC_KEYMENU)
         {
@@ -239,6 +253,28 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
 
+        if (_ocrController.IsActive)
+        {
+            if (e.Key == Key.Escape)
+            {
+                ExitOcrMode();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.C && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                var text = _ocrController.SelectedCount > 0 ? _ocrController.SelectedText : _ocrController.AllText;
+                if (!string.IsNullOrEmpty(text))
+                    _onOcrCopyText?.Invoke(text);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.A && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                _ocrController.SelectAll();
+                e.Handled = true;
+            }
+            return;
+        }
+
         if (e.Key == Key.Z && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && !_annotationController.IsEditingText)
         {
             if (_annotationController.Undo())
@@ -275,9 +311,16 @@ public partial class ScreenshotOverlayWindow : Window
         if (ActionToolbar.IsVisible && ActionToolbar.IsMouseOver)
             return;
 
+        if (_ocrController.IsActive)
+        {
+            if (OcrOverlayHost.IsMouseOver)
+                return;
+            ExitOcrMode();
+            return;
+        }
+
         var pt = e.GetPosition(OverlayCanvas);
 
-        // When an annotation tool is active inside an existing selection, draw/type annotations
         if (_hasSelection && _annotationController.ActiveTool != AnnotationTool.None)
         {
             if (_annotationController.TryBeginInteraction(pt))
@@ -315,6 +358,7 @@ public partial class ScreenshotOverlayWindow : Window
             _selection = new SelectionBounds(pt.X, pt.Y, 0, 0);
             _annotationController.Clear();
             SetActiveTool(AnnotationTool.None);
+            SetFrameEnabled(false);
             UndoBtn.IsEnabled = false;
         }
 
@@ -327,6 +371,9 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void RootGrid_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        if (_ocrController.IsActive)
+            return;
+
         var cur = e.GetPosition(OverlayCanvas);
 
         if (_annotationController.IsDrawing)
@@ -358,6 +405,9 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void RootGrid_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_ocrController.IsActive)
+            return;
+
         if (_annotationController.IsDrawing)
         {
             if (RootGrid.IsMouseCaptured)
@@ -378,6 +428,7 @@ public partial class ScreenshotOverlayWindow : Window
             CopiedToClipboard = false;
             ResetDimFullScreen(ActualWidth, ActualHeight);
             SelectionBorder.Visibility = Visibility.Collapsed;
+            FramePreviewBorder.Visibility = Visibility.Collapsed;
             AnnotationCanvas.Visibility = Visibility.Collapsed;
             SizeBadge.Visibility = Visibility.Collapsed;
             ActionToolbar.Visibility = Visibility.Collapsed;
@@ -417,9 +468,10 @@ public partial class ScreenshotOverlayWindow : Window
         int gen = ++_commitGeneration;
         var region = SelectedRegionPx;
         var annotations = _annotationController.SnapshotAnnotations();
+        var frame = _activeFrame;
         double sx = CaptureScaleX;
         double sy = CaptureScaleY;
-        _ = CommitSelectionInBackgroundAsync(region, annotations, sx, sy, gen);
+        _ = CommitSelectionInBackgroundAsync(region, annotations, sx, sy, frame, gen);
     }
 
     private async Task CommitSelectionInBackgroundAsync(
@@ -427,11 +479,12 @@ public partial class ScreenshotOverlayWindow : Window
         IReadOnlyList<ScreenshotAnnotation> annotations,
         double scaleX,
         double scaleY,
+        ScreenshotFrameOptions frame,
         int generation)
     {
         if (_onSelectionCommittedAsync is null) return;
 
-        bool copied = await _onSelectionCommittedAsync(region, annotations, scaleX, scaleY);
+        bool copied = await _onSelectionCommittedAsync(region, annotations, scaleX, scaleY, frame);
         if (generation != _commitGeneration || !IsLoaded)
             return;
 
@@ -445,6 +498,13 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void RootGrid_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_ocrController.IsActive)
+        {
+            ExitOcrMode();
+            e.Handled = true;
+            return;
+        }
+
         if (_annotationController.IsEditingText)
         {
             _annotationController.CancelPendingText();
@@ -483,6 +543,203 @@ public partial class ScreenshotOverlayWindow : Window
 
         AnnotationStyleBar.Visibility = tool != AnnotationTool.None ? Visibility.Visible : Visibility.Collapsed;
         ColorSwatchesPanel.Visibility = tool == AnnotationTool.Mosaic ? Visibility.Collapsed : Visibility.Visible;
+        if (tool != AnnotationTool.None)
+            FrameStyleBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void FrameButton_Click(object sender, RoutedEventArgs e)
+    {
+        bool enable = FrameToolBtn.IsChecked == true;
+        SetFrameEnabled(enable);
+        if (enable)
+        {
+            SetActiveTool(AnnotationTool.None);
+            FrameStyleBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            FrameStyleBar.Visibility = Visibility.Collapsed;
+        }
+
+        if (_hasSelection)
+        {
+            UpdateFramePreviewVisual(_selection);
+            PositionActionToolbar(_selection);
+            TriggerAsyncClipboardCommit();
+        }
+    }
+
+    private void SetFrameEnabled(bool enabled)
+    {
+        FrameToolBtn.IsChecked = enabled;
+        _activeFrame = enabled
+            ? new ScreenshotFrameOptions(_preferredFrameStyle, _frameBorderArgb, 2)
+            : ScreenshotFrameOptions.None;
+        if (!enabled)
+            FrameStyleBar.Visibility = Visibility.Collapsed;
+        UpdateFramePreviewVisual(_selection);
+    }
+
+    private void FrameStyle_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton rb && rb.Tag is string tag &&
+            Enum.TryParse<ScreenshotFrameStyle>(tag, out var style))
+        {
+            _preferredFrameStyle = style;
+            SetFrameEnabled(true);
+            if (_hasSelection)
+                TriggerAsyncClipboardCommit();
+        }
+    }
+
+    private void FrameColor_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton rb && rb.Tag is string hex &&
+            uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint argb))
+        {
+            _frameBorderArgb = argb;
+            if (FrameToolBtn.IsChecked == true)
+            {
+                SetFrameEnabled(true);
+                if (_hasSelection)
+                    TriggerAsyncClipboardCommit();
+            }
+        }
+    }
+
+    private void UpdateFramePreviewVisual(SelectionBounds b)
+    {
+        if (!_hasSelection || _activeFrame.Style == ScreenshotFrameStyle.None || b.Width < 1 || b.Height < 1)
+        {
+            FramePreviewBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var color = ArgbToMediaColor(_activeFrame.BorderArgb);
+        FramePreviewBorder.BorderBrush = new SolidColorBrush(color);
+
+        switch (_activeFrame.Style)
+        {
+            case ScreenshotFrameStyle.Minimal:
+                FramePreviewBorder.BorderThickness = new Thickness(2.5);
+                FramePreviewBorder.CornerRadius = new CornerRadius(0);
+                Canvas.SetLeft(FramePreviewBorder, b.X - 2.5);
+                Canvas.SetTop(FramePreviewBorder, b.Y - 2.5);
+                FramePreviewBorder.Width = b.Width + 5;
+                FramePreviewBorder.Height = b.Height + 5;
+                break;
+
+            case ScreenshotFrameStyle.Card:
+                FramePreviewBorder.BorderThickness = new Thickness(5);
+                FramePreviewBorder.CornerRadius = new CornerRadius(10);
+                Canvas.SetLeft(FramePreviewBorder, b.X - 5);
+                Canvas.SetTop(FramePreviewBorder, b.Y - 5);
+                FramePreviewBorder.Width = b.Width + 10;
+                FramePreviewBorder.Height = b.Height + 10;
+                break;
+
+            case ScreenshotFrameStyle.Elevated:
+                FramePreviewBorder.BorderThickness = new Thickness(7);
+                FramePreviewBorder.CornerRadius = new CornerRadius(12);
+                Canvas.SetLeft(FramePreviewBorder, b.X - 7);
+                Canvas.SetTop(FramePreviewBorder, b.Y - 7);
+                FramePreviewBorder.Width = b.Width + 14;
+                FramePreviewBorder.Height = b.Height + 14;
+                break;
+        }
+
+        FramePreviewBorder.Visibility = Visibility.Visible;
+    }
+
+    private async void OcrButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_hasSelection || _onOcrRequestedAsync is null)
+            return;
+
+        SetActiveTool(AnnotationTool.None);
+        FrameStyleBar.Visibility = Visibility.Collapsed;
+        SetHandlesVisibility(Visibility.Collapsed);
+
+        MainToolbarRow.Visibility = Visibility.Collapsed;
+        OcrActionBar.Visibility = Visibility.Visible;
+        SizeBadgeText.Text = AppLocalization.T("Str_ShotOcrHint");
+
+        _ocrController.UpdateFrame(_selection.X, _selection.Y, _selection.Width, _selection.Height);
+        _ocrController.ShowLoading();
+        PositionActionToolbar(_selection);
+
+        int gen = ++_ocrGeneration;
+        var result = await _onOcrRequestedAsync(SelectedRegionPx, CaptureScaleX, CaptureScaleY);
+        if (gen != _ocrGeneration || !IsLoaded || !_ocrController.IsActive)
+            return;
+
+        _ocrController.DisplayResult(result, _selection.Width, _selection.Height);
+        SyncOcrToolbarState();
+    }
+
+    private void SyncOcrToolbarState()
+    {
+        int count = _ocrController.SelectedCount;
+        bool hasAny = _ocrController.HasRecognizedText;
+
+        OcrCopySelectedBtn.IsEnabled = count > 0;
+        OcrCopySelectedBtn.Content = count > 0
+            ? AppLocalization.F("Str_ShotOcrCopySelectedCount", count)
+            : AppLocalization.T("Str_ShotOcrCopySelected");
+        OcrSaveClipBtn.IsEnabled = hasAny;
+        OcrCopyAllBtn.IsEnabled = hasAny;
+        OcrSplitModeBtn.Content = AppLocalization.T(
+            _ocrController.IsCharSplitMode ? "Str_ShotOcrSmartPhrase" : "Str_ShotOcrSplitChars");
+    }
+
+    private void OcrCopySelected_Click(object sender, RoutedEventArgs e)
+    {
+        var text = _ocrController.SelectedText;
+        if (string.IsNullOrEmpty(text)) return;
+        _onOcrCopyText?.Invoke(text);
+        SizeBadgeText.Text = AppLocalization.T("Str_ToastOcrCopied");
+    }
+
+    private void OcrSaveClip_Click(object sender, RoutedEventArgs e)
+    {
+        var text = _ocrController.SelectedCount > 0 ? _ocrController.SelectedText : _ocrController.AllText;
+        if (string.IsNullOrEmpty(text)) return;
+        _onOcrSaveTextToLibrary?.Invoke(text);
+        Complete(ScreenshotAction.Cancel);
+    }
+
+    private void OcrCopyAll_Click(object sender, RoutedEventArgs e)
+    {
+        var text = _ocrController.AllText;
+        if (string.IsNullOrEmpty(text)) return;
+        _onOcrCopyText?.Invoke(text);
+        SizeBadgeText.Text = AppLocalization.T("Str_ToastOcrCopied");
+    }
+
+    private void OcrToggleSplitMode_Click(object sender, RoutedEventArgs e)
+    {
+        _ocrController.ToggleSplitMode(_selection.Width, _selection.Height);
+        SyncOcrToolbarState();
+    }
+
+    private void OcrSelectAll_Click(object sender, RoutedEventArgs e) => _ocrController.SelectAll();
+
+    private void OcrClearSelection_Click(object sender, RoutedEventArgs e) => _ocrController.ClearSelection();
+
+    private void OcrBack_Click(object sender, RoutedEventArgs e) => ExitOcrMode();
+
+    private void ExitOcrMode()
+    {
+        _ocrGeneration++;
+        _ocrController.Hide();
+        OcrActionBar.Visibility = Visibility.Collapsed;
+        MainToolbarRow.Visibility = Visibility.Visible;
+
+        if (_hasSelection)
+        {
+            UpdateSelectionVisuals(_selection, showCopiedSuffix: CopiedToClipboard, showHandles: true);
+            PositionActionToolbar(_selection);
+        }
     }
 
     private void StrokeSize_Click(object sender, RoutedEventArgs e)
@@ -598,6 +855,7 @@ public partial class ScreenshotOverlayWindow : Window
         {
             ResetDimFullScreen(ActualWidth, ActualHeight);
             SelectionBorder.Visibility = Visibility.Collapsed;
+            FramePreviewBorder.Visibility = Visibility.Collapsed;
             AnnotationCanvas.Visibility = Visibility.Collapsed;
             SizeBadge.Visibility = Visibility.Collapsed;
             SetHandlesVisibility(Visibility.Collapsed);
@@ -606,6 +864,7 @@ public partial class ScreenshotOverlayWindow : Window
 
         UpdateDimStrips(bounds);
         _annotationController.UpdateSelectionFrame(bounds.X, bounds.Y, bounds.Width, bounds.Height, CaptureScaleX, CaptureScaleY);
+        UpdateFramePreviewVisual(bounds);
 
         SelectionBorder.Visibility = Visibility.Visible;
         Canvas.SetLeft(SelectionBorder, bounds.X - 2);
@@ -665,7 +924,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void PositionActionToolbar(SelectionBounds b)
     {
         ActionToolbar.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
-        double tbWidth = ActionToolbar.DesiredSize.Width > 0 ? ActionToolbar.DesiredSize.Width : 480;
+        double tbWidth = ActionToolbar.DesiredSize.Width > 0 ? ActionToolbar.DesiredSize.Width : 540;
         double tbHeight = ActionToolbar.DesiredSize.Height > 0 ? ActionToolbar.DesiredSize.Height : 42;
 
         double left = Net48Compat.Clamp(b.Right - tbWidth, 8, Math.Max(8, ActualWidth - tbWidth - 8));
@@ -708,6 +967,14 @@ public partial class ScreenshotOverlayWindow : Window
         return new Rectangle(x, y, w, h);
     }
 
+    private static MediaColor ArgbToMediaColor(uint argb) =>
+        MediaColor.FromArgb(
+            (byte)((argb >> 24) & 0xFF),
+            (byte)((argb >> 16) & 0xFF),
+            (byte)((argb >> 8) & 0xFF),
+            (byte)(argb & 0xFF));
+
+    private void ArchiveToCacheButton_Click(object sender, RoutedEventArgs e) => Complete(ScreenshotAction.ArchiveToScreenshotCache);
     private void SaveToClipButton_Click(object sender, RoutedEventArgs e) => Complete(ScreenshotAction.SaveToLibraryAndCopy);
     private void SavePngButton_Click(object sender, RoutedEventArgs e) => Complete(ScreenshotAction.SavePngFile);
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Complete(_hasSelection ? ScreenshotAction.CopyToClipboard : ScreenshotAction.Cancel);
@@ -723,6 +990,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _commitGeneration++;
+        _ocrGeneration++;
         _hwndSource?.RemoveHook(WndProcHook);
         _hwndSource = null;
         DesktopImage.Source = null;

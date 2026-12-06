@@ -137,8 +137,44 @@ public static class ScreenshotAnnotationRenderer
                 g.DrawString(ann.Text, font, textBrush, x1, y1);
                 break;
             }
+
+            case AnnotationTool.StepNumber:
+            {
+                int number = Math.Max(1, ann.StepNumber);
+                double diameterDip = GetStepBadgeDiameterDip(ann.StrokeWidth);
+                float d = (float)(diameterDip * avgScale);
+                float r = d * 0.5f;
+                float rimPx = (float)Math.Max(1.6, 1.8 * avgScale);
+                var circleRect = new RectangleF(x1 - r, y1 - r, d, d);
+
+                using var fillBrush = new SolidBrush(color);
+                using var rimPen = new Pen(Color.White, rimPx);
+                g.FillEllipse(fillBrush, circleRect);
+                g.DrawEllipse(rimPen, circleRect);
+
+                string label = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                float fontFactor = label.Length >= 2 ? 0.50f : 0.60f;
+                float fontPx = Math.Max(10f, d * fontFactor);
+                using var font = new Font("Segoe UI", fontPx, FontStyle.Bold, GraphicsUnit.Pixel);
+                using var textBrush = new SolidBrush(Color.White);
+                using var sf = new StringFormat
+                {
+                    Alignment = StringAlignment.Center,
+                    LineAlignment = StringAlignment.Center,
+                    FormatFlags = StringFormatFlags.NoWrap
+                };
+                g.DrawString(label, font, textBrush, new RectangleF(x1 - r, y1 - r + (float)(0.5 * avgScale), d, d), sf);
+                break;
+            }
         }
     }
+
+    public static double GetStepBadgeDiameterDip(double strokeWidth) => strokeWidth switch
+    {
+        <= 2.6 => 22.0,
+        <= 4.5 => 28.0,
+        _ => 36.0
+    };
 
     private static void DrawTaperedArrow(Graphics g, Color color, float strokePx, float x1, float y1, float x2, float y2)
     {

@@ -257,7 +257,8 @@ public static class Win32ScreenCapture
         Rectangle cropPx,
         IReadOnlyList<ScreenshotAnnotation>? annotations = null,
         double scaleX = 1.0,
-        double scaleY = 1.0)
+        double scaleY = 1.0,
+        ScreenshotFrameOptions? frame = null)
     {
         int x = Net48Compat.Clamp(cropPx.X, 0, Math.Max(0, srcWidth - 1));
         int y = Net48Compat.Clamp(cropPx.Y, 0, Math.Max(0, srcHeight - 1));
@@ -279,22 +280,112 @@ public static class Win32ScreenCapture
             ScreenshotAnnotationRenderer.RenderOntoBgra(croppedPixels, w, h, dstStride, annotations, scaleX, scaleY);
         }
 
-        // Fast native WIC PNG encoder (faster than GDI+ Bitmap.Save(Png), thread-safe)
-        var bitmapSource = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, croppedPixels, dstStride);
-        bitmapSource.Freeze();
+        byte[] finalPixels = croppedPixels;
+        int finalW = w;
+        int finalH = h;
+        int finalStride = dstStride;
 
-        byte[] pngBytes;
-        using (var pngMs = new MemoryStream(Math.Max(4096, (w * h) / 4)))
+        if (frame is { Style: not ScreenshotFrameStyle.None })
         {
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmapSource));
-            encoder.Save(pngMs);
-            pngBytes = pngMs.ToArray();
+            double avgScale = ((scaleX > 0 ? scaleX : 1.0) + (scaleY > 0 ? scaleY : 1.0)) * 0.5;
+            var framed = ScreenshotFrameRenderer.ApplyFrame(croppedPixels, w, h, dstStride, frame, avgScale);
+            finalPixels = framed.Pixels;
+            finalW = framed.Width;
+            finalH = framed.Height;
+            finalStride = framed.Stride;
         }
 
+        // Fast native WIC PNG encoder (faster than GDI+ Bitmap.Save(Png), thread-safe)
+        byte[] pngBytes = EncodeBgraToPng(finalPixels, finalW, finalH, finalStride);
+
         // Assemble standard bottom-up 24bpp BI_RGB CF_DIB directly in memory (opaque in all Windows apps, 25% smaller)
-        byte[] dibBytes = BuildCfDib24(croppedPixels, w, h, dstStride);
-        return new CroppedImageData(pngBytes, dibBytes, w, h);
+        byte[] dibBytes = BuildCfDib24(finalPixels, finalW, finalH, finalStride);
+        return new CroppedImageData(pngBytes, dibBytes, finalW, finalH);
+    }
+
+    public static byte[] SliceRegionBgra(
+        byte[] bgraPixels,
+        int srcWidth,
+        int srcHeight,
+        int srcStride,
+        Rectangle cropPx,
+        out int outWidth,
+        out int outHeight,
+        out int outStride)
+    {
+        int x = Net48Compat.Clamp(cropPx.X, 0, Math.Max(0, srcWidth - 1));
+        int y = Net48Compat.Clamp(cropPx.Y, 0, Math.Max(0, srcHeight - 1));
+        outWidth = Net48Compat.Clamp(cropPx.Width, 1, srcWidth - x);
+        outHeight = Net48Compat.Clamp(cropPx.Height, 1, srcHeight - y);
+        outStride = outWidth * 4;
+
+        var slice = new byte[outStride * outHeight];
+        for (int row = 0; row < outHeight; row++)
+        {
+            int srcOffset = (y + row) * srcStride + (x << 2);
+            Buffer.BlockCopy(bgraPixels, srcOffset, slice, row * outStride, outStride);
+        }
+        return slice;
+    }
+
+    public static byte[] EncodeBgraToPng(byte[] bgraPixels, int width, int height, int stride)
+    {
+        var bitmapSource = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, bgraPixels, stride);
+        bitmapSource.Freeze();
+
+        using var pngMs = new MemoryStream(Math.Max(4096, (width * height) / 4));
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmapSource));
+        encoder.Save(pngMs);
+        return pngMs.ToArray();
+    }
+
+    public static byte[] CreateThumbnailPng(byte[] pngBytes, int maxWidth = 360)
+    {
+        if (pngBytes.Length == 0) return pngBytes;
+        try
+        {
+            using var ms = new MemoryStream(pngBytes);
+            var decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            var frame = decoder.Frames[0];
+            if (frame.PixelWidth <= maxWidth)
+                return pngBytes;
+
+            double ratio = (double)maxWidth / frame.PixelWidth;
+            var scaled = new TransformedBitmap(frame, new ScaleTransform(ratio, ratio));
+            scaled.Freeze();
+
+            using var outMs = new MemoryStream();
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(scaled));
+            enc.Save(outMs);
+            return outMs.ToArray();
+        }
+        catch
+        {
+            return pngBytes;
+        }
+    }
+
+    public static (byte[] BgraPixels, int Width, int Height, int Stride, BitmapSource FrozenSource) DecodePngToBgra(byte[] pngBytes)
+    {
+        using var ms = new MemoryStream(pngBytes);
+        var decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        BitmapSource src = decoder.Frames[0];
+        if (src.Format != PixelFormats.Bgr32 && src.Format != PixelFormats.Bgra32)
+        {
+            src = new FormatConvertedBitmap(src, PixelFormats.Bgr32, null, 0);
+        }
+
+        int w = src.PixelWidth;
+        int h = src.PixelHeight;
+        int stride = w * 4;
+        var pixels = new byte[stride * h];
+        src.CopyPixels(pixels, stride, 0);
+
+        var frozen = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, pixels, stride);
+        frozen.Freeze();
+        return (pixels, w, h, stride, frozen);
     }
 
     public static CroppedImageData CropToPngAndDib(Bitmap source, Rectangle cropPx)

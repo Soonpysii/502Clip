@@ -83,6 +83,40 @@
             </Setter>
         </Style>
 
+        <Style x:Key="ShotSubPillRadioStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#3A3A3C" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="Margin" Value="0,0,3,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#EFEFF4" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#FFF1E6" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#FF6B00" />
+                                <Setter Property="Foreground" Value="#FF6B00" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="SwatchToggleStyle" TargetType="RadioButton">
             <Setter Property="Width" Value="22" />
             <Setter Property="Height" Value="22" />
@@ -125,7 +159,7 @@
                SnapsToDevicePixels="True"
                RenderOptions.BitmapScalingMode="NearestNeighbor" />
 
-        <!-- Ultra-fast 4-rectangle dim veil (zero CombinedGeometry tessellation on MouseMove) -->
+        <!-- Ultra-fast 4-rectangle dim veil -->
         <Canvas x:Name="DimOverlayLayer" Opacity="0" IsHitTestVisible="False">
             <Rectangle x:Name="DimTop" Fill="#66000000" />
             <Rectangle x:Name="DimBottom" Fill="#66000000" Visibility="Collapsed" />
@@ -140,7 +174,21 @@
                     ClipToBounds="True"
                     Visibility="Collapsed" />
 
-            <!-- Vivid 100% opaque orange alignment guides moved via pure TranslateTransform (zero geometry rebuild) -->
+            <!-- Live visual frame preview around selection when Image Frame is enabled -->
+            <Border x:Name="FramePreviewBorder"
+                    BorderBrush="#D1D1D6"
+                    BorderThickness="2"
+                    CornerRadius="0"
+                    Background="Transparent"
+                    Visibility="Collapsed"
+                    IsHitTestVisible="False" />
+
+            <!-- Smartisan Big-Bang floating OCR text-chip overlay -->
+            <Grid x:Name="OcrOverlayHost"
+                  Visibility="Collapsed"
+                  Cursor="Arrow" />
+
+            <!-- Vivid 100% opaque orange alignment guides moved via pure TranslateTransform -->
             <Line x:Name="HorizontalGuideLine"
                   X1="0" Y1="0" X2="1920" Y2="0"
                   Stroke="#FFFF4400"
@@ -191,7 +239,7 @@
                 </StackPanel>
             </Border>
 
-            <!-- Initial top-center hint pill with smooth entrance glide -->
+            <!-- Initial top-center hint pill -->
             <Border x:Name="InitialHintPill"
                     Background="#D91D1D1F"
                     BorderBrush="#33FFFFFF"
@@ -248,7 +296,7 @@
                            FontFamily="Cascadia Mono, Consolas, Segoe UI" />
             </Border>
 
-            <!-- Apple-style Floating Annotation + Action Toolbar -->
+            <!-- Apple-style Floating Annotation / Frame / OCR Action Toolbar -->
             <Border x:Name="ActionToolbar"
                     Background="#F8FFFFFF"
                     BorderBrush="#D1D1D6"
@@ -261,8 +309,8 @@
                     <TranslateTransform x:Name="ToolbarTranslate" Y="0" />
                 </Border.RenderTransform>
                 <StackPanel>
-                    <!-- Primary row: annotation tools + undo + save/close -->
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Primary row: annotation tools + step number + frame + OCR + undo + save/close -->
+                    <StackPanel x:Name="MainToolbarRow" Orientation="Horizontal" VerticalAlignment="Center">
                         <ToggleButton x:Name="RectToolBtn" Style="{StaticResource ShotToolToggleStyle}"
                                       ToolTip="{DynamicResource Str_ShotToolRect}" Click="ToolButton_Click" Tag="Rectangle">
                             <Rectangle Width="13" Height="10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
@@ -305,6 +353,33 @@
                             <TextBlock Text="T" FontSize="14" FontWeight="Bold" FontFamily="Georgia, Segoe UI"
                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
                         </ToggleButton>
+                        <ToggleButton x:Name="StepNumberToolBtn" Style="{StaticResource ShotToolToggleStyle}"
+                                      ToolTip="{DynamicResource Str_ShotToolStepNumber}" Click="ToolButton_Click" Tag="StepNumber">
+                            <Grid Width="15" Height="15">
+                                <Ellipse Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                         StrokeThickness="1.5" />
+                                <TextBlock Text="1" FontSize="9.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                            </Grid>
+                        </ToggleButton>
+
+                        <Border Width="1" Height="16" Background="#E6E6EC" Margin="3,0,5,0" />
+
+                        <ToggleButton x:Name="FrameToolBtn" Style="{StaticResource ShotToolToggleStyle}"
+                                      ToolTip="{DynamicResource Str_ShotToolFrame}" Click="FrameButton_Click">
+                            <Grid Width="14" Height="12">
+                                <Rectangle Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                           StrokeThickness="1.4" RadiusX="2.5" RadiusY="2.5" />
+                                <Rectangle Margin="3" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                           StrokeThickness="1.1" Opacity="0.7" />
+                            </Grid>
+                        </ToggleButton>
+
+                        <Button x:Name="OcrToolBtn" Style="{StaticResource ShotIconBtnStyle}" Width="36" Margin="0,0,2,0"
+                                ToolTip="{DynamicResource Str_ShotToolOcr}" Click="OcrButton_Click">
+                            <TextBlock Text="OCR" FontSize="10.5" FontWeight="Bold"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                        </Button>
 
                         <Button x:Name="UndoBtn" Style="{StaticResource ShotIconBtnStyle}"
                                 IsEnabled="False"
@@ -317,7 +392,7 @@
 
                         <Border Width="1" Height="18" Background="#E2E2E8" Margin="5,0,7,0" />
 
-                        <Button Content="{DynamicResource Str_ShotSaveToClip}"
+                        <Button Content="{DynamicResource Str_ShotArchive}"
                                 Background="{StaticResource BrandOrangeBrush}"
                                 Foreground="#FFFFFF"
                                 Style="{StaticResource PrimaryButtonStyle}"
@@ -326,13 +401,22 @@
                                 Padding="11,0"
                                 FontSize="12"
                                 Margin="0,0,5,0"
+                                ToolTip="{DynamicResource Str_ShotArchiveTooltip}"
+                                Click="ArchiveToCacheButton_Click" />
+                        <Button Content="{DynamicResource Str_ShotSaveToClip}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Height="30"
+                                MinHeight="30"
+                                Padding="10,0"
+                                FontSize="12"
+                                Margin="0,0,5,0"
                                 ToolTip="{DynamicResource Str_ShotSaveToClip}"
                                 Click="SaveToClipButton_Click" />
                         <Button Content="{DynamicResource Str_ShotSavePng}"
                                 Style="{StaticResource SecondaryButtonStyle}"
                                 Height="30"
                                 MinHeight="30"
-                                Padding="11,0"
+                                Padding="10,0"
                                 FontSize="12"
                                 Margin="0,0,5,0"
                                 ToolTip="{DynamicResource Str_ShotSavePngTooltip}"
@@ -341,13 +425,55 @@
                                 Style="{StaticResource PrimaryButtonStyle}"
                                 Height="30"
                                 MinHeight="30"
-                                Padding="12,0"
+                                Padding="11,0"
                                 FontSize="12"
                                 ToolTip="{DynamicResource Str_ShotCloseTooltip}"
                                 Click="CloseButton_Click" />
                     </StackPanel>
 
-                    <!-- Secondary style sub-bar: stroke size + colors (auto-shows when an annotation tool is active) -->
+                    <!-- Big-Bang OCR action row (swaps in seamlessly when OCR overlay is active) -->
+                    <StackPanel x:Name="OcrActionBar" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                        <Button x:Name="OcrCopySelectedBtn"
+                                Content="{DynamicResource Str_ShotOcrCopySelected}"
+                                Background="{StaticResource BrandOrangeBrush}"
+                                Foreground="#FFFFFF"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Height="30" MinHeight="30" Padding="11,0" FontSize="12" Margin="0,0,5,0"
+                                IsEnabled="False"
+                                Click="OcrCopySelected_Click" />
+                        <Button x:Name="OcrSaveClipBtn"
+                                Content="{DynamicResource Str_ShotOcrSaveClip}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Height="30" MinHeight="30" Padding="10,0" FontSize="12" Margin="0,0,5,0"
+                                IsEnabled="False"
+                                Click="OcrSaveClip_Click" />
+                        <Button x:Name="OcrCopyAllBtn"
+                                Content="{DynamicResource Str_ShotOcrCopyAll}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Height="30" MinHeight="30" Padding="10,0" FontSize="12" Margin="0,0,5,0"
+                                IsEnabled="False"
+                                Click="OcrCopyAll_Click" />
+                        <Border Width="1" Height="16" Background="#E2E2E8" Margin="2,0,6,0" />
+                        <Button x:Name="OcrSplitModeBtn"
+                                Content="{DynamicResource Str_ShotOcrSplitChars}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Height="28" MinHeight="28" Padding="9,0" FontSize="11.5" Margin="0,0,4,0"
+                                Click="OcrToggleSplitMode_Click" />
+                        <Button Content="{DynamicResource Str_ShotOcrSelectAll}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Height="28" MinHeight="28" Padding="9,0" FontSize="11.5" Margin="0,0,4,0"
+                                Click="OcrSelectAll_Click" />
+                        <Button Content="{DynamicResource Str_ShotOcrClear}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Height="28" MinHeight="28" Padding="9,0" FontSize="11.5" Margin="0,0,6,0"
+                                Click="OcrClearSelection_Click" />
+                        <Button Content="{DynamicResource Str_ShotOcrBack}"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Height="30" MinHeight="30" Padding="11,0" FontSize="12"
+                                Click="OcrBack_Click" />
+                    </StackPanel>
+
+                    <!-- Secondary style sub-bar: stroke size + colors -->
                     <Border x:Name="AnnotationStyleBar"
                             Visibility="Collapsed"
                             BorderBrush="#ECECF1"
@@ -355,7 +481,6 @@
                             Margin="2,5,2,0"
                             Padding="2,5,2,0">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <!-- 3 stroke / mosaic size presets -->
                             <RadioButton GroupName="ShotStroke" Style="{StaticResource SwatchToggleStyle}" Tag="2.2" Click="StrokeSize_Click">
                                 <Ellipse Width="5" Height="5" Fill="#3A3A3C" />
                             </RadioButton>
@@ -366,7 +491,6 @@
                                 <Ellipse Width="11" Height="11" Fill="#3A3A3C" />
                             </RadioButton>
 
-                            <!-- 6 crisp Apple annotation colors (hidden in Mosaic mode) -->
                             <StackPanel x:Name="ColorSwatchesPanel" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Border Width="1" Height="14" Background="#E2E2E8" Margin="6,0" />
                                 <RadioButton GroupName="ShotColor" Style="{StaticResource SwatchToggleStyle}" Tag="FFFF3B30" IsChecked="True" Click="ColorSwatch_Click">
@@ -388,6 +512,38 @@
                                     <Ellipse Width="12" Height="12" Fill="#1D1D1F" />
                                 </RadioButton>
                             </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Secondary frame sub-bar: image frame presets + border colors -->
+                    <Border x:Name="FrameStyleBar"
+                            Visibility="Collapsed"
+                            BorderBrush="#ECECF1"
+                            BorderThickness="0,1,0,0"
+                            Margin="2,5,2,0"
+                            Padding="2,5,2,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <RadioButton x:Name="FrameMinimalRadio" GroupName="ShotFrameStyle" Style="{StaticResource ShotSubPillRadioStyle}"
+                                         Content="{DynamicResource Str_ShotFrameMinimal}" Tag="Minimal" IsChecked="True" Click="FrameStyle_Click" />
+                            <RadioButton x:Name="FrameCardRadio" GroupName="ShotFrameStyle" Style="{StaticResource ShotSubPillRadioStyle}"
+                                         Content="{DynamicResource Str_ShotFrameCard}" Tag="Card" Click="FrameStyle_Click" />
+                            <RadioButton x:Name="FrameElevatedRadio" GroupName="ShotFrameStyle" Style="{StaticResource ShotSubPillRadioStyle}"
+                                         Content="{DynamicResource Str_ShotFrameElevated}" Tag="Elevated" Click="FrameStyle_Click" />
+
+                            <Border Width="1" Height="14" Background="#E2E2E8" Margin="6,0" />
+
+                            <RadioButton GroupName="ShotFrameColor" Style="{StaticResource SwatchToggleStyle}" Tag="FFD1D1D6" IsChecked="True" Click="FrameColor_Click">
+                                <Ellipse Width="12" Height="12" Fill="#D1D1D6" Stroke="#AEAEB2" StrokeThickness="0.8" />
+                            </RadioButton>
+                            <RadioButton GroupName="ShotFrameColor" Style="{StaticResource SwatchToggleStyle}" Tag="FF1D1D1F" Click="FrameColor_Click">
+                                <Ellipse Width="12" Height="12" Fill="#1D1D1F" />
+                            </RadioButton>
+                            <RadioButton GroupName="ShotFrameColor" Style="{StaticResource SwatchToggleStyle}" Tag="FFFF6B00" Click="FrameColor_Click">
+                                <Ellipse Width="12" Height="12" Fill="#FF6B00" />
+                            </RadioButton>
+                            <RadioButton GroupName="ShotFrameColor" Style="{StaticResource SwatchToggleStyle}" Tag="FF007AFF" Click="FrameColor_Click">
+                                <Ellipse Width="12" Height="12" Fill="#007AFF" />
+                            </RadioButton>
                         </StackPanel>
                     </Border>
                 </StackPanel>

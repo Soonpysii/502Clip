@@ -21,6 +21,7 @@ public partial class App : System.Windows.Application
     private IClipRepository? _repository;
     private IAppSettingsStore? _settingsStore;
     private IClipLibraryService? _libraryService;
+    private IScreenshotCacheService? _screenshotCache;
     private ForegroundTrackerService? _foregroundTracker;
     private ClipboardCoordinatorService? _clipboardCoordinator;
     private TrayIconController? _trayController;
@@ -50,11 +51,13 @@ public partial class App : System.Windows.Application
         _settingsStore = new AppSettingsStore(_repository);
         LocalizationBridge.Initialize(_settingsStore.Current.Language);
         _libraryService = new ClipLibraryService(_repository, _settingsStore);
+        var cacheDir = Path.Combine(Path.GetDirectoryName(dbPath) ?? AppContext.BaseDirectory, "screenshot_cache");
+        _screenshotCache = new ScreenshotCacheService(cacheDir);
         _foregroundTracker = new ForegroundTrackerService(_libraryService, _settingsStore);
         _clipboardCoordinator = new ClipboardCoordinatorService(_libraryService, _foregroundTracker, _settingsStore);
         var windowPinService = new WindowPinService(new Win32TopmostWindow());
 
-        _mainWindow = new MainWindow(_libraryService, _settingsStore, _foregroundTracker, _clipboardCoordinator, windowPinService);
+        _mainWindow = new MainWindow(_libraryService, _settingsStore, _foregroundTracker, _clipboardCoordinator, windowPinService, _screenshotCache);
         MainWindow = _mainWindow;
 
         _trayController = new TrayIconController(

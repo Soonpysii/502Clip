@@ -76,6 +76,7 @@ public sealed class AppSettingsStore : IAppSettingsStore
         settings.Language = AppLocalization.NormalizeLanguage(settings.Language);
         settings.WindowOpacity = Net48Compat.Clamp(double.IsNaN(settings.WindowOpacity) ? 0.80 : settings.WindowOpacity, 0.25, 1.0);
         settings.EdgeStripThickness = Net48Compat.Clamp(settings.EdgeStripThickness, 10, 28);
+        settings.ScreenshotCacheMaxMb = Net48Compat.Clamp(settings.ScreenshotCacheMaxMb, 10, 2048);
         return settings;
     }
 }

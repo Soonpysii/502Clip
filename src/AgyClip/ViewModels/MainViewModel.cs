@@ -11,6 +11,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 {
     private readonly IClipLibraryService _library;
     private readonly IAppSettingsStore _settingsStore;
+    private readonly IScreenshotCacheService? _screenshotCache;
 
     private ViewScopeMode _scopeMode = ViewScopeMode.CurrentApp;
     private WindowDisplayMode _displayMode = WindowDisplayMode.Standard;
@@ -30,8 +31,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _isWindowDropHoverActive;
     private string _windowDropHintText = string.Empty;
     private string _footerSummary = "单击条目写入剪贴板";
+    private string _screenshotCacheSummaryText = string.Empty;
 
     public ObservableCollection<ClipItemViewModel> Items { get; } = new();
+    public ObservableCollection<ScreenshotCacheItemViewModel> ScreenshotCacheItems { get; } = new();
     public ObservableCollection<AppProfile> KnownApps { get; } = new();
 
     public ViewScopeMode ScopeMode
@@ -46,8 +49,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 OnPropertyChanged(nameof(IsCurrentAppTab));
                 OnPropertyChanged(nameof(IsGlobalTab));
                 OnPropertyChanged(nameof(IsAllTab));
+                OnPropertyChanged(nameof(IsScreenshotHistoryTab));
+                OnPropertyChanged(nameof(IsClipboardScope));
                 OnPropertyChanged(nameof(SaveButtonLabel));
-                RefreshItems();
+                if (_scopeMode == ViewScopeMode.ScreenshotHistory)
+                    RefreshScreenshotCache();
+                else
+                    RefreshItems();
             }
         }
     }
@@ -69,6 +77,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _scopeMode == ViewScopeMode.AllHistory;
         set { if (value) ScopeMode = ViewScopeMode.AllHistory; }
     }
+
+    public bool IsScreenshotHistoryTab
+    {
+        get => _scopeMode == ViewScopeMode.ScreenshotHistory;
+        set { if (value) ScopeMode = ViewScopeMode.ScreenshotHistory; }
+    }
+
+    public bool IsClipboardScope => _scopeMode != ViewScopeMode.ScreenshotHistory;
+
+    public string ScreenshotCacheSummaryText
+    {
+        get => _screenshotCacheSummaryText;
+        private set { _screenshotCacheSummaryText = value; OnPropertyChanged(); }
+    }
+
+    public bool IsScreenshotCacheEmpty => ScreenshotCacheItems.Count == 0;
+
+    public string ScreenshotCacheEmptyHintText => _settingsStore.Current.EnableScreenshotCache
+        ? AppLocalization.T("Str_ShotCacheEmptyHint")
+        : AppLocalization.T("Str_ShotCacheDisabledHint");
 
     public WindowDisplayMode DisplayMode
     {
@@ -117,7 +145,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
             {
                 _searchKeyword = value;
                 OnPropertyChanged();
-                RefreshItems();
+                if (_scopeMode == ViewScopeMode.ScreenshotHistory)
+                    RefreshScreenshotCache();
+                else
+                    RefreshItems();
             }
         }
     }
@@ -289,10 +320,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool IsEmptyState => Items.Count == 0;
 
-    public MainViewModel(IClipLibraryService library, IAppSettingsStore settingsStore)
+    public MainViewModel(IClipLibraryService library, IAppSettingsStore settingsStore, IScreenshotCacheService? screenshotCache = null)
     {
         _library = library;
         _settingsStore = settingsStore;
+        _screenshotCache = screenshotCache;
         var settings = settingsStore.Current;
         _displayMode = settings.DisplayMode;
         _isAutoFollowEnabled = settings.AutoFollowForegroundApp;
@@ -310,7 +342,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(SaveButtonLabel));
         OnPropertyChanged(nameof(AutoFollowTooltip));
         OnPropertyChanged(nameof(LockExpandTooltip));
+        OnPropertyChanged(nameof(ScreenshotCacheEmptyHintText));
         RefreshItems();
+        RefreshScreenshotCache();
     }
 
     public bool ToggleAutoFollow()
@@ -378,8 +412,41 @@ public sealed class MainViewModel : INotifyPropertyChanged
             KnownApps.Add(a);
     }
 
+    public void RefreshScreenshotCache()
+    {
+        if (_screenshotCache is null) return;
+
+        var entries = _screenshotCache.GetEntries(_searchKeyword);
+        ScreenshotCacheItems.Clear();
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var e = entries[i];
+            var thumb = _screenshotCache.ReadThumbnailPngBytes(e.Id);
+            ScreenshotCacheItems.Add(new ScreenshotCacheItemViewModel(e, thumb));
+        }
+
+        var stats = _screenshotCache.GetStats();
+        var usedText = ClipContentHelper.FormatBytes(stats.TotalBytes);
+        ScreenshotCacheSummaryText = AppLocalization.F(
+            "Str_ShotCacheSummary",
+            usedText,
+            _settingsStore.Current.ScreenshotCacheMaxMb,
+            stats.EntryCount);
+
+        OnPropertyChanged(nameof(IsScreenshotCacheEmpty));
+        OnPropertyChanged(nameof(ScreenshotCacheEmptyHintText));
+        if (_scopeMode == ViewScopeMode.ScreenshotHistory)
+            RefreshFooter();
+    }
+
     public void RefreshItems()
     {
+        if (_scopeMode == ViewScopeMode.ScreenshotHistory)
+        {
+            RefreshScreenshotCache();
+            return;
+        }
+
         if (KnownApps.Count == 0)
             RefreshApps();
 
@@ -409,6 +476,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void RefreshFooter()
     {
+        if (_scopeMode == ViewScopeMode.ScreenshotHistory)
+        {
+            FooterSummary = ScreenshotCacheSummaryText;
+            return;
+        }
+
         var clickMode = _isAutoPasteEnabled
             ? AppLocalization.T("Str_FooterAutoPaste")
             : AppLocalization.T("Str_FooterCopyOnly");

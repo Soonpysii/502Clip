@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -20,13 +21,17 @@ using TextBox = System.Windows.Controls.TextBox;
 namespace AgyClip.Views.Controllers;
 
 /// <summary>
-/// Manages interactive vector + mosaic + inline-text annotations on ScreenshotOverlayWindow's
-/// selection-clipped canvas, keeping live preview visuals 1:1 with ScreenshotAnnotationRenderer.
+/// Manages interactive vector + circled step-number + mosaic + inline-text annotations on a
+/// selection-clipped canvas. Shared seamlessly by both live ScreenshotOverlayWindow and
+/// non-destructive ScreenshotEditorWindow.
 /// </summary>
 public sealed class ScreenshotAnnotationCanvasController
 {
     private readonly Canvas _canvas;
-    private readonly Win32ScreenCapture.CapturedDesktop _desktop;
+    private readonly byte[] _sourcePixels;
+    private readonly int _sourcePixelWidth;
+    private readonly int _sourcePixelHeight;
+    private readonly int _sourceStride;
     private readonly Action _onAnnotationsChanged;
     private readonly List<ScreenshotAnnotation> _annotations = [];
     private readonly List<UIElement> _visuals = [];
@@ -56,9 +61,23 @@ public sealed class ScreenshotAnnotationCanvasController
         Canvas annotationCanvas,
         Win32ScreenCapture.CapturedDesktop desktop,
         Action onAnnotationsChanged)
+        : this(annotationCanvas, desktop.Pixels, desktop.PixelWidth, desktop.PixelHeight, desktop.Stride, onAnnotationsChanged)
+    {
+    }
+
+    public ScreenshotAnnotationCanvasController(
+        Canvas annotationCanvas,
+        byte[] sourcePixels,
+        int sourcePixelWidth,
+        int sourcePixelHeight,
+        int sourceStride,
+        Action onAnnotationsChanged)
     {
         _canvas = annotationCanvas;
-        _desktop = desktop;
+        _sourcePixels = sourcePixels;
+        _sourcePixelWidth = sourcePixelWidth;
+        _sourcePixelHeight = sourcePixelHeight;
+        _sourceStride = sourceStride;
         _onAnnotationsChanged = onAnnotationsChanged;
     }
 
@@ -74,6 +93,33 @@ public sealed class ScreenshotAnnotationCanvasController
         _canvas.Width = Math.Max(0, selW);
         _canvas.Height = Math.Max(0, selH);
         _canvas.Visibility = selW >= 1 && selH >= 1 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Restores saved annotations into live editable visuals (for non-destructive re-editing).
+    /// </summary>
+    public void LoadAnnotations(IReadOnlyList<ScreenshotAnnotation> existing)
+    {
+        Clear();
+        foreach (var ann in existing)
+        {
+            var visual = BuildVisualForAnnotation(ann);
+            if (visual is null) continue;
+            _canvas.Children.Add(visual);
+            _annotations.Add(ann);
+            _visuals.Add(visual);
+        }
+    }
+
+    public int GetNextStepNumber()
+    {
+        int max = 0;
+        for (int i = 0; i < _annotations.Count; i++)
+        {
+            if (_annotations[i].Tool == AnnotationTool.StepNumber && _annotations[i].StepNumber > max)
+                max = _annotations[i].StepNumber;
+        }
+        return max + 1;
     }
 
     public bool TryBeginInteraction(Point overlayPt)
@@ -96,6 +142,26 @@ public sealed class ScreenshotAnnotationCanvasController
         if (ActiveTool == AnnotationTool.Text)
         {
             BeginInlineTextInput(localX, localY);
+            return true;
+        }
+
+        if (ActiveTool == AnnotationTool.StepNumber)
+        {
+            int nextNum = GetNextStepNumber();
+            var center = new AnnotationPoint(localX, localY);
+            var ann = new ScreenshotAnnotation(
+                AnnotationTool.StepNumber,
+                ActiveArgbColor,
+                ActiveStrokeWidth,
+                center,
+                center,
+                StepNumber: nextNum);
+
+            var badge = BuildStepNumberVisual(ann);
+            _canvas.Children.Add(badge);
+            _annotations.Add(ann);
+            _visuals.Add(badge);
+            _onAnnotationsChanged();
             return true;
         }
 
@@ -271,7 +337,6 @@ public sealed class ScreenshotAnnotationCanvasController
             return;
         }
 
-        // Update final geometry & commit
         var committed = new ScreenshotAnnotation(ActiveTool, ActiveArgbColor, ActiveStrokeWidth, _drawStart, endPt);
         _annotations.Add(committed);
         _visuals.Add(preview);
@@ -291,7 +356,6 @@ public sealed class ScreenshotAnnotationCanvasController
         if (string.IsNullOrWhiteSpace(text))
             return;
 
-        double fontDip = Math.Max(14.0, 12.0 + ActiveStrokeWidth * 2.5);
         var ann = new ScreenshotAnnotation(
             AnnotationTool.Text,
             ActiveArgbColor,
@@ -300,18 +364,7 @@ public sealed class ScreenshotAnnotationCanvasController
             _activeTextPos,
             Text: text);
 
-        var label = new TextBlock
-        {
-            Text = text,
-            FontFamily = new FontFamily("Microsoft YaHei UI"),
-            FontSize = fontDip,
-            FontWeight = FontWeights.Bold,
-            Foreground = CreateBrush(ActiveArgbColor),
-            IsHitTestVisible = false
-        };
-        Canvas.SetLeft(label, _activeTextPos.X);
-        Canvas.SetTop(label, _activeTextPos.Y);
-
+        var label = BuildTextVisual(ann);
         _canvas.Children.Add(label);
         _annotations.Add(ann);
         _visuals.Add(label);
@@ -364,6 +417,119 @@ public sealed class ScreenshotAnnotationCanvasController
         _annotations.Clear();
         _visuals.Clear();
         _canvas.Children.Clear();
+    }
+
+    private UIElement? BuildVisualForAnnotation(ScreenshotAnnotation ann)
+    {
+        switch (ann.Tool)
+        {
+            case AnnotationTool.Rectangle:
+            {
+                var rect = new Rectangle
+                {
+                    Stroke = CreateBrush(ann.ArgbColor),
+                    StrokeThickness = ann.StrokeWidth,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    Fill = Brushes.Transparent,
+                    IsHitTestVisible = false
+                };
+                PositionShapeBounds(rect, ann.Start.X, ann.Start.Y, ann.End.X, ann.End.Y);
+                return rect;
+            }
+            case AnnotationTool.Ellipse:
+            {
+                var el = new Ellipse
+                {
+                    Stroke = CreateBrush(ann.ArgbColor),
+                    StrokeThickness = ann.StrokeWidth,
+                    Fill = Brushes.Transparent,
+                    IsHitTestVisible = false
+                };
+                PositionShapeBounds(el, ann.Start.X, ann.Start.Y, ann.End.X, ann.End.Y);
+                return el;
+            }
+            case AnnotationTool.Arrow:
+                return new Path
+                {
+                    Fill = CreateBrush(ann.ArgbColor),
+                    Data = BuildArrowGeometry(ann.Start.X, ann.Start.Y, ann.End.X, ann.End.Y, ann.StrokeWidth),
+                    IsHitTestVisible = false
+                };
+            case AnnotationTool.Freehand when ann.Points is { Count: > 0 }:
+            {
+                var poly = new Polyline
+                {
+                    Stroke = CreateBrush(ann.ArgbColor),
+                    StrokeThickness = ann.StrokeWidth,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    IsHitTestVisible = false
+                };
+                foreach (var pt in ann.Points)
+                    poly.Points.Add(new Point(pt.X, pt.Y));
+                return poly;
+            }
+            case AnnotationTool.Mosaic:
+                return BuildLiveMosaicVisual(ann);
+            case AnnotationTool.Text when !string.IsNullOrWhiteSpace(ann.Text):
+                return BuildTextVisual(ann);
+            case AnnotationTool.StepNumber:
+                return BuildStepNumberVisual(ann);
+            default:
+                return null;
+        }
+    }
+
+    private static UIElement BuildTextVisual(ScreenshotAnnotation ann)
+    {
+        double fontDip = Math.Max(14.0, 12.0 + ann.StrokeWidth * 2.5);
+        var label = new TextBlock
+        {
+            Text = ann.Text,
+            FontFamily = new FontFamily("Microsoft YaHei UI"),
+            FontSize = fontDip,
+            FontWeight = FontWeights.Bold,
+            Foreground = CreateBrush(ann.ArgbColor),
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(label, ann.Start.X);
+        Canvas.SetTop(label, ann.Start.Y);
+        return label;
+    }
+
+    private static UIElement BuildStepNumberVisual(ScreenshotAnnotation ann)
+    {
+        int number = Math.Max(1, ann.StepNumber);
+        double d = ScreenshotAnnotationRenderer.GetStepBadgeDiameterDip(ann.StrokeWidth);
+        string text = number.ToString(CultureInfo.InvariantCulture);
+
+        var grid = new Grid
+        {
+            Width = d,
+            Height = d,
+            IsHitTestVisible = false
+        };
+        grid.Children.Add(new Ellipse
+        {
+            Fill = CreateBrush(ann.ArgbColor),
+            Stroke = Brushes.White,
+            StrokeThickness = 1.8
+        });
+        grid.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontFamily = new FontFamily("Segoe UI"),
+            FontSize = Math.Max(10.0, d * (text.Length >= 2 ? 0.48 : 0.56)),
+            FontWeight = FontWeights.Bold,
+            Foreground = Brushes.White,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        Canvas.SetLeft(grid, ann.Start.X - d * 0.5);
+        Canvas.SetTop(grid, ann.Start.Y - d * 0.5);
+        return grid;
     }
 
     private void BeginInlineTextInput(double localX, double localY)
@@ -420,22 +586,21 @@ public sealed class ScreenshotAnnotationCanvasController
         double topDip = Math.Min(ann.Start.Y, ann.End.Y);
         double wDip = Math.Abs(ann.End.X - ann.Start.X);
         double hDip = Math.Abs(ann.End.Y - ann.Start.Y);
-        if (wDip < 2 || hDip < 2) return null;
+        if (wDip < 2 || hDip < 2 || _sourcePixels.Length == 0) return null;
 
-        int srcX = Net48Compat.Clamp((int)Math.Round((_selectionX + leftDip) * _scaleX), 0, Math.Max(0, _desktop.PixelWidth - 1));
-        int srcY = Net48Compat.Clamp((int)Math.Round((_selectionY + topDip) * _scaleY), 0, Math.Max(0, _desktop.PixelHeight - 1));
-        int pxW = Net48Compat.Clamp((int)Math.Round(wDip * _scaleX), 1, _desktop.PixelWidth - srcX);
-        int pxH = Net48Compat.Clamp((int)Math.Round(hDip * _scaleY), 1, _desktop.PixelHeight - srcY);
+        int srcX = Net48Compat.Clamp((int)Math.Round((_selectionX + leftDip) * _scaleX), 0, Math.Max(0, _sourcePixelWidth - 1));
+        int srcY = Net48Compat.Clamp((int)Math.Round((_selectionY + topDip) * _scaleY), 0, Math.Max(0, _sourcePixelHeight - 1));
+        int pxW = Net48Compat.Clamp((int)Math.Round(wDip * _scaleX), 1, _sourcePixelWidth - srcX);
+        int pxH = Net48Compat.Clamp((int)Math.Round(hDip * _scaleY), 1, _sourcePixelHeight - srcY);
 
         int dstStride = pxW * 4;
         var patch = new byte[dstStride * pxH];
         for (int row = 0; row < pxH; row++)
         {
-            int sOff = (srcY + row) * _desktop.Stride + (srcX << 2);
-            Buffer.BlockCopy(_desktop.Pixels, sOff, patch, row * dstStride, dstStride);
+            int sOff = (srcY + row) * _sourceStride + (srcX << 2);
+            Buffer.BlockCopy(_sourcePixels, sOff, patch, row * dstStride, dstStride);
         }
 
-        // Reuse the exact same Mosaic renderer so preview matches exported PNG pixel-for-pixel
         var patchAnn = ann with
         {
             Start = new AnnotationPoint(0, 0),

@@ -20,6 +20,7 @@ public partial class MainWindow : Window
 {
     private readonly IClipLibraryService _library;
     private readonly IAppSettingsStore _settingsStore;
+    private readonly IScreenshotCacheService _screenshotCache;
     private readonly ForegroundTrackerService _foregroundTracker;
     private readonly ClipboardCoordinatorService _clipboardCoordinator;
     private readonly MainViewModel _viewModel;
@@ -42,29 +43,20 @@ public partial class MainWindow : Window
     private AppSettings Settings => _settingsStore.Current;
 
     public MainWindow(
-        IClipLibraryService library,
-        IAppSettingsStore settingsStore,
-        ForegroundTrackerService foregroundTracker,
-        ClipboardCoordinatorService clipboardCoordinator,
-        WindowPinService windowPinService)
+        IClipLibraryService library, IAppSettingsStore settingsStore, ForegroundTrackerService foregroundTracker,
+        ClipboardCoordinatorService clipboardCoordinator, WindowPinService windowPinService, IScreenshotCacheService screenshotCache)
     {
         InitializeComponent();
-
-        _library = library;
-        _settingsStore = settingsStore;
-        _foregroundTracker = foregroundTracker;
-        _clipboardCoordinator = clipboardCoordinator;
-        _viewModel = new MainViewModel(library, settingsStore);
+        _library = library; _settingsStore = settingsStore; _screenshotCache = screenshotCache;
+        _foregroundTracker = foregroundTracker; _clipboardCoordinator = clipboardCoordinator;
+        _viewModel = new MainViewModel(library, settingsStore, screenshotCache);
         DataContext = _viewModel;
-
-        // Full display is always 100% opaque; WindowOpacity applies only to the collapsed docked edge strip
         Opacity = 1.0;
 
         _layoutController = new WindowLayoutController(this, _settingsStore);
         _layoutController.ApplyDimensions(Settings.DisplayMode);
-
         _dragController = new WindowDragController(this);
-        _screenshotController = new ScreenshotController(this, _clipboardCoordinator, _viewModel, ShowToast, RestoreAfterScreenshot);
+        _screenshotController = new ScreenshotController(this, _library, _settingsStore, _foregroundTracker, _clipboardCoordinator, _screenshotCache, _viewModel, ShowToast, RestoreAfterScreenshot, open => _isDialogOpen = open);
         _windowPinController = new WindowPinDropController(this, windowPinService, _settingsStore);
         _windowPinController.DropHoverChanged += (_, e) => _viewModel.SetWindowDropHover(e.IsHovering, e.HintText);
         _windowPinController.FeedbackToastRequested += (_, msg) => ShowToast(msg);
@@ -126,6 +118,10 @@ public partial class MainWindow : Window
         StandardView.ItemPinClicked += (_, vm) => _viewModel.TogglePinItem(vm);
         StandardView.ItemEditClicked += (_, vm) => OpenEditDialog(vm);
         StandardView.ItemDeleteClicked += (_, vm) => _viewModel.DeleteItem(vm);
+        StandardView.ScreenshotCacheItemClicked += (_, vm) => _screenshotController.OpenCachedScreenshotForEdit(vm);
+        StandardView.ScreenshotCacheCopyClicked += (_, vm) => _screenshotController.CopyCachedScreenshot(vm);
+        StandardView.ScreenshotCacheDeleteClicked += (_, vm) => _screenshotController.DeleteCachedScreenshot(vm);
+        StandardView.ScreenshotCacheClearClicked += (_, _) => _screenshotController.ClearScreenshotCache();
         StandardView.ResizeDelta += (_, d) => _layoutController.ResizeStandard(d.Dx, d.Dy, _edgeDock.CurrentEdge);
         StandardView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
 
@@ -274,7 +270,7 @@ public partial class MainWindow : Window
         _isDialogOpen = true;
         try
         {
-            var dlg = new SettingsWindow(_library, _settingsStore);
+            var dlg = new SettingsWindow(_library, _settingsStore, _screenshotCache);
             if (dlg.ShowDialog() == true || dlg.DataWasModified)
                 ApplyUpdatedSettings();
         }
@@ -414,6 +410,7 @@ public partial class MainWindow : Window
         if (_foregroundTracker.CurrentApp is not null && _viewModel.IsAutoFollowEnabled)
             _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true);
         else _viewModel.RefreshItems();
+        _viewModel.RefreshScreenshotCache();
     }
 
     private void SetSearchFocus(bool focused)

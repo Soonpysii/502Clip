@@ -94,6 +94,12 @@ public partial class ScreenshotOverlayWindow : Window
         Height = _virtualBoundsPx.Height / sy;
         SyncFullScreenGeometry(Width, Height);
 
+        ActionToolbar.SizeChanged += (_, _) =>
+        {
+            if (_hasSelection && ActionToolbar.Visibility == Visibility.Visible)
+                PositionActionToolbar(_selection);
+        };
+
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         ContentRendered += OnContentRendered;
@@ -697,7 +703,7 @@ public partial class ScreenshotOverlayWindow : Window
         var text = _ocrController.SelectedText;
         if (string.IsNullOrEmpty(text)) return;
         _onOcrCopyText?.Invoke(text);
-        SizeBadgeText.Text = AppLocalization.T("Str_ToastOcrCopied");
+        Complete(ScreenshotAction.Cancel);
     }
 
     private void OcrSaveClip_Click(object sender, RoutedEventArgs e)
@@ -713,7 +719,7 @@ public partial class ScreenshotOverlayWindow : Window
         var text = _ocrController.AllText;
         if (string.IsNullOrEmpty(text)) return;
         _onOcrCopyText?.Invoke(text);
-        SizeBadgeText.Text = AppLocalization.T("Str_ToastOcrCopied");
+        Complete(ScreenshotAction.Cancel);
     }
 
     private void OcrToggleSplitMode_Click(object sender, RoutedEventArgs e)
@@ -923,11 +929,25 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void PositionActionToolbar(SelectionBounds b)
     {
-        ActionToolbar.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
-        double tbWidth = ActionToolbar.DesiredSize.Width > 0 ? ActionToolbar.DesiredSize.Width : 540;
-        double tbHeight = ActionToolbar.DesiredSize.Height > 0 ? ActionToolbar.DesiredSize.Height : 42;
+        bool wasCollapsed = ActionToolbar.Visibility == Visibility.Collapsed;
+        if (wasCollapsed)
+            ActionToolbar.Visibility = Visibility.Hidden;
 
-        double left = Net48Compat.Clamp(b.Right - tbWidth, 8, Math.Max(8, ActualWidth - tbWidth - 8));
+        ActionToolbar.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        double tbWidth = ActionToolbar.DesiredSize.Width > 0 ? ActionToolbar.DesiredSize.Width : ActionToolbar.ActualWidth;
+        double tbHeight = ActionToolbar.DesiredSize.Height > 0 ? ActionToolbar.DesiredSize.Height : ActionToolbar.ActualHeight;
+
+        if (wasCollapsed)
+            ActionToolbar.Visibility = Visibility.Collapsed;
+
+        if (tbWidth <= 0) tbWidth = 540;
+        if (tbHeight <= 0) tbHeight = 42;
+
+        double preferredLeft = tbWidth <= b.Width
+            ? b.Right - tbWidth
+            : b.X + (b.Width - tbWidth) * 0.5;
+        double left = Net48Compat.Clamp(preferredLeft, 8, Math.Max(8, ActualWidth - tbWidth - 8));
+
         double top;
         if (b.Bottom + 10 + tbHeight <= ActualHeight - 8)
             top = b.Bottom + 10;

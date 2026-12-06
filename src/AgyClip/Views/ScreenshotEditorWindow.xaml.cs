@@ -393,6 +393,7 @@ public partial class ScreenshotEditorWindow : Window
         if (string.IsNullOrEmpty(text)) return;
         _onCopyOcrText(text);
         StatusFeedbackText.Text = AppLocalization.T("Str_ToastOcrCopied");
+        ExitOcrMode();
     }
 
     private void OcrSaveClip_Click(object sender, RoutedEventArgs e)
@@ -401,6 +402,7 @@ public partial class ScreenshotEditorWindow : Window
         if (string.IsNullOrEmpty(text)) return;
         _onSaveOcrText(text);
         StatusFeedbackText.Text = AppLocalization.T("Str_ToastOcrCopied");
+        ExitOcrMode();
     }
 
     private void OcrCopyAll_Click(object sender, RoutedEventArgs e)
@@ -409,6 +411,7 @@ public partial class ScreenshotEditorWindow : Window
         if (string.IsNullOrEmpty(text)) return;
         _onCopyOcrText(text);
         StatusFeedbackText.Text = AppLocalization.T("Str_ToastOcrCopied");
+        ExitOcrMode();
     }
 
     private void OcrToggleSplitMode_Click(object sender, RoutedEventArgs e)

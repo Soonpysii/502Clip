@@ -14,95 +14,86 @@
             </Setter>
         </Style>
 
-        <Style x:Key="ShotCardCopyActionStyle" TargetType="Button">
-            <Setter Property="Width" Value="28" />
-            <Setter Property="Height" Value="28" />
-            <Setter Property="Margin" Value="2,0,0,0" />
-            <Setter Property="FontSize" Value="14.5" />
-            <Setter Property="Foreground" Value="#515154" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="1" />
+        <Style x:Key="ShotThumbCopySideStyle" TargetType="Button">
+            <Setter Property="Width" Value="38" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#1E8E3E" />
+            <Setter Property="Background" Value="#2A34C759" />
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
-            <Setter Property="RenderTransform">
-                <Setter.Value>
-                    <ScaleTransform ScaleX="1" ScaleY="1" />
-                </Setter.Value>
-            </Setter>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}">
+                            <ContentPresenter x:Name="IconHost" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RenderTransformOrigin="0.5,0.5">
+                                <ContentPresenter.RenderTransform>
+                                    <ScaleTransform x:Name="IconScale" ScaleX="1" ScaleY="1" />
+                                </ContentPresenter.RenderTransform>
+                            </ContentPresenter>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#E8E8EE" />
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="#D1D1D6" />
+                                <Setter TargetName="Bd" Property="Background" Value="#C834C759" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                                <Setter TargetName="IconHost" Property="RenderTransform">
+                                    <Setter.Value>
+                                        <ScaleTransform ScaleX="1.22" ScaleY="1.22" />
+                                    </Setter.Value>
+                                </Setter>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#DCDCE4" />
+                                <Setter TargetName="Bd" Property="Background" Value="#E628A745" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Panel.ZIndex" Value="5" />
-                    <Setter Property="Foreground" Value="#1D1D1F" />
-                    <Setter Property="FontWeight" Value="Bold" />
-                    <Setter Property="RenderTransform">
-                        <Setter.Value>
-                            <ScaleTransform ScaleX="1.28" ScaleY="1.28" />
-                        </Setter.Value>
-                    </Setter>
-                </Trigger>
-            </Style.Triggers>
         </Style>
 
-        <Style x:Key="ShotCardDeleteActionStyle" TargetType="Button" BasedOn="{StaticResource ShotCardCopyActionStyle}">
-            <Setter Property="Foreground" Value="#E53935" />
-            <Setter Property="FontSize" Value="16" />
+        <Style x:Key="ShotThumbDeleteSideStyle" TargetType="Button">
+            <Setter Property="Width" Value="38" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="FontSize" Value="19" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#D93025" />
+            <Setter Property="Background" Value="#2AFF3B30" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}">
+                            <ContentPresenter x:Name="IconHost" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RenderTransformOrigin="0.5,0.5">
+                                <ContentPresenter.RenderTransform>
+                                    <ScaleTransform x:Name="IconScale" ScaleX="1" ScaleY="1" />
+                                </ContentPresenter.RenderTransform>
+                            </ContentPresenter>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#FFE4E2" />
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="#FFB4AE" />
+                                <Setter TargetName="Bd" Property="Background" Value="#C8FF3B30" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                                <Setter TargetName="IconHost" Property="RenderTransform">
+                                    <Setter.Value>
+                                        <ScaleTransform ScaleX="1.22" ScaleY="1.22" />
+                                    </Setter.Value>
+                                </Setter>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#FFCECA" />
+                                <Setter TargetName="Bd" Property="Background" Value="#E6D70015" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Panel.ZIndex" Value="5" />
-                    <Setter Property="Foreground" Value="#D70015" />
-                    <Setter Property="FontWeight" Value="Bold" />
-                    <Setter Property="RenderTransform">
-                        <Setter.Value>
-                            <ScaleTransform ScaleX="1.28" ScaleY="1.28" />
-                        </Setter.Value>
-                    </Setter>
-                </Trigger>
-            </Style.Triggers>
         </Style>
     </UserControl.Resources>
 
@@ -527,8 +518,6 @@
                                     CornerRadius="11"
                                     Margin="0,1,2,8"
                                     Cursor="Hand"
-                                    ToolTip="{Binding TooltipSummary}"
-                                    ToolTipService.InitialShowDelay="450"
                                     MouseLeftButtonUp="ShotCard_MouseLeftButtonUp">
                                 <Grid Margin="10,9,10,9">
                                     <Grid.RowDefinitions>
@@ -546,24 +535,18 @@
                                             Margin="0,0,0,7"
                                             ClipToBounds="True"
                                             Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVis}}">
-                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxHeight="114" RenderOptions.BitmapScalingMode="HighQuality" />
+                                        <Grid>
+                                            <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxHeight="114" RenderOptions.BitmapScalingMode="HighQuality" />
+                                            <Button Content="⎘" Style="{StaticResource ShotThumbCopySideStyle}"
+                                                    ToolTip="{DynamicResource Str_ShotCacheCopyImg}" Click="ShotCardCopy_Click" />
+                                            <Button Content="×" Style="{StaticResource ShotThumbDeleteSideStyle}"
+                                                    ToolTip="{DynamicResource Str_ShotCacheDelete}" Click="ShotCardDelete_Click" />
+                                        </Grid>
                                     </Border>
 
-                                    <Grid Grid.Row="1">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center" Margin="0,0,6,0" />
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Button x:Name="ShotCopyBtn" Content="⎘" Style="{StaticResource ShotCardCopyActionStyle}"
-                                                    Visibility="Collapsed" ToolTip="{DynamicResource Str_ShotCacheCopyImg}" Click="ShotCardCopy_Click" />
-                                            <Button x:Name="ShotDelBtn" Content="×" Style="{StaticResource ShotCardDeleteActionStyle}"
-                                                    Visibility="Collapsed" ToolTip="{DynamicResource Str_ShotCacheDelete}" Click="ShotCardDelete_Click" />
-                                        </StackPanel>
-                                    </Grid>
+                                    <TextBlock Grid.Row="1" Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
 
                                     <Grid Grid.Row="2" Margin="0,3,0,0">
                                         <Grid.ColumnDefinitions>
@@ -601,8 +584,6 @@
                                 <Trigger SourceName="ShotCard" Property="IsMouseOver" Value="True">
                                     <Setter TargetName="ShotCard" Property="Background" Value="{StaticResource BgCardHoverBrush}" />
                                     <Setter TargetName="ShotCard" Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
-                                    <Setter TargetName="ShotCopyBtn" Property="Visibility" Value="Visible" />
-                                    <Setter TargetName="ShotDelBtn" Property="Visibility" Value="Visible" />
                                 </Trigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>

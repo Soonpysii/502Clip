@@ -32,8 +32,58 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
     {
         PetsDirectory = Path.GetFullPath(petsDirectory);
         _builtInPets = BuildBuiltInPets();
+        EnsureReferenceAssetsExported();
         ReloadCustomPets();
     }
+
+    public void EnsureReferenceAssetsExported()
+    {
+        try
+        {
+            Directory.CreateDirectory(PetsDirectory);
+            foreach (var pet in _builtInPets)
+            {
+                if (string.Equals(pet.Id, GripPetDefinition.ClassicDotsId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var refPath = Path.Combine(PetsDirectory, pet.Id + FileExtension);
+                if (!File.Exists(refPath))
+                    File.WriteAllText(refPath, SerializePet(pet), Encoding.UTF8);
+            }
+
+            var readmePath = Path.Combine(PetsDirectory, "README-制作指南.txt");
+            if (!File.Exists(readmePath))
+            {
+                File.WriteAllText(readmePath, BuildPetsReadmeText(), Encoding.UTF8);
+            }
+        }
+        catch
+        {
+            // Best effort if folder is read-only
+        }
+    }
+
+    public static string BuildAiPromptTemplate() =>
+        """
+        请帮我为 502Clip 设计一个可爱的拖动桌宠，输出单个 UTF-8 JSON 文件（后缀 .502pet）：
+        1. schemaVersion: 1，字段包含 id（小写英文）、name（中文名）、nameEn（英文名）、author、description、mode("pixel")、fps(3.5~5.5)、bouncePx(0.8~1.5)。
+        2. pixel 包含 width: 16、height: 16、palette（单字符映射到 #RRGGBB，"." 表示透明）、frames（6帧 16x16 像素动画，每行严格 16 个字符）。
+        3. frames[0] 必须是可爱平衡的静止待机造型（软件闲置 10 秒后会停留在此帧），frames[1..5] 设计眨眼、摇耳、跳跃、比心或闪光等丰富表情。
+        4. 请为我创作的角色是：【在这里替换为你想要的卡通形象，例如：柴犬 / 柯基 / 宇航员 / 史莱姆】
+        """;
+
+    private static string BuildPetsReadmeText() =>
+        """
+        502Clip 桌宠素材目录（.502pet）
+        ========================================
+
+        本目录已内置 6 套官方动画桌宠（elec-mouse、chomp-ball、pixel-cat、arcade-ghost、cyber-bot、happy-slime）供学习与修改参考。
+
+        如何添加自己的桌宠：
+        1. 直接导入图片 / GIF：在 502Clip 右键桌宠 ->「管理桌宠...」-> 点击「选择图片 / GIF 动图」或直接拖入窗口即可自动转换。
+        2. 复制修改参考素材：复制任意一份 .502pet，改一个新文件名与新的 "id" 字段，保存后打开「管理桌宠」即可看到。
+        3. 用 AI 自动创作：在「管理桌宠」中点击「复制 AI 创作提示词」，发给任意 AI 即可生成新的 .502pet 文件放入本目录。
+        """;
 
     public IReadOnlyList<GripPetDefinition> GetAllPets()
     {
@@ -57,7 +107,8 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                 if (found is not null)
                     return found;
             }
-            return _builtInPets[0]; // Classic dots fallback
+            return _builtInPets.FirstOrDefault(p => string.Equals(p.Id, "elec-mouse", StringComparison.OrdinalIgnoreCase))
+                   ?? _builtInPets[0];
         }
     }
 
@@ -82,9 +133,9 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                     if (string.IsNullOrWhiteSpace(pet.Id))
                         pet.Id = SanitizeId(Path.GetFileNameWithoutExtension(file));
 
-                    // Never allow custom file to hijack built-in classic dots
+                    // Skip seeded official reference copies whose id matches a built-in pet
                     if (_builtInPets.Any(b => string.Equals(b.Id, pet.Id, StringComparison.OrdinalIgnoreCase)))
-                        pet.Id = "custom-" + pet.Id;
+                        continue;
 
                     if (!_customPets.Any(c => string.Equals(c.Id, pet.Id, StringComparison.OrdinalIgnoreCase)))
                         _customPets.Add(pet);

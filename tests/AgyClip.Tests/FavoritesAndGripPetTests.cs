@@ -106,6 +106,12 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.Contains(pets, p => p.Id == "cyber-bot");
         Assert.Contains(pets, p => p.Id == "happy-slime");
 
+        // Reference .502pet assets and guide must be seeded automatically so pets/ is never empty
+        Assert.True(File.Exists(Path.Combine(petsDir, "elec-mouse.502pet")));
+        Assert.True(File.Exists(Path.Combine(petsDir, "chomp-ball.502pet")));
+        Assert.True(File.Exists(Path.Combine(petsDir, "README-制作指南.txt")));
+        Assert.Equal(7, pets.Count); // Seeded reference copies must not duplicate built-ins
+
         foreach (var pet in pets.Where(p => p.Mode == "pixel"))
         {
             Assert.NotNull(pet.Pixel);
@@ -184,7 +190,7 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.False(catalog.DeleteCustomPet("elec-mouse"));
         Assert.True(catalog.DeleteCustomPet(importedSvg.Id));
         Assert.True(catalog.DeleteCustomPet(importedPng.Id));
-        Assert.Equal("dots", catalog.GetActivePet(importedSvg.Id).Id);
+        Assert.Equal("elec-mouse", catalog.GetActivePet(importedSvg.Id).Id);
     }
 
     [Fact]
@@ -195,10 +201,10 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         repo.Initialize();
         var store = new AppSettingsStore(repo);
 
-        Assert.Equal("dots", store.Current.GripPetId);
-        store.Update(s => s.GripPetId = "elec-mouse");
-        store.Reload();
         Assert.Equal("elec-mouse", store.Current.GripPetId);
+        store.Update(s => s.GripPetId = "chomp-ball");
+        store.Reload();
+        Assert.Equal("chomp-ball", store.Current.GripPetId);
     }
 
     [Fact]

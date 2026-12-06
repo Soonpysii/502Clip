@@ -437,8 +437,6 @@
                                 CornerRadius="11"
                                 Margin="0,1,2,7"
                                 Cursor="Hand"
-                                ToolTip="{Binding TooltipSummary}"
-                                ToolTipService.InitialShowDelay="500"
                                 MouseLeftButtonUp="Card_MouseLeftButtonUp"
                                 MouseRightButtonUp="Card_MouseRightButtonUp">
                             <Grid Margin="11,9,10,9">

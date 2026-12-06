@@ -53,15 +53,6 @@ public static class ClipContextMenuBuilder
         allViewItem.Click += (_, _) => onSelectScope(ViewScopeMode.AllHistory);
         menu.Items.Add(allViewItem);
 
-        var shotViewItem = new MenuItem
-        {
-            Header = viewModel.ScopeMode == ViewScopeMode.ScreenshotHistory
-                ? AppLocalization.T("Str_MenuScreenshotsChecked")
-                : AppLocalization.T("Str_TabScreenshots")
-        };
-        shotViewItem.Click += (_, _) => onSelectScope(ViewScopeMode.ScreenshotHistory);
-        menu.Items.Add(shotViewItem);
-
         menu.Items.Add(new Separator());
 
         foreach (var app in viewModel.KnownApps)
@@ -203,38 +194,6 @@ public static class ClipContextMenuBuilder
         var manage = new MenuItem { Header = AppLocalization.T("Str_PetMenuManage") };
         manage.Click += (_, _) => onManagePets();
         menu.Items.Add(manage);
-
-        return menu;
-    }
-
-    public static ContextMenu BuildScreenshotChipMenu(
-        ScreenshotCacheItemViewModel vm,
-        Action<ScreenshotCacheItemViewModel> onEdit,
-        Action<ScreenshotCacheItemViewModel> onCopy,
-        Action<ScreenshotCacheItemViewModel> onToggleFavorite,
-        Action<ScreenshotCacheItemViewModel> onDelete,
-        Action<bool> onOpenStateChanged)
-    {
-        var menu = new ContextMenu();
-        menu.Opened += (_, _) => onOpenStateChanged(true);
-        menu.Closed += (_, _) => onOpenStateChanged(false);
-
-        var edit = new MenuItem { Header = AppLocalization.T("Str_ShotCacheReEdit") };
-        edit.Click += (_, _) => onEdit(vm);
-        menu.Items.Add(edit);
-
-        var copy = new MenuItem { Header = AppLocalization.T("Str_ShotCacheCopyImg") };
-        copy.Click += (_, _) => onCopy(vm);
-        menu.Items.Add(copy);
-
-        var fav = new MenuItem { Header = AppLocalization.T(vm.IsFavorite ? "Str_FavoriteRemove" : "Str_FavoriteAdd") };
-        fav.Click += (_, _) => onToggleFavorite(vm);
-        menu.Items.Add(fav);
-
-        menu.Items.Add(new Separator());
-        var del = new MenuItem { Header = AppLocalization.T("Str_ShotCacheDelete") };
-        del.Click += (_, _) => onDelete(vm);
-        menu.Items.Add(del);
 
         return menu;
     }

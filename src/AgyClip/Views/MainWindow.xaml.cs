@@ -77,10 +77,7 @@ public partial class MainWindow : Window
         };
 
         _hotkeys = new WindowHotkeyController();
-        _hotkeys.ShowOrToggleRequested += (_, _) => Dispatcher.BeginInvoke(ToggleShowOrExpand);
-        _hotkeys.QuickSaveRequested += (_, _) => Dispatcher.BeginInvoke(CaptureCurrentClipboardIntoActiveView);
         _hotkeys.ScreenshotRequested += (_, _) => Dispatcher.BeginInvoke(() => _ = StartScreenshotAsync());
-        _hotkeys.PinWindowRequested += (_, _) => Dispatcher.BeginInvoke(_windowPinController.ToggleCurrentForegroundWindow);
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _viewModel.HideToast(); };
@@ -141,8 +138,6 @@ public partial class MainWindow : Window
         HorizontalView.HideClicked += (_, _) => Hide();
         HorizontalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         HorizontalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
-        HorizontalView.ScreenshotCacheItemClicked += (_, vm) => _screenshotController.CopyCachedScreenshot(vm);
-        HorizontalView.ScreenshotCacheContextMenuRequested += (_, req) => ShowScreenshotChipMenu(req.Target, req.Item);
         HorizontalView.ResizeWidthDelta += (_, dx) => _layoutController.ResizeHorizontalWidth(dx);
         HorizontalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
 
@@ -156,8 +151,6 @@ public partial class MainWindow : Window
         VerticalView.HideClicked += (_, _) => Hide();
         VerticalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         VerticalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
-        VerticalView.ScreenshotCacheItemClicked += (_, vm) => _screenshotController.CopyCachedScreenshot(vm);
-        VerticalView.ScreenshotCacheContextMenuRequested += (_, req) => ShowScreenshotChipMenu(req.Target, req.Item);
         VerticalView.ResizeHeightDelta += (_, dy) => _layoutController.ResizeVerticalHeight(dy);
         VerticalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
     }
@@ -231,6 +224,8 @@ public partial class MainWindow : Window
         BeginAnimation(TopProperty, null);
 
         _viewModel.DisplayMode = newMode;
+        if (newMode != WindowDisplayMode.Standard && _viewModel.ScopeMode == ViewScopeMode.ScreenshotHistory)
+            _viewModel.ScopeMode = ViewScopeMode.CurrentApp;
         _settingsStore.Update(s => s.DisplayMode = newMode);
         _layoutController.ApplyDimensions(newMode);
         _layoutController.PositionForMode(newMode, _edgeDock.CurrentEdge);
@@ -295,22 +290,25 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
+    public void OpenGripPetManagerDialog()
+    {
+        _isDialogOpen = true;
+        try
+        {
+            var dlg = new GripPetManagerWindow(_gripPetCatalog, _settingsStore, _ => _viewModel.RefreshActiveGripPet());
+            dlg.ShowDialog();
+            if (dlg.Changed) _viewModel.RefreshActiveGripPet();
+        }
+        finally { _isDialogOpen = false; }
+    }
+
     private void ShowGripPetMenu(UIElement placementTarget)
     {
         var menu = ClipContextMenuBuilder.BuildGripPetMenu(
             _gripPetCatalog, Settings.GripPetId,
             onSelectPet: pet => { _viewModel.SelectGripPet(pet.Id); ShowToast(AppLocalization.F("Str_ToastPetSwitched", GripPetCatalogService.GetLocalizedName(pet))); },
-            onManagePets: OpenSettingsDialog,
+            onManagePets: OpenGripPetManagerDialog,
             onOpenStateChanged: open => _isContextMenuOpen = open);
-        menu.PlacementTarget = placementTarget; menu.IsOpen = true;
-    }
-
-    private void ShowScreenshotChipMenu(FrameworkElement placementTarget, ScreenshotCacheItemViewModel vm)
-    {
-        var menu = ClipContextMenuBuilder.BuildScreenshotChipMenu(
-            vm, _screenshotController.OpenCachedScreenshotForEdit, _screenshotController.CopyCachedScreenshot,
-            item => ShowToast(AppLocalization.T(_viewModel.ToggleScreenshotFavorite(item) ? "Str_ToastFavorited" : "Str_ToastUnfavorited")),
-            _screenshotController.DeleteCachedScreenshot, open => _isContextMenuOpen = open);
         menu.PlacementTarget = placementTarget; menu.IsOpen = true;
     }
 

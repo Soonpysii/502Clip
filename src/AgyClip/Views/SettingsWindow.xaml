@@ -116,10 +116,8 @@
                         </Grid>
 
                         <WrapPanel Margin="130,0,0,14">
-                            <Button Content="{DynamicResource Str_BtnImportPet}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="10,0" FontSize="11.5" Margin="0,0,6,6" Click="ImportPet_Click" />
-                            <Button Content="{DynamicResource Str_BtnOpenPetsDir}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="10,0" FontSize="11.5" Margin="0,0,6,6" Click="OpenPetsDir_Click" />
-                            <Button Content="{DynamicResource Str_BtnCopyPetSkill}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="10,0" FontSize="11.5" Margin="0,0,6,6" Click="ShowPetSkillGuide_Click" />
-                            <Button x:Name="DeleteCustomPetBtn" Content="{DynamicResource Str_BtnDeletePet}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="10,0" FontSize="11.5" Margin="0,0,0,6" Foreground="{StaticResource DangerBrush}" Visibility="Collapsed" Click="DeleteCustomPet_Click" />
+                            <Button Content="{DynamicResource Str_BtnManagePets}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="12,0" FontSize="11.5" Margin="0,0,6,6" Click="ManagePets_Click" />
+                            <Button Content="{DynamicResource Str_BtnOpenPetsDir}" Style="{StaticResource SecondaryButtonStyle}" Height="28" Padding="10,0" FontSize="11.5" Margin="0,0,0,6" Click="OpenPetsDir_Click" />
                         </WrapPanel>
 
                         <Border Height="1" Background="#EBEBF0" Margin="0,0,0,14" />
@@ -128,7 +126,7 @@
 
                         <CheckBox x:Name="StartupCheckBox" Content="{DynamicResource Str_OptStartup}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" />
 
-                        <Grid Margin="0,0,0,10">
+                        <Grid Margin="0,0,0,8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="130" />
                                 <ColumnDefinition Width="*" />
@@ -137,16 +135,20 @@
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
                                 <ComboBox x:Name="HotkeyModComboBox" Width="116" Height="30" Foreground="#1D1D1F" Margin="0,0,8,0">
                                     <ComboBoxItem Content="Alt" Tag="1" />
+                                    <ComboBoxItem Content="Ctrl" Tag="2" />
                                     <ComboBoxItem Content="Ctrl + Alt" Tag="3" />
                                     <ComboBoxItem Content="Ctrl + Shift" Tag="6" />
                                     <ComboBoxItem Content="Alt + Shift" Tag="5" />
                                 </ComboBox>
                                 <ComboBox x:Name="HotkeyKeyComboBox" Width="88" Height="30" Foreground="#1D1D1F">
-                                    <ComboBoxItem Content="V" Tag="86" />
-                                    <ComboBoxItem Content="C" Tag="67" />
-                                    <ComboBoxItem Content="X" Tag="88" />
+                                    <ComboBoxItem Content="A" Tag="65" />
                                     <ComboBoxItem Content="Q" Tag="81" />
-                                    <ComboBoxItem Content="Space" Tag="32" />
+                                    <ComboBoxItem Content="S" Tag="83" />
+                                    <ComboBoxItem Content="X" Tag="88" />
+                                    <ComboBoxItem Content="C" Tag="67" />
+                                    <ComboBoxItem Content="F1" Tag="112" />
+                                    <ComboBoxItem Content="F2" Tag="113" />
+                                    <ComboBoxItem Content="F4" Tag="115" />
                                 </ComboBox>
                             </StackPanel>
                         </Grid>

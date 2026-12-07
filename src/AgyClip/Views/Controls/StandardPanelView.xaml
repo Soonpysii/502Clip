@@ -553,10 +553,6 @@
                                     <Setter TargetName="EditBtn" Property="Visibility" Value="Visible" />
                                     <Setter TargetName="DelBtn" Property="Visibility" Value="Visible" />
                                 </Trigger>
-                                <DataTrigger Binding="{Binding JustCopied}" Value="True">
-                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
-                                    <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource SuccessBgBrush}" />
-                                </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>
                 </ListBox.ItemTemplate>

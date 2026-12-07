@@ -109,13 +109,6 @@
                                     <Setter TargetName="VChip" Property="Background" Value="{Binding ChipHoverBrush}" />
                                     <Setter TargetName="VChip" Property="BorderBrush" Value="{DynamicResource TextMutedBrush}" />
                                 </Trigger>
-                                <DataTrigger Binding="{Binding JustCopied}" Value="True">
-                                    <Setter TargetName="VChip" Property="Background" Value="{DynamicResource SuccessChipBgBrush}" />
-                                    <Setter TargetName="VChip" Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
-                                    <Setter TargetName="VChipText" Property="Text" Value="✓" />
-                                    <Setter TargetName="VChipText" Property="Foreground" Value="{DynamicResource SuccessChipInkBrush}" />
-                                    <Setter TargetName="VChipText" Property="FontWeight" Value="Bold" />
-                                </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>

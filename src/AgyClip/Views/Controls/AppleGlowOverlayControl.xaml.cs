@@ -105,6 +105,8 @@ public partial class AppleGlowOverlayControl : UserControl
 
         if (isFull)
             PlayFullSatisfactionGlow();
+        else if (kind == GripPetGlowKind.CopyFlash)
+            PlayCopySingleFlash();
         else
             PlayStepMicroPulse();
     }
@@ -114,6 +116,33 @@ public partial class AppleGlowOverlayControl : UserControl
         bool dark = AppThemeService.IsDark;
         AuraHost.Opacity = dark ? 0.78 : 0.62;
         RimBorder.Opacity = dark ? 0.94 : 0.84;
+    }
+
+    private void PlayCopySingleFlash()
+    {
+        int gen = ++_animationGeneration;
+        _isPlayingFullGlow = false;
+        GlowRoot.Visibility = Visibility.Visible;
+
+        double startAngle = _currentAngle % 360.0;
+        double endAngle = startAngle + 180.0;
+        _currentAngle = endAngle % 360.0;
+
+        var rotAnim = new DoubleAnimation(startAngle, endAngle, TimeSpan.FromMilliseconds(580))
+        {
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        };
+        _gradientRotate.BeginAnimation(RotateTransform.AngleProperty, rotAnim);
+
+        var opAnim = new DoubleAnimationUsingKeyFrames();
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.92, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(110)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(580)), new QuinticEase { EasingMode = EasingMode.EaseInOut }));
+        opAnim.Completed += (_, _) =>
+        {
+            if (gen == _animationGeneration)
+                GlowRoot.Visibility = Visibility.Collapsed;
+        };
+        GlowRoot.BeginAnimation(OpacityProperty, opAnim);
     }
 
     private void PlayStepMicroPulse()

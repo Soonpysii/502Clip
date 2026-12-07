@@ -15,7 +15,8 @@ public enum GripPetGlowKind
     FeedStep = 0,
     FeedSatisfied = 1,
     PetStep = 2,
-    PetSatisfied = 3
+    PetSatisfied = 3,
+    CopyFlash = 4
 }
 
 /// <summary>
@@ -73,6 +74,8 @@ public static class GripPetActivityBus
         if (glow.HasValue)
             GlowTriggered?.Invoke(glow.Value);
     }
+
+    public static void PulseCopyFlash() => GlowTriggered?.Invoke(GripPetGlowKind.CopyFlash);
 
     public static void SetDragging(bool isDragging)
     {

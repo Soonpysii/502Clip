@@ -340,12 +340,10 @@ public partial class MainWindow : Window
         var (ok, autoPasted) = await _clipboardCoordinator.WriteAndOptionallyPasteAsync(vm.Id, plainTextOnly, _hwnd);
         if (ok)
         {
-            vm.JustCopied = true;
+            Controls.GripPetActivityBus.PulseCopyFlash();
             ShowToast(autoPasted
                 ? AppLocalization.T(plainTextOnly ? "Str_ToastPastedPlain" : "Str_ToastPasted")
                 : AppLocalization.T(plainTextOnly ? "Str_ToastCopiedPlain" : "Str_ToastCopied"));
-            await Task.Delay(550);
-            vm.JustCopied = false;
         }
         else ShowToast(AppLocalization.T("Str_ToastClipboardBusy"));
     }

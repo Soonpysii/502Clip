@@ -4,10 +4,10 @@
         xmlns:controls="clr-namespace:AgyClip.Views.Controls"
         Title="{DynamicResource Str_PetMgrTitle}"
         Icon="pack://application:,,,/Resources/502Clip.ico"
-        Width="780"
-        Height="590"
-        MinWidth="720"
-        MinHeight="530"
+        Width="820"
+        Height="648"
+        MinWidth="760"
+        MinHeight="590"
         WindowStartupLocation="CenterScreen"
         Topmost="True"
         AllowDrop="True"
@@ -51,7 +51,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="14" />
-                <ColumnDefinition Width="268" />
+                <ColumnDefinition Width="298" />
             </Grid.ColumnDefinitions>
 
             <!-- Left Column: Live Animated Pet Gallery -->
@@ -131,71 +131,196 @@
 
                     <!-- 72x72 Live Stage Canvas -->
                     <Border Grid.Row="1"
-                            Height="118"
+                            Height="96"
                             Background="{DynamicResource BgStageBrush}"
                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                             BorderThickness="1"
                             CornerRadius="10"
-                            Margin="0,0,0,10">
+                            Margin="0,0,0,9">
                         <controls:GripPetControl x:Name="StagePreview"
-                                                 PetSize="72"
+                                                 PetSize="68"
                                                  IsHorizontalGrip="False"
                                                  AlwaysAnimate="True"
                                                  HorizontalAlignment="Center"
                                                  VerticalAlignment="Center" />
                     </Border>
 
-                    <!-- Selected Pet Name & Description -->
-                    <StackPanel Grid.Row="2" Margin="0,0,0,10">
-                        <TextBlock x:Name="StageNameText"
-                                   FontSize="14.5"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                   TextTrimming="CharacterEllipsis" />
+                    <!-- Selected Pet Name, Inline Custom Rename, Growth Level & App Icon Unlock -->
+                    <StackPanel Grid.Row="2" Margin="0,0,0,9">
+                        <DockPanel>
+                            <Border x:Name="StageLevelBadge"
+                                    DockPanel.Dock="Right"
+                                    VerticalAlignment="Center"
+                                    Background="{DynamicResource BrandOrangeSoftBrush}"
+                                    BorderBrush="{DynamicResource BrandOrangeBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="7"
+                                    Padding="7,1.5"
+                                    Margin="6,0,0,0">
+                                <TextBlock x:Name="StageLevelText"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource BrandOrangeBrush}" />
+                            </Border>
+                            <TextBlock x:Name="StageNameText"
+                                       FontSize="14.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+
                         <TextBlock x:Name="StageDescText"
-                                   FontSize="11.5"
+                                   FontSize="11"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    TextWrapping="Wrap"
-                                   LineHeight="17"
-                                   MaxHeight="36"
+                                   LineHeight="15.5"
+                                   MaxHeight="32"
                                    TextTrimming="CharacterEllipsis"
-                                   Margin="0,3,0,0" />
+                                   Margin="0,2,0,0" />
+
+                        <!-- Independent Pet Custom Nickname -->
+                        <Grid x:Name="RenamePanel" Margin="0,7,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0">
+                                <TextBox x:Name="CustomNameBox"
+                                         Style="{StaticResource AppleTextBoxStyle}"
+                                         Height="28"
+                                         MaxLength="24"
+                                         Padding="8,3"
+                                         FontSize="11.5"
+                                         KeyDown="CustomNameBox_KeyDown" />
+                                <TextBlock Text="{DynamicResource Str_PetMgrCustomNamePlaceholder}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           IsHitTestVisible="False"
+                                           VerticalAlignment="Center"
+                                           Margin="9,0,8,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Text, ElementName=CustomNameBox}" Value="">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                            <Button Grid.Column="2"
+                                    Content="{DynamicResource Str_PetMgrRenameSave}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    MinHeight="28"
+                                    Height="28"
+                                    Padding="10,0"
+                                    FontSize="11.5"
+                                    Click="SaveCustomName_Click" />
+                        </Grid>
+
+                        <!-- Independent Growth Progress & Stats -->
+                        <StackPanel x:Name="GrowthPanel" Margin="0,8,0,0">
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBlock x:Name="StageXpText"
+                                           DockPanel.Dock="Left"
+                                           FontSize="10.5"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <TextBlock x:Name="StageCountsText"
+                                           DockPanel.Dock="Right"
+                                           HorizontalAlignment="Right"
+                                           FontSize="10.5"
+                                           Foreground="{DynamicResource TextMutedBrush}" />
+                            </DockPanel>
+                            <Border x:Name="XpTrackBorder"
+                                    Height="6"
+                                    Background="{DynamicResource BgSecondaryBrush}"
+                                    CornerRadius="3"
+                                    ClipToBounds="True"
+                                    SizeChanged="XpTrackBorder_SizeChanged">
+                                <Border x:Name="XpFillBorder"
+                                        HorizontalAlignment="Left"
+                                        Width="0"
+                                        Background="{DynamicResource BrandOrangeGradientBrush}"
+                                        CornerRadius="3" />
+                            </Border>
+
+                            <!-- Lv.5 Unlocked App Icon Toggle -->
+                            <Button x:Name="AppIconActionBtn"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    MinHeight="28"
+                                    Height="28"
+                                    Padding="10,0"
+                                    FontSize="11"
+                                    Margin="0,7,0,0"
+                                    Click="AppIconAction_Click" />
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- 7-State Preview Switcher -->
                     <StackPanel Grid.Row="3">
                         <TextBlock Text="{DynamicResource Str_PetMgrStatePreviewLabel}"
-                                   FontSize="11.5"
+                                   FontSize="11"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="0,0,0,6" />
+                                   Margin="0,0,0,5" />
                         <UniformGrid Columns="4" Margin="0,0,0,4">
-                            <Button x:Name="StateBtnIdle" Content="{DynamicResource Str_PetStateIdle}" Height="26" Margin="0,0,4,0" Click="StatePreview_Click" Tag="idle" />
-                            <Button x:Name="StateBtnReact" Content="{DynamicResource Str_PetStateReact}" Height="26" Margin="0,0,4,0" Click="StatePreview_Click" Tag="react" />
-                            <Button x:Name="StateBtnDrag" Content="{DynamicResource Str_PetStateDrag}" Height="26" Margin="0,0,4,0" Click="StatePreview_Click" Tag="drag" />
-                            <Button x:Name="StateBtnSleep" Content="{DynamicResource Str_PetStateSleep}" Height="26" Margin="0" Click="StatePreview_Click" Tag="sleep" />
+                            <Button x:Name="StateBtnIdle" Content="{DynamicResource Str_PetStateIdle}" Height="25" Margin="0,0,4,0" Click="StatePreview_Click" Tag="idle" />
+                            <Button x:Name="StateBtnReact" Content="{DynamicResource Str_PetStateReact}" Height="25" Margin="0,0,4,0" Click="StatePreview_Click" Tag="react" />
+                            <Button x:Name="StateBtnDrag" Content="{DynamicResource Str_PetStateDrag}" Height="25" Margin="0,0,4,0" Click="StatePreview_Click" Tag="drag" />
+                            <Button x:Name="StateBtnSleep" Content="{DynamicResource Str_PetStateSleep}" Height="25" Margin="0" Click="StatePreview_Click" Tag="sleep" />
                         </UniformGrid>
-                        <UniformGrid Columns="3" Margin="0,0,0,6">
-                            <Button x:Name="StateBtnFeed" Content="{DynamicResource Str_PetStateFeed}" Height="26" Margin="0,0,4,0" Click="StatePreview_Click" Tag="feed" />
-                            <Button x:Name="StateBtnPet" Content="{DynamicResource Str_PetStatePet}" Height="26" Margin="0,0,4,0" Click="StatePreview_Click" Tag="pet" />
-                            <Button x:Name="StateBtnHungry" Content="{DynamicResource Str_PetStateHungry}" Height="26" Margin="0" Click="StatePreview_Click" Tag="hungry" />
+                        <UniformGrid Columns="3" Margin="0,0,0,5">
+                            <Button x:Name="StateBtnFeed" Content="{DynamicResource Str_PetStateFeed}" Height="25" Margin="0,0,4,0" Click="StatePreview_Click" Tag="feed" />
+                            <Button x:Name="StateBtnPet" Content="{DynamicResource Str_PetStatePet}" Height="25" Margin="0,0,4,0" Click="StatePreview_Click" Tag="pet" />
+                            <Button x:Name="StateBtnHungry" Content="{DynamicResource Str_PetStateHungry}" Height="25" Margin="0" Click="StatePreview_Click" Tag="hungry" />
                         </UniformGrid>
                         <TextBlock x:Name="StageStateHintText"
-                                   FontSize="11"
+                                   FontSize="10.5"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    TextWrapping="Wrap"
-                                   LineHeight="16" />
+                                   LineHeight="15" />
                     </StackPanel>
+
+                    <!-- Interaction & Growth Guide (moved cleanly here from hover tooltip) -->
+                    <Border Grid.Row="4"
+                            VerticalAlignment="Bottom"
+                            Background="{DynamicResource BgStageBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="9,7"
+                            Margin="0,8,0,0">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource Str_GripPetGuideText}"
+                                       FontSize="10.5"
+                                       FontWeight="Medium"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       LineHeight="15" />
+                            <TextBlock Text="{DynamicResource Str_PetMgrGrowthRuleHint}"
+                                       FontSize="10"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       TextWrapping="Wrap"
+                                       LineHeight="14.5"
+                                       Margin="0,3,0,0" />
+                        </StackPanel>
+                    </Border>
 
                     <!-- Custom Pet Per-State Image Binding -->
                     <Button x:Name="BindStateImageBtn"
                             Grid.Row="5"
                             Content="{DynamicResource Str_BtnBindStateImage}"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            Height="32"
+                            MinHeight="28"
+                            Height="28"
                             Padding="10,0"
-                            FontSize="11.5"
-                            Margin="0,8,0,0"
+                            FontSize="11"
+                            Margin="0,7,0,0"
                             Visibility="Collapsed"
                             Click="BindStateImage_Click" />
                 </Grid>

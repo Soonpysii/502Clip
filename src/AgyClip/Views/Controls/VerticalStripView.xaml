@@ -17,7 +17,6 @@
             <Border Width="88" Height="28"
                     CornerRadius="7"
                     Margin="0,0,0,5"
-                    ToolTip="{DynamicResource Str_GripPetTooltip}"
                     MouseRightButtonUp="GripPet_MouseRightButtonUp">
                 <Border.Style>
                     <Style TargetType="Border">
@@ -29,7 +28,7 @@
                         </Style.Triggers>
                     </Style>
                 </Border.Style>
-                <controls:GripPetControl Pet="{Binding ActiveGripPet}" IsHorizontalGrip="True" PetSize="26" />
+                <controls:GripPetControl Pet="{Binding ActiveGripPet}" PetLevel="{Binding ActiveGripPetLevel}" IsHorizontalGrip="True" PetSize="26" />
             </Border>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,5">
@@ -42,17 +41,15 @@
                 </Button>
 
                 <Button Width="24" Height="24"
-                        Margin="0,0,4,0"
-                        Padding="0"
-                        Style="{StaticResource PrimaryButtonStyle}"
-                        MinHeight="24"
+                        Margin="0,0,3,0"
+                        Style="{StaticResource IconButtonStyle}"
                         ToolTip="{DynamicResource Str_SaveClipTooltip}"
                         Click="Capture_Click">
                     <Path Data="{StaticResource IconPlusGeo}"
-                          Width="10.5" Height="10.5"
+                          Width="11.5" Height="11.5"
                           Stretch="Uniform"
-                          Stroke="#FFFFFF"
-                          StrokeThickness="2"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.7"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round" />
                 </Button>

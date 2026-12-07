@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Services;
+using AgyClip.Views.Controllers;
 
 namespace AgyClip.Views;
 
@@ -22,6 +23,7 @@ public partial class SnippetEditorWindow : Window
     {
         InitializeComponent();
         ThemeBridge.ApplyTitleBar(this);
+        AppIconCoordinator.ApplyCurrentToWindow(this);
 
         CurrentAppScopeItem.Content = AppLocalization.F("Str_EditorScopeAppPinned", currentAppDisplayName);
 

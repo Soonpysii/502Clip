@@ -159,35 +159,74 @@ public static class ClipContextMenuBuilder
 
     public static ContextMenu BuildGripPetMenu(
         IGripPetCatalogService catalog,
+        IGripPetGrowthService growth,
         string activePetId,
-        Action<GripPetDefinition> onSelectPet,
+        string? appIconPetId,
+        Action<string?> onToggleAppIcon,
         Action onManagePets,
         Action<bool> onOpenStateChanged)
     {
         catalog.ReloadCustomPets();
+        growth.ApplyDecayIfNeeded(activePetId);
+
         var menu = new ContextMenu();
         menu.Opened += (_, _) => onOpenStateChanged(true);
         menu.Closed += (_, _) => onOpenStateChanged(false);
 
-        var titleItem = new MenuItem
-        {
-            Header = AppLocalization.T("Str_PetMenuSwitch"),
-            IsEnabled = false
-        };
-        menu.Items.Add(titleItem);
-        menu.Items.Add(new Separator());
+        var activePet = catalog.GetActivePet(activePetId);
+        var activeSnap = growth.GetSnapshot(activePet);
 
-        foreach (var pet in catalog.GetAllPets())
+        if (activeSnap.IsSupported)
         {
-            var captured = pet;
-            bool isSelected = string.Equals(pet.Id, activePetId, StringComparison.OrdinalIgnoreCase);
-            var name = GripPetCatalogService.GetLocalizedName(pet);
-            var item = new MenuItem
+            string xpLabel = activeSnap.Level >= GripPetGrowthConstants.MaxLevel
+                ? "MAX"
+                : $"{Math.Floor(activeSnap.CurrentLevelXp):0}/{Math.Ceiling(activeSnap.NextLevelXp):0} XP";
+
+            menu.Items.Add(new MenuItem
             {
-                Header = isSelected ? $"✓ {name}" : $"   {name}"
-            };
-            item.Click += (_, _) => onSelectPet(captured);
-            menu.Items.Add(item);
+                Header = $"{activeSnap.DisplayName} · Lv.{activeSnap.Level} ({xpLabel})",
+                IsEnabled = false,
+                FontWeight = FontWeights.SemiBold
+            });
+
+            bool isCurrentAppIcon = !string.IsNullOrWhiteSpace(appIconPetId) &&
+                                    string.Equals(appIconPetId, activePet.Id, StringComparison.OrdinalIgnoreCase);
+
+            if (isCurrentAppIcon)
+            {
+                var restoreIconItem = new MenuItem { Header = AppLocalization.T("Str_PetMenuAppIconActive") };
+                restoreIconItem.Click += (_, _) => onToggleAppIcon(null);
+                menu.Items.Add(restoreIconItem);
+            }
+            else if (activeSnap.IsAppIconUnlocked)
+            {
+                var setIconItem = new MenuItem { Header = AppLocalization.T("Str_PetMenuUseAsAppIcon") };
+                setIconItem.Click += (_, _) => onToggleAppIcon(activePet.Id);
+                menu.Items.Add(setIconItem);
+            }
+            else
+            {
+                menu.Items.Add(new MenuItem
+                {
+                    Header = AppLocalization.F("Str_PetMenuAppIconLockedFmt", GripPetGrowthConstants.AppIconUnlockLevel),
+                    IsEnabled = false
+                });
+            }
+        }
+        else
+        {
+            menu.Items.Add(new MenuItem
+            {
+                Header = GripPetCatalogService.GetLocalizedName(activePet),
+                IsEnabled = false,
+                FontWeight = FontWeights.SemiBold
+            });
+            if (!string.IsNullOrWhiteSpace(appIconPetId))
+            {
+                var restoreIconItem = new MenuItem { Header = AppLocalization.T("Str_PetMenuRestoreAppIcon") };
+                restoreIconItem.Click += (_, _) => onToggleAppIcon(null);
+                menu.Items.Add(restoreIconItem);
+            }
         }
 
         menu.Items.Add(new Separator());

@@ -6,6 +6,7 @@ using AgyClip.Native;
 using AgyClip.Services;
 using AgyClip.Storage;
 using AgyClip.ViewModels;
+using AgyClip.Views.Controllers;
 using AgyClip.Views.Controls;
 using Xunit;
 
@@ -98,7 +99,7 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         var catalog = new GripPetCatalogService(petsDir);
         var pets = catalog.GetAllPets();
 
-        Assert.True(pets.Count >= 11);
+        Assert.True(pets.Count >= 12);
         Assert.Contains(pets, p => p.Id == "dots");
         Assert.Contains(pets, p => p.Id == "elec-mouse");
         Assert.Contains(pets, p => p.Id == "chomp-ball");
@@ -110,6 +111,7 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.Contains(pets, p => p.Id == "pixel-luigi");
         Assert.Contains(pets, p => p.Id == "iron-hero");
         Assert.Contains(pets, p => p.Id == "princess-zelda");
+        Assert.Contains(pets, p => p.Id == "wooden-fish");
 
         // Reference .502pet assets and guide must be seeded automatically so pets/ is never empty
         Assert.True(File.Exists(Path.Combine(petsDir, "elec-mouse.502pet")));
@@ -117,8 +119,9 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.True(File.Exists(Path.Combine(petsDir, "pixel-luigi.502pet")));
         Assert.True(File.Exists(Path.Combine(petsDir, "iron-hero.502pet")));
         Assert.True(File.Exists(Path.Combine(petsDir, "princess-zelda.502pet")));
+        Assert.True(File.Exists(Path.Combine(petsDir, "wooden-fish.502pet")));
         Assert.True(File.Exists(Path.Combine(petsDir, "README-制作指南.txt")));
-        Assert.Equal(11, pets.Count); // Seeded reference copies must not duplicate built-ins
+        Assert.Equal(12, pets.Count); // Seeded reference copies must not duplicate built-ins
 
         foreach (var pet in pets.Where(p => p.Mode == "pixel"))
         {
@@ -409,5 +412,109 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.Equal(GripPetGlowKind.PetStep, GripPetActivityBus.RecordPetProgress(p + 510));
         Assert.Equal(GripPetGlowKind.PetSatisfied, GripPetActivityBus.RecordPetProgress(p + 640));
         Assert.Equal(GripPetGlowKind.PetStep, GripPetActivityBus.RecordPetProgress(p + 780));
+    }
+
+    [Fact]
+    public void GripPetGrowth_CurveWeightsIsolationDecayAndAppIconUnlockWorkCorrectly()
+    {
+        // 1. Curve is strictly fast-early, slow-late
+        double lv1 = GripPetGrowthService.XpRequiredForLevelUp(1);
+        double lv2 = GripPetGrowthService.XpRequiredForLevelUp(2);
+        double lv5 = GripPetGrowthService.XpRequiredForLevelUp(5);
+        double lv10 = GripPetGrowthService.XpRequiredForLevelUp(10);
+        double lv20 = GripPetGrowthService.XpRequiredForLevelUp(20);
+        Assert.Equal(20.0, lv1);
+        Assert.True(lv1 < lv2 && lv2 < lv5 && lv5 < lv10 && lv10 < lv20);
+        Assert.True((lv20 - lv10) > (lv10 - lv1));
+
+        var petsDir = Path.Combine(_tempDir, "growth_pets");
+        var catalog = new GripPetCatalogService(petsDir);
+        var mouse = catalog.GetActivePet("elec-mouse");
+        var cat = catalog.GetActivePet("pixel-cat");
+        var dots = catalog.GetActivePet("dots");
+
+        var growth = new GripPetGrowthService(petsDir);
+        Assert.False(growth.GetSnapshot(dots).IsSupported);
+
+        // 2. Weighted XP: FeatureUse (+10, 2s debounce) > Feed (+3 / +4 bonus) > Pet (+1.5 / +3 bonus)
+        long t = 10_000_000;
+        var s1 = growth.RecordFeatureUse(mouse, t);
+        Assert.Equal(10.0, s1.TotalXp, 3);
+        Assert.Equal(1, s1.FeatureUseCount);
+
+        // Within 2s debounce -> ignored
+        var s1Debounced = growth.RecordFeatureUse(mouse, t + 800);
+        Assert.Equal(10.0, s1Debounced.TotalXp, 3);
+        Assert.Equal(1, s1Debounced.FeatureUseCount);
+
+        // Feed + Pet add smaller weights
+        var s2 = growth.RecordFeed(mouse, satisfiedBonus: false, t + 3_000);
+        Assert.Equal(13.0, s2.TotalXp, 3);
+        var s3 = growth.RecordPet(mouse, satisfiedBonus: false, t + 4_000);
+        Assert.Equal(14.5, s3.TotalXp, 3);
+        var s4 = growth.RecordFeed(mouse, satisfiedBonus: true, t + 5_000); // +7 -> 21.5 -> Lv.2!
+        Assert.Equal(21.5, s4.TotalXp, 3);
+        Assert.Equal(2, s4.Level);
+        Assert.False(s4.IsAppIconUnlocked);
+
+        // 3. Per-pet independence & custom nickname persistence
+        growth.SetCustomName(mouse.Id, "皮卡小将");
+        growth.SetCustomName(cat.Id, "橘座");
+        Assert.Equal("皮卡小将", growth.GetDisplayName(mouse));
+        Assert.Equal("橘座", growth.GetDisplayName(cat));
+        Assert.Equal(1, growth.GetSnapshot(cat).Level);
+        Assert.Equal(0.0, growth.GetSnapshot(cat).TotalXp, 3);
+
+        // 4. Reach Lv.5 unlocks App Icon permanently (even after mild decay)
+        bool unlockedEventFired = false;
+        growth.PetLevelUp += (_, args) =>
+        {
+            if (args.PetId == mouse.Id && args.JustUnlockedAppIcon)
+                unlockedEventFired = true;
+        };
+
+        long curT = t + 10_000;
+        for (int i = 0; i < 25; i++)
+        {
+            curT += 3_000;
+            growth.RecordFeatureUse(mouse, curT);
+        }
+
+        var lv5Snap = growth.GetSnapshot(mouse);
+        Assert.True(lv5Snap.Level >= GripPetGrowthConstants.AppIconUnlockLevel);
+        Assert.True(lv5Snap.IsAppIconUnlocked);
+        Assert.True(unlockedEventFired);
+
+        // 5. Gentle decay: 0 decay inside 24h grace, -0.5 XP/h after 24h, floor at Lv.1 (0 XP), benched pet unaffected
+        double xpBefore = lv5Snap.TotalXp;
+        growth.ApplyDecayIfNeeded(mouse.Id, curT + 23L * 3600L * 1000L);
+        Assert.Equal(xpBefore, growth.GetSnapshot(mouse).TotalXp, 3);
+
+        // 44h idle -> 20h past 24h grace -> -10 XP
+        growth.ApplyDecayIfNeeded(mouse.Id, curT + 44L * 3600L * 1000L);
+        Assert.Equal(xpBefore - 10.0, growth.GetSnapshot(mouse).TotalXp, 2);
+        Assert.True(growth.IsAppIconUnlocked(mouse.Id)); // Milestone stays unlocked
+
+        // Give cat small XP and decay 500h -> capped and floored at 0 XP / Lv.1
+        growth.RecordFeed(cat, satisfiedBonus: false, curT);
+        growth.ApplyDecayIfNeeded(cat.Id, curT + 500L * 3600L * 1000L);
+        Assert.Equal(0.0, growth.GetSnapshot(cat).TotalXp, 3);
+        Assert.Equal(1, growth.GetSnapshot(cat).Level);
+
+        // 6. Persistence across restart
+        growth.Flush();
+        var reloaded = new GripPetGrowthService(petsDir);
+        Assert.Equal("皮卡小将", reloaded.GetDisplayName(mouse));
+        Assert.Equal("橘座", reloaded.GetDisplayName(cat));
+        Assert.Equal(xpBefore - 10.0, reloaded.GetSnapshot(mouse).TotalXp, 2);
+        Assert.True(reloaded.IsAppIconUnlocked(mouse.Id));
+
+        // 7. True-alpha 32x32 tray icon synthesis from rendered pet sprite succeeds cleanly
+        var frames = GripPetRenderer.RenderFrames(mouse);
+        Assert.NotEmpty(frames);
+        using var trayIcon = AppIconCoordinator.CreateTrayIconFromBitmapSource(frames[0].Image, isPixelArt: true);
+        Assert.NotNull(trayIcon);
+        Assert.Equal(32, trayIcon!.Width);
+        Assert.Equal(32, trayIcon.Height);
     }
 }

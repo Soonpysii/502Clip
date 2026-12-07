@@ -13,7 +13,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private readonly IAppSettingsStore _settingsStore;
     private readonly IScreenshotCacheService? _screenshotCache;
     private readonly IGripPetCatalogService? _gripPetCatalog;
+    private readonly IGripPetGrowthService? _gripPetGrowth;
     private GripPetDefinition _activeGripPet = new();
+    private int _activeGripPetLevel;
 
     private ViewScopeMode _scopeMode = ViewScopeMode.CurrentApp;
     private WindowDisplayMode _displayMode = WindowDisplayMode.Standard;
@@ -363,16 +365,31 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool HasCustomGripPet => !string.Equals(_activeGripPet.Mode, "dots", StringComparison.OrdinalIgnoreCase);
 
+    public int ActiveGripPetLevel
+    {
+        get => _activeGripPetLevel;
+        private set
+        {
+            if (_activeGripPetLevel != value)
+            {
+                _activeGripPetLevel = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
     public MainViewModel(
         IClipLibraryService library,
         IAppSettingsStore settingsStore,
         IScreenshotCacheService? screenshotCache = null,
-        IGripPetCatalogService? gripPetCatalog = null)
+        IGripPetCatalogService? gripPetCatalog = null,
+        IGripPetGrowthService? gripPetGrowth = null)
     {
         _library = library;
         _settingsStore = settingsStore;
         _screenshotCache = screenshotCache;
         _gripPetCatalog = gripPetCatalog;
+        _gripPetGrowth = gripPetGrowth;
         var settings = settingsStore.Current;
         _displayMode = settings.DisplayMode;
         _isAutoFollowEnabled = settings.AutoFollowForegroundApp;
@@ -381,6 +398,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _isLockedExpanded = !settings.AutoHideWhenDocked;
         _activeAppDisplayName = AppLocalization.T("Str_GlobalScope");
         _activeGripPet = gripPetCatalog?.GetActivePet(settings.GripPetId) ?? new GripPetDefinition();
+        RefreshActiveGripPetLevel();
         AppThemeService.ThemeChanged += (_, _) =>
         {
             var disp = System.Windows.Application.Current?.Dispatcher;
@@ -393,11 +411,23 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         if (_gripPetCatalog is null) return;
         ActiveGripPet = _gripPetCatalog.GetActivePet(_settingsStore.Current.GripPetId);
+        RefreshActiveGripPetLevel();
+    }
+
+    public void RefreshActiveGripPetLevel()
+    {
+        if (_gripPetGrowth is null || !GripPetGrowthService.IsGrowthSupported(_activeGripPet))
+        {
+            ActiveGripPetLevel = 0;
+            return;
+        }
+        ActiveGripPetLevel = _gripPetGrowth.GetSnapshot(_activeGripPet).Level;
     }
 
     public void SelectGripPet(string petId)
     {
         _settingsStore.Update(s => s.GripPetId = petId);
+        _gripPetGrowth?.ApplyDecayIfNeeded(petId);
         RefreshActiveGripPet();
     }
 

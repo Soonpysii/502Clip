@@ -22,9 +22,12 @@ public partial class MainWindow : Window
     private readonly IAppSettingsStore _settingsStore;
     private readonly IScreenshotCacheService _screenshotCache;
     private readonly IGripPetCatalogService _gripPetCatalog;
+    private readonly IGripPetGrowthService _gripPetGrowth;
+    private readonly AppIconCoordinator _appIconCoordinator;
     private readonly ForegroundTrackerService _foregroundTracker;
     private readonly ClipboardCoordinatorService _clipboardCoordinator;
     private readonly MainViewModel _viewModel;
+    private readonly GripPetGrowthCoordinator _petGrowthCoordinator;
 
     private readonly WindowDragController _dragController;
     private readonly WindowLayoutController _layoutController;
@@ -45,12 +48,14 @@ public partial class MainWindow : Window
 
     public MainWindow(
         IClipLibraryService library, IAppSettingsStore settingsStore, ForegroundTrackerService foregroundTracker,
-        ClipboardCoordinatorService clipboardCoordinator, WindowPinService windowPinService, IScreenshotCacheService screenshotCache, IGripPetCatalogService gripPetCatalog)
+        ClipboardCoordinatorService clipboardCoordinator, WindowPinService windowPinService, IScreenshotCacheService screenshotCache,
+        IGripPetCatalogService gripPetCatalog, IGripPetGrowthService gripPetGrowth, AppIconCoordinator appIconCoordinator)
     {
         InitializeComponent();
-        _library = library; _settingsStore = settingsStore; _screenshotCache = screenshotCache; _gripPetCatalog = gripPetCatalog;
+        _library = library; _settingsStore = settingsStore; _screenshotCache = screenshotCache;
+        _gripPetCatalog = gripPetCatalog; _gripPetGrowth = gripPetGrowth; _appIconCoordinator = appIconCoordinator;
         _foregroundTracker = foregroundTracker; _clipboardCoordinator = clipboardCoordinator;
-        _viewModel = new MainViewModel(library, settingsStore, screenshotCache, gripPetCatalog);
+        _viewModel = new MainViewModel(library, settingsStore, screenshotCache, gripPetCatalog, gripPetGrowth);
         DataContext = _viewModel;
         Opacity = 1.0;
 
@@ -81,6 +86,7 @@ public partial class MainWindow : Window
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _viewModel.HideToast(); };
+        _petGrowthCoordinator = new GripPetGrowthCoordinator(_gripPetCatalog, _gripPetGrowth, _settingsStore, _viewModel, Dispatcher, ShowSoftToast);
 
         WireChildViews();
 
@@ -272,7 +278,7 @@ public partial class MainWindow : Window
     public void OpenSettingsDialog()
     {
         _isDialogOpen = true;
-        try { var dlg = new SettingsWindow(_library, _settingsStore, _screenshotCache, _gripPetCatalog); if (dlg.ShowDialog() == true || dlg.DataWasModified) ApplyUpdatedSettings(); }
+        try { var dlg = new SettingsWindow(_library, _settingsStore, _screenshotCache, _gripPetCatalog, _gripPetGrowth, _appIconCoordinator); if (dlg.ShowDialog() == true || dlg.DataWasModified) ApplyUpdatedSettings(); }
         finally { _isDialogOpen = false; }
     }
 
@@ -296,7 +302,7 @@ public partial class MainWindow : Window
         _isDialogOpen = true;
         try
         {
-            var dlg = new GripPetManagerWindow(_gripPetCatalog, _settingsStore, _ => _viewModel.RefreshActiveGripPet());
+            var dlg = new GripPetManagerWindow(_gripPetCatalog, _settingsStore, _gripPetGrowth, _appIconCoordinator, _ => _viewModel.RefreshActiveGripPet());
             dlg.ShowDialog();
             if (dlg.Changed) _viewModel.RefreshActiveGripPet();
         }
@@ -306,8 +312,8 @@ public partial class MainWindow : Window
     private void ShowGripPetMenu(UIElement placementTarget)
     {
         var menu = ClipContextMenuBuilder.BuildGripPetMenu(
-            _gripPetCatalog, Settings.GripPetId,
-            onSelectPet: pet => { _viewModel.SelectGripPet(pet.Id); ShowToast(AppLocalization.F("Str_ToastPetSwitched", GripPetCatalogService.GetLocalizedName(pet))); },
+            _gripPetCatalog, _gripPetGrowth, Settings.GripPetId, Settings.AppIconPetId,
+            onToggleAppIcon: petId => { if (_appIconCoordinator.TrySetAppIconPet(petId, out var msg) && !string.IsNullOrEmpty(msg)) ShowSoftToast(msg!); },
             onManagePets: OpenGripPetManagerDialog,
             onOpenStateChanged: open => _isContextMenuOpen = open);
         menu.PlacementTarget = placementTarget; menu.IsOpen = true;
@@ -419,12 +425,13 @@ public partial class MainWindow : Window
         else if (!focused) { _isSearchFocused = false; Win32WindowStyles.ApplyFloatingToolWindowStyles(_hwnd, noActivate: true); }
     }
 
-    private void ShowToast(string message) { Controls.GripPetActivityBus.PulseReact(); _viewModel.ShowToast(message); _toastTimer.Stop(); _toastTimer.Start(); }
+    private void ShowToast(string message) { Controls.GripPetActivityBus.PulseReact(); ShowSoftToast(message); }
+    private void ShowSoftToast(string message) { _viewModel.ShowToast(message); _toastTimer.Stop(); _toastTimer.Start(); }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (!_allowRealClose) { e.Cancel = true; Hide(); return; }
-        _toastTimer.Stop(); _edgeDock.Dispose(); _hotkeys.Dispose(); _windowPinController.Dispose();
+        _toastTimer.Stop(); _petGrowthCoordinator.Dispose(); _edgeDock.Dispose(); _hotkeys.Dispose(); _windowPinController.Dispose();
         _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
         _clipboardCoordinator.Stop(); _hwndSource?.RemoveHook(WndProc);
     }

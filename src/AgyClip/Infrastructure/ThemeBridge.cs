@@ -123,6 +123,9 @@ public static class ThemeBridge
         d["CaretBrush"] = Brush(0x1D, 0x1D, 0x1F);
         d["SelectionBgBrush"] = Brush(0xD1, 0xD1, 0xD6);
         d["DropOverlayBgBrush"] = Brush(0xF0, 0xFF, 0xF3, 0xEB);
+        d["PetLevelPillBgBrush"] = Brush(0xD8, 0xFF, 0xFF, 0xFF);
+        d["PetLevelPillBorderBrush"] = Brush(0x28, 0x00, 0x00, 0x00);
+        d["PetLevelPillFgBrush"] = Brush(0xB8, 0x3A, 0x3A, 0x3C);
 
         d["ShellSurfaceBrush"] = Linear(
             (MediaColor.FromRgb(0xFD, 0xFD, 0xFE), 0.0),
@@ -178,6 +181,9 @@ public static class ThemeBridge
         d["CaretBrush"] = Brush(0xF2, 0xF2, 0xF7);
         d["SelectionBgBrush"] = Brush(0x48, 0x48, 0x58);
         d["DropOverlayBgBrush"] = Brush(0xEB, 0x2B, 0x1D, 0x14);
+        d["PetLevelPillBgBrush"] = Brush(0xD2, 0x1E, 0x1E, 0x24);
+        d["PetLevelPillBorderBrush"] = Brush(0x2A, 0xFF, 0xFF, 0xFF);
+        d["PetLevelPillFgBrush"] = Brush(0xC2, 0xE5, 0xE5, 0xEA);
 
         d["ShellSurfaceBrush"] = Linear(
             (MediaColor.FromRgb(0x22, 0x22, 0x28), 0.0),

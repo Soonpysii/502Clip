@@ -32,6 +32,7 @@ public sealed class AppSettings
     public bool EnableScreenshotCache { get; set; } = true;
     public int ScreenshotCacheMaxMb { get; set; } = 100;
     public string GripPetId { get; set; } = "elec-mouse";
+    public string? AppIconPetId { get; set; }
     public bool RunAtStartup { get; set; }
     public uint HotkeyModifiers { get; set; } = 0x0001; // MOD_ALT
     public uint HotkeyVirtualKey { get; set; } = 0x56;  // 'V'

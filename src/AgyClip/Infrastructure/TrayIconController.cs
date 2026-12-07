@@ -13,7 +13,8 @@ namespace AgyClip.Infrastructure;
 public sealed class TrayIconController : IDisposable
 {
     private readonly Forms.NotifyIcon _notifyIcon;
-    private readonly Icon _trayIcon;
+    private readonly Icon _defaultTrayIcon;
+    private Icon? _customTrayIcon;
 
     private readonly Forms.ToolStripMenuItem _toggleItem;
     private readonly Forms.ToolStripMenuItem _saveNowItem;
@@ -44,7 +45,7 @@ public sealed class TrayIconController : IDisposable
         Action onOpenSettings,
         Action onExit)
     {
-        _trayIcon = LoadAppIcon();
+        _defaultTrayIcon = LoadAppIcon();
         var menu = new Forms.ContextMenuStrip();
 
         _toggleItem = new Forms.ToolStripMenuItem { ShortcutKeyDisplayString = "Alt+V" };
@@ -116,7 +117,7 @@ public sealed class TrayIconController : IDisposable
 
         _notifyIcon = new Forms.NotifyIcon
         {
-            Icon = _trayIcon,
+            Icon = _defaultTrayIcon,
             Text = "502Clip",
             Visible = true,
             ContextMenuStrip = menu
@@ -149,6 +150,22 @@ public sealed class TrayIconController : IDisposable
 
     public void SyncAutoCaptureChecked(bool enabled) => _autoCaptureItem.Checked = enabled;
     public void SyncAutoPasteChecked(bool enabled) => _autoPasteItem.Checked = enabled;
+
+    public void SetCustomIcon(Icon? customIcon, string? tooltipSuffix = null)
+    {
+        var previous = _customTrayIcon;
+        _customTrayIcon = customIcon;
+        _notifyIcon.Icon = customIcon ?? _defaultTrayIcon;
+
+        var tip = string.IsNullOrWhiteSpace(tooltipSuffix)
+            ? "502Clip"
+            : $"502Clip · {tooltipSuffix!.Trim()}";
+        if (tip.Length > 63)
+            tip = tip.Substring(0, 62) + "…";
+        _notifyIcon.Text = tip;
+
+        previous?.Dispose();
+    }
 
     private static Icon LoadAppIcon()
     {
@@ -183,6 +200,7 @@ public sealed class TrayIconController : IDisposable
         AppLocalization.LanguageChanged -= OnLanguageChanged;
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
-        _trayIcon.Dispose();
+        _customTrayIcon?.Dispose();
+        _defaultTrayIcon.Dispose();
     }
 }

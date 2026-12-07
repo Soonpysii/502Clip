@@ -10,6 +10,7 @@ using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
+using AgyClip.Views.Controllers;
 using AgyClip.Views.Controls;
 using Brushes = System.Windows.Media.Brushes;
 using Color = System.Windows.Media.Color;
@@ -40,11 +41,14 @@ public partial class GripPetManagerWindow : Window
 
     private readonly IGripPetCatalogService _catalog;
     private readonly IAppSettingsStore _settingsStore;
+    private readonly IGripPetGrowthService? _growth;
+    private readonly AppIconCoordinator? _appIconCoordinator;
     private readonly Action<string>? _onPetSelected;
     private readonly DispatcherTimer _toastTimer;
     private readonly DispatcherTimer _copyBtnResetTimer;
 
     private GripPetDefinition? _activePet;
+    private GripPetGrowthSnapshot? _activeSnapshot;
     private GripPetState _selectedPreviewState = GripPetState.Idle;
 
     private static SolidColorBrush ResolveThemeBrush(string key, SolidColorBrush fallback) =>
@@ -65,12 +69,17 @@ public partial class GripPetManagerWindow : Window
     public GripPetManagerWindow(
         IGripPetCatalogService catalog,
         IAppSettingsStore settingsStore,
+        IGripPetGrowthService? growth = null,
+        AppIconCoordinator? appIconCoordinator = null,
         Action<string>? onPetSelected = null)
     {
         InitializeComponent();
         ThemeBridge.ApplyTitleBar(this);
+        AppIconCoordinator.ApplyCurrentToWindow(this);
         _catalog = catalog;
         _settingsStore = settingsStore;
+        _growth = growth;
+        _appIconCoordinator = appIconCoordinator;
         _onPetSelected = onPetSelected;
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.2) };
@@ -121,10 +130,33 @@ public partial class GripPetManagerWindow : Window
 
         StagePreview.Pet = pet;
         StagePreview.PreviewState = _selectedPreviewState;
-        StageNameText.Text = GripPetCatalogService.GetLocalizedName(pet);
+        _activeSnapshot = _growth?.GetSnapshot(pet);
+        bool supportsGrowth = _activeSnapshot is { IsSupported: true };
+
+        StageNameText.Text = supportsGrowth ? _activeSnapshot!.DisplayName : GripPetCatalogService.GetLocalizedName(pet);
         StageDescText.Text = string.IsNullOrWhiteSpace(pet.Description)
             ? AppLocalization.T("Str_PetMgrNoDesc")
             : pet.Description;
+
+        StageLevelBadge.Visibility = supportsGrowth ? Visibility.Visible : Visibility.Collapsed;
+        RenamePanel.Visibility = supportsGrowth ? Visibility.Visible : Visibility.Collapsed;
+        GrowthPanel.Visibility = supportsGrowth ? Visibility.Visible : Visibility.Collapsed;
+
+        if (supportsGrowth && _activeSnapshot is not null)
+        {
+            StageLevelText.Text = $"Lv.{_activeSnapshot.Level}";
+            CustomNameBox.Text = _activeSnapshot.CustomName;
+            StageXpText.Text = _activeSnapshot.Level >= GripPetGrowthConstants.MaxLevel
+                ? "MAX"
+                : $"{Math.Floor(_activeSnapshot.CurrentLevelXp):0} / {Math.Ceiling(_activeSnapshot.NextLevelXp):0} XP";
+            StageCountsText.Text = AppLocalization.F(
+                "Str_PetMgrStatsFmt",
+                _activeSnapshot.FeatureUseCount,
+                _activeSnapshot.FeedCount,
+                _activeSnapshot.PetCount);
+            UpdateXpProgressBarWidth();
+            UpdateAppIconButtonVisual(pet, _activeSnapshot);
+        }
 
         int stateCount = pet.GetDefinedStateCount();
         StageSpecText.Text = stateCount > 1
@@ -135,6 +167,94 @@ public partial class GripPetManagerWindow : Window
         BindStateImageBtn.Visibility = canBindState ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateStatePillButtons();
+    }
+
+    private void UpdateXpProgressBarWidth()
+    {
+        if (_activeSnapshot is null || !_activeSnapshot.IsSupported)
+        {
+            XpFillBorder.Width = 0;
+            return;
+        }
+        double trackW = XpTrackBorder.ActualWidth;
+        if (trackW <= 0) return;
+        double ratio = _activeSnapshot.ProgressRatio;
+        XpFillBorder.Width = ratio <= 0 ? 0 : Math.Max(6, trackW * ratio);
+    }
+
+    private void XpTrackBorder_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateXpProgressBarWidth();
+
+    private void UpdateAppIconButtonVisual(GripPetDefinition pet, GripPetGrowthSnapshot snap)
+    {
+        bool isCurrentIcon = !string.IsNullOrWhiteSpace(_settingsStore.Current.AppIconPetId) &&
+                             string.Equals(_settingsStore.Current.AppIconPetId, pet.Id, StringComparison.OrdinalIgnoreCase);
+
+        if (isCurrentIcon)
+        {
+            AppIconActionBtn.IsEnabled = true;
+            AppIconActionBtn.Content = AppLocalization.T("Str_BtnAppIconActive");
+            AppIconActionBtn.Background = ThemeActiveBgBrush;
+            AppIconActionBtn.BorderBrush = ActiveBorderBrush;
+            AppIconActionBtn.Foreground = ActiveBorderBrush;
+        }
+        else if (snap.IsAppIconUnlocked)
+        {
+            AppIconActionBtn.IsEnabled = true;
+            AppIconActionBtn.Content = AppLocalization.T("Str_BtnSetAppIcon");
+            AppIconActionBtn.ClearValue(BackgroundProperty);
+            AppIconActionBtn.ClearValue(BorderBrushProperty);
+            AppIconActionBtn.ClearValue(ForegroundProperty);
+        }
+        else
+        {
+            AppIconActionBtn.IsEnabled = false;
+            AppIconActionBtn.Content = AppLocalization.F("Str_BtnAppIconLockedFmt", GripPetGrowthConstants.AppIconUnlockLevel);
+            AppIconActionBtn.ClearValue(BackgroundProperty);
+            AppIconActionBtn.ClearValue(BorderBrushProperty);
+            AppIconActionBtn.ClearValue(ForegroundProperty);
+        }
+    }
+
+    private void SaveCustomName_Click(object sender, RoutedEventArgs e) => CommitCustomName();
+
+    private void CustomNameBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            CommitCustomName();
+        }
+    }
+
+    private void CommitCustomName()
+    {
+        if (_activePet is null || _growth is null || !GripPetGrowthService.IsGrowthSupported(_activePet)) return;
+        var input = CustomNameBox.Text?.Trim();
+        _growth.SetCustomName(_activePet.Id, input);
+        Changed = true;
+        RefreshGallery();
+        ShowToast(string.IsNullOrWhiteSpace(input)
+            ? AppLocalization.T("Str_PetMgrRenameRestoredToast")
+            : AppLocalization.F("Str_PetMgrRenameSavedToast", _growth.GetDisplayName(_activePet)));
+    }
+
+    private void AppIconAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activePet is null || _appIconCoordinator is null) return;
+        bool isCurrentIcon = !string.IsNullOrWhiteSpace(_settingsStore.Current.AppIconPetId) &&
+                             string.Equals(_settingsStore.Current.AppIconPetId, _activePet.Id, StringComparison.OrdinalIgnoreCase);
+
+        if (_appIconCoordinator.TrySetAppIconPet(isCurrentIcon ? null : _activePet.Id, out var msg))
+        {
+            Changed = true;
+            RefreshGallery();
+            if (!string.IsNullOrWhiteSpace(msg))
+                ShowToast(msg!);
+        }
+        else if (!string.IsNullOrWhiteSpace(msg))
+        {
+            ShowToast(msg!);
+        }
     }
 
     private void UpdateStatePillButtons()
@@ -239,6 +359,8 @@ public partial class GripPetManagerWindow : Window
                 e.Handled = true;
                 if (_catalog.DeleteCustomPet(pet.Id))
                 {
+                    if (string.Equals(_settingsStore.Current.AppIconPetId, pet.Id, StringComparison.OrdinalIgnoreCase))
+                        _appIconCoordinator?.TrySetAppIconPet(null, out string? _);
                     if (string.Equals(_settingsStore.Current.GripPetId, pet.Id, StringComparison.OrdinalIgnoreCase))
                         ActivatePet("elec-mouse");
                     else
@@ -253,9 +375,14 @@ public partial class GripPetManagerWindow : Window
             grid.Children.Add(delBtn);
         }
 
+        var snap = _growth?.GetSnapshot(pet);
+        bool supportsGrowth = snap is { IsSupported: true };
+        bool isAppIcon = !string.IsNullOrWhiteSpace(_settingsStore.Current.AppIconPetId) &&
+                         string.Equals(_settingsStore.Current.AppIconPetId, pet.Id, StringComparison.OrdinalIgnoreCase);
+
         var nameText = new TextBlock
         {
-            Text = GripPetCatalogService.GetLocalizedName(pet),
+            Text = supportsGrowth ? snap!.DisplayName : GripPetCatalogService.GetLocalizedName(pet),
             FontSize = 12,
             FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Medium,
             Foreground = ThemePrimaryFgBrush,
@@ -266,9 +393,18 @@ public partial class GripPetManagerWindow : Window
         Grid.SetRow(nameText, 1);
         grid.Children.Add(nameText);
 
-        string badgeLabel = isActive
-            ? AppLocalization.T("Str_PetMgrBadgeActive")
-            : (pet.IsBuiltIn ? pet.GetResolutionLabel() : AppLocalization.T("Str_PetMgrBadgeCustom"));
+        string badgeLabel;
+        if (supportsGrowth && snap is not null)
+        {
+            string lvPart = isAppIcon ? $"★ Lv.{snap.Level}" : $"Lv.{snap.Level}";
+            badgeLabel = isActive ? $"{AppLocalization.T("Str_PetMgrBadgeActive")} · {lvPart}" : lvPart;
+        }
+        else
+        {
+            badgeLabel = isActive
+                ? AppLocalization.T("Str_PetMgrBadgeActive")
+                : (pet.IsBuiltIn ? pet.GetResolutionLabel() : AppLocalization.T("Str_PetMgrBadgeCustom"));
+        }
 
         var badgeText = new TextBlock
         {
@@ -291,10 +427,12 @@ public partial class GripPetManagerWindow : Window
     private void ActivatePet(string petId)
     {
         _settingsStore.Update(s => s.GripPetId = petId);
+        _growth?.ApplyDecayIfNeeded(petId);
         Changed = true;
         _onPetSelected?.Invoke(petId);
         var active = _catalog.GetActivePet(petId);
-        ShowToast(AppLocalization.F("Str_ToastPetSwitched", GripPetCatalogService.GetLocalizedName(active)));
+        var displayName = _growth?.GetDisplayName(active) ?? GripPetCatalogService.GetLocalizedName(active);
+        ShowToast(AppLocalization.F("Str_ToastPetSwitched", displayName));
         RefreshGallery();
     }
 

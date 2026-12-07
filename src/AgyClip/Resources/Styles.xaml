@@ -531,15 +531,14 @@
         </Setter>
     </Style>
 
-    <!-- Apple Compact Toggle Pill with Press Bounce -->
+    <!-- Apple Minimalist Compact Icon Toggle (matches IconButtonStyle airiness; soft brand tint when active) -->
     <Style x:Key="CompactTogglePillStyle" TargetType="ToggleButton">
-        <Setter Property="Background" Value="{DynamicResource BgGripPillBrush}" />
+        <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Padding" Value="7,2" />
-        <Setter Property="FontSize" Value="10.5" />
-        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="FontSize" Value="11" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
             <Setter.Value>
@@ -551,27 +550,39 @@
                             CornerRadius="7.5"
                             Padding="{TemplateBinding Padding}"
                             RenderTransformOrigin="0.5,0.5">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Grid>
+                            <Border x:Name="HoverLayer"
+                                    Background="{DynamicResource BgHoverTintBrush}"
+                                    CornerRadius="7.5"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PrimaryButtonGradientBrush}" />
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                            <Setter Property="Foreground" Value="#FFFFFF" />
-                            <Setter Property="FontWeight" Value="SemiBold" />
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BrandOrangeSoftBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource BrandOrangeBrush}" />
                         </Trigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
                                 <Condition Property="IsMouseOver" Value="True" />
                                 <Condition Property="IsChecked" Value="False" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BgSubtleHoverBrush}" />
+                            <Setter TargetName="HoverLayer" Property="Opacity" Value="0.72" />
                             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True" />
+                                <Condition Property="IsChecked" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="HoverLayer" Property="Opacity" Value="0.35" />
                         </MultiTrigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bd" Property="RenderTransform">
                                 <Setter.Value>
-                                    <ScaleTransform ScaleX="0.94" ScaleY="0.94" />
+                                    <ScaleTransform ScaleX="0.93" ScaleY="0.93" />
                                 </Setter.Value>
                             </Setter>
                         </Trigger>

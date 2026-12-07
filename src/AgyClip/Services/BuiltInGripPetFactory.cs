@@ -34,7 +34,8 @@ internal static class BuiltInGripPetFactory
             BuildMarioPet(),
             BuildLuigiPet(),
             BuildIronManPet(),
-            BuildZeldaPet()
+            BuildZeldaPet(),
+            BuildWoodenFishPet()
         ];
     }
 
@@ -1574,6 +1575,278 @@ internal static class BuiltInGripPetFactory
             "32×32 高清像素塞尔达公主：待机金发轻摇眨眼、交互释放金色三角圣光、拖拽魔法星辉悬浮、闲置静谧休眠",
             palette, 7.5, 1.1, idleFrames, reactFrames, dragFrames, sleepFrames,
             idleFps: 7.0, reactFps: 9.5, dragFps: 9.5);
+    }
+
+    // -------------------------------------------------------------------------
+    // 11. 功德木鱼 (Wooden Fish) — 32x32 · 7 States (Bespoke Knock & Merit +1)
+    // -------------------------------------------------------------------------
+    private static GripPetDefinition BuildWoodenFishPet()
+    {
+        var palette = new Dictionary<string, string>
+        {
+            ["O"] = "#231710", // crisp dark ink outline
+            ["W"] = "#9C5525", // sandalwood midtone
+            ["H"] = "#C87D44", // warm carved wood highlight
+            ["S"] = "#663313", // deep carved wood shadow
+            ["L"] = "#EAA86C", // polished wood specular sheen
+            ["C"] = "#3B1B0A", // hollow mouth slit
+            ["R"] = "#C92F2F", // royal crimson cushion
+            ["D"] = "#8C1A1A", // crimson cushion shadow
+            ["G"] = "#F6C945", // gold embroidery & merit glow
+            ["Y"] = "#FFF2A6", // bright merit flash / sparkle
+            ["M"] = "#D99B5E", // mallet stick
+            ["P"] = "#F3E3C8", // mallet padded head
+            ["K"] = "#FF7AA2", // cozy zen pet sparkle
+            ["Z"] = "#94A3B8", // calm zZ / dust tint
+            ["T"] = "#38BDF8"  // waiting teardrop
+        };
+
+        List<string> DrawWoodenFish(
+            int fishSquash,
+            int fishLift,
+            int malletMode, // 0=poised high, 1=raising, 2=striking down, 3=rebound, 4=resting aside, 5=drag bounce
+            bool meritRipple,
+            int plusOneOffsetY, // <0 hidden, >=0 visible at row
+            bool polishGlow,
+            int polishPhase,
+            bool sleeping,
+            bool hungry)
+        {
+            var c = new PixelCanvas32();
+            int fy = 17 + fishSquash - fishLift; // wooden fish center Y
+
+            // Embroidered crimson & gold cushion at bottom (anchored unless lifted on drag)
+            int cy = 26 - (fishLift > 1 ? 1 : 0);
+            c.FillEllipse(14, cy, 11, 3, 'O');
+            c.FillEllipse(14, cy, 10, 2, 'R');
+            c.DrawLine(6, cy + 1, 22, cy + 1, 'D');
+            c.Set(7, cy, 'G');
+            c.Set(11, cy, 'G');
+            c.Set(15, cy, 'G');
+            c.Set(19, cy, 'G');
+            c.Set(22, cy, 'G');
+            // Cute gold tassels on left/right cushion corners
+            c.FillRect(3, cy + 1, 2, 2, 'G');
+            c.FillRect(24, cy + 1, 2, 2, 'G');
+
+            // Carved Wooden Fish main body (rounded dome, wide & chubby)
+            int rx = 9 + fishSquash;
+            int ry = 7 - fishSquash;
+            c.FillEllipse(14, fy, rx + 1, ry + 1, 'O');
+            c.FillEllipse(14, fy, rx, ry, 'W');
+
+            // Top dome warm wood highlight & glossy sheen
+            c.FillEllipse(13, fy - 2, Math.Max(4, rx - 3), Math.Max(2, ry - 4), 'H');
+            c.FillRect(10, fy - ry + 2, 5, 1, 'L');
+            c.Set(9, fy - ry + 3, 'L');
+
+            // Bottom carved wood shadow
+            c.DrawLine(8, fy + ry - 1, 20, fy + ry - 1, 'S');
+            c.DrawLine(9, fy + ry - 2, 19, fy + ry - 2, 'S');
+
+            // Classic carved fish-mouth acoustic slit on left side + circular resonant eye-hole
+            c.FillRect(5, fy + 1, 8, 2, 'C');
+            c.FillEllipse(13, fy + 1, 2, 2, 'C');
+            c.Set(13, fy + 1, 'O');
+            c.DrawLine(6, fy, 11, fy, 'S');
+            c.DrawLine(6, fy + 3, 12, fy + 3, 'S');
+
+            // Carved fish scales / zen eye detail on right flank
+            c.FillEllipse(19, fy - 1, 1, 1, 'S');
+            c.Set(19, fy - 1, hungry ? 'T' : (sleeping ? 'S' : 'G'));
+            c.DrawLine(17, fy + 2, 20, fy + 2, 'S');
+            c.DrawLine(18, fy + 3, 21, fy + 3, 'S');
+
+            // Polished sheen sweep during wheel petting
+            if (polishGlow)
+            {
+                int sx = 9 + (polishPhase % 3) * 3;
+                c.DrawLine(sx, fy - 4, sx + 2, fy - 2, 'Y');
+                c.DrawSparkle(5, 8 + (polishPhase % 2), 'K');
+                c.DrawSparkle(24, 9 + ((polishPhase + 1) % 2), 'G');
+                if (polishPhase % 2 == 0)
+                    c.DrawHeart(23, 3, 'K');
+            }
+
+            // Golden merit shockwave halo on strike
+            if (meritRipple)
+            {
+                c.DrawLine(10, fy - ry - 2, 18, fy - ry - 2, 'Y');
+                c.Set(8, fy - ry - 1, 'G');
+                c.Set(20, fy - ry - 1, 'G');
+                c.DrawSparkle(5, 7, 'Y');
+                c.DrawSparkle(26, 7, 'G');
+            }
+
+            // Floating gold "+1" pixel glyph rising upward on knock!
+            if (plusOneOffsetY >= 0)
+            {
+                int py = plusOneOffsetY;
+                // '+' at x=10..12
+                c.Set(11, py, 'Y');
+                c.Set(10, py + 1, 'Y');
+                c.Set(11, py + 1, 'G');
+                c.Set(12, py + 1, 'Y');
+                c.Set(11, py + 2, 'Y');
+                // '1' at x=15..16
+                c.Set(15, py, 'Y');
+                c.Set(16, py, 'G');
+                c.Set(16, py + 1, 'Y');
+                c.Set(16, py + 2, 'G');
+                c.Set(15, py + 2, 'G');
+                c.Set(17, py + 2, 'G');
+            }
+
+            // Wooden Mallet (木鱼槌)
+            if (malletMode == 0) // poised gently above right
+            {
+                c.DrawLine(20, 9, 28, 4, 'O');
+                c.DrawLine(20, 10, 28, 5, 'M');
+                c.FillEllipse(19, 10, 3, 2, 'O');
+                c.FillEllipse(19, 10, 2, 1, 'P');
+            }
+            else if (malletMode == 1) // raised high before strike
+            {
+                c.DrawLine(21, 6, 29, 2, 'O');
+                c.DrawLine(21, 7, 29, 3, 'M');
+                c.FillEllipse(20, 7, 3, 2, 'O');
+                c.FillEllipse(20, 7, 2, 1, 'P');
+            }
+            else if (malletMode == 2) // STRIKE! hitting dome
+            {
+                c.DrawLine(17, fy - ry - 1, 28, fy - ry - 5, 'O');
+                c.DrawLine(17, fy - ry, 28, fy - ry - 4, 'M');
+                c.FillEllipse(16, fy - ry, 3, 2, 'O');
+                c.FillEllipse(16, fy - ry, 2, 1, 'P');
+                c.Set(15, fy - ry - 2, 'Y');
+                c.Set(18, fy - ry - 2, 'Y');
+            }
+            else if (malletMode == 3) // lively rebound
+            {
+                c.DrawLine(19, 8, 28, 3, 'O');
+                c.DrawLine(19, 9, 28, 4, 'M');
+                c.FillEllipse(18, 9, 3, 2, 'O');
+                c.FillEllipse(18, 9, 2, 1, 'P');
+            }
+            else if (malletMode == 4) // resting peacefully beside cushion
+            {
+                c.DrawLine(22, 23, 29, 17, 'O');
+                c.DrawLine(22, 24, 29, 18, 'M');
+                c.FillEllipse(22, 23, 2, 2, 'O');
+                c.FillEllipse(22, 23, 1, 1, 'P');
+            }
+            else // drag bouncing mallet
+            {
+                c.DrawLine(21, 8 - (fishLift % 2), 29, 5 - (fishLift % 2), 'O');
+                c.DrawLine(21, 9 - (fishLift % 2), 29, 6 - (fishLift % 2), 'M');
+                c.FillEllipse(20, 9 - (fishLift % 2), 3, 2, 'O');
+                c.FillEllipse(20, 9 - (fishLift % 2), 2, 1, 'P');
+            }
+
+            if (sleeping)
+            {
+                c.DrawZzz(21, 4, 'Z');
+            }
+            else if (hungry)
+            {
+                // Tiny waiting sweatdrop + cobweb corner lines when ignored 30m
+                c.DrawLine(3, 5, 7, 5, 'Z');
+                c.DrawLine(4, 6, 6, 8, 'Z');
+                c.FillRect(19, fy + 1, 1, 2, 'T');
+                c.Set(19, fy + 3, 'Y');
+            }
+
+            return c.ToRows();
+        }
+
+        var idleFrames = new List<List<string>>
+        {
+            DrawWoodenFish(0, 0, 0, false, -1, false, 0, false, false),
+            DrawWoodenFish(0, 0, 0, false, -1, false, 0, false, false),
+            DrawWoodenFish(0, 0, 3, false, -1, false, 0, false, false),
+            DrawWoodenFish(0, 0, 0, false, -1, false, 0, false, false),
+            DrawWoodenFish(0, 0, 1, false, -1, false, 0, false, false),
+            DrawWoodenFish(0, 0, 0, false, -1, false, 0, false, false)
+        };
+
+        var knockFrames = new List<List<string>>
+        {
+            DrawWoodenFish(0, 0, 1, false, -1, false, 0, false, false),
+            DrawWoodenFish(1, 0, 2, true,  4,  false, 0, false, false),
+            DrawWoodenFish(1, 0, 2, true,  3,  false, 0, false, false),
+            DrawWoodenFish(0, 0, 3, true,  2,  false, 0, false, false),
+            DrawWoodenFish(0, 0, 0, false, 1,  false, 0, false, false),
+            DrawWoodenFish(0, 0, 0, false, 0,  false, 0, false, false)
+        };
+
+        var petFrames = new List<List<string>>
+        {
+            DrawWoodenFish(0, 0, 4, false, -1, true, 0, false, false),
+            DrawWoodenFish(0, 0, 4, false, -1, true, 1, false, false),
+            DrawWoodenFish(0, 0, 4, false, -1, true, 2, false, false),
+            DrawWoodenFish(0, 0, 4, false, -1, true, 1, false, false),
+            DrawWoodenFish(0, 0, 4, false, -1, true, 0, false, false),
+            DrawWoodenFish(0, 0, 4, false, -1, true, 2, false, false)
+        };
+
+        var dragFrames = new List<List<string>>
+        {
+            DrawWoodenFish(0, 2, 5, false, -1, false, 0, false, false),
+            DrawWoodenFish(0, 3, 5, false, -1, false, 0, false, false),
+            DrawWoodenFish(0, 2, 5, false, -1, false, 0, false, false),
+            DrawWoodenFish(0, 1, 5, false, -1, false, 0, false, false)
+        };
+
+        var sleepFrames = new List<List<string>>
+        {
+            DrawWoodenFish(0, 0, 4, false, -1, false, 0, true, false)
+        };
+
+        var hungryFrames = new List<List<string>>
+        {
+            DrawWoodenFish(0, 0, 4, false, -1, false, 0, false, true)
+        };
+
+        return new GripPetDefinition
+        {
+            SchemaVersion = GripPetDefinition.CurrentSchemaVersion,
+            Id = "wooden-fish",
+            Name = "功德木鱼",
+            NameEn = "Wooden Fish",
+            Author = "SoonpySii",
+            Description = "32×32 敲木鱼桌宠：点击敲击冒金色功德 +1、滚轮擦拭抛光、使用功能同步积功德、闲置静心禅休",
+            Mode = "pixel",
+            Fps = 8.0,
+            BouncePx = 0.8,
+            IsBuiltIn = true,
+            Pixel = new GripPetPixelData
+            {
+                Width = 32,
+                Height = 32,
+                Palette = palette,
+                Frames = idleFrames,
+                States = new Dictionary<string, List<List<string>>>
+                {
+                    [GripPetStateNames.Idle] = idleFrames,
+                    [GripPetStateNames.React] = knockFrames,
+                    [GripPetStateNames.Drag] = dragFrames,
+                    [GripPetStateNames.Sleep] = sleepFrames,
+                    [GripPetStateNames.Feed] = knockFrames,
+                    [GripPetStateNames.Pet] = petFrames,
+                    [GripPetStateNames.Hungry] = hungryFrames
+                },
+                StateFps = new Dictionary<string, double>
+                {
+                    [GripPetStateNames.Idle] = 4.5,
+                    [GripPetStateNames.React] = 11.0,
+                    [GripPetStateNames.Drag] = 9.0,
+                    [GripPetStateNames.Sleep] = 1.0,
+                    [GripPetStateNames.Feed] = 12.0,
+                    [GripPetStateNames.Pet] = 8.0,
+                    [GripPetStateNames.Hungry] = 1.0
+                }
+            }
+        };
     }
 
     private static GripPetDefinition CreateBuiltInPixelPet(

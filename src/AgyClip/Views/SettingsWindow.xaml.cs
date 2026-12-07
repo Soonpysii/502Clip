@@ -9,6 +9,7 @@ using System.Windows.Navigation;
 using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Services;
+using AgyClip.Views.Controllers;
 
 namespace AgyClip.Views;
 
@@ -18,6 +19,8 @@ public partial class SettingsWindow : Window
     private readonly IAppSettingsStore _settingsStore;
     private readonly IScreenshotCacheService? _screenshotCache;
     private readonly IGripPetCatalogService? _gripPetCatalog;
+    private readonly IGripPetGrowthService? _gripPetGrowth;
+    private readonly AppIconCoordinator? _appIconCoordinator;
     private readonly ObservableCollection<AppMappingRow> _appMappings = new();
     private readonly string _originalLanguage;
     private readonly string _originalTheme;
@@ -30,17 +33,22 @@ public partial class SettingsWindow : Window
         IClipLibraryService library,
         IAppSettingsStore settingsStore,
         IScreenshotCacheService? screenshotCache = null,
-        IGripPetCatalogService? gripPetCatalog = null)
+        IGripPetCatalogService? gripPetCatalog = null,
+        IGripPetGrowthService? gripPetGrowth = null,
+        AppIconCoordinator? appIconCoordinator = null)
     {
         InitializeComponent();
         _library = library;
         _settingsStore = settingsStore;
         _screenshotCache = screenshotCache;
         _gripPetCatalog = gripPetCatalog;
+        _gripPetGrowth = gripPetGrowth;
+        _appIconCoordinator = appIconCoordinator;
         _originalLanguage = AppLocalization.NormalizeLanguage(settingsStore.Current.Language);
         _originalTheme = AppThemeService.NormalizeTheme(settingsStore.Current.Theme);
 
         ThemeBridge.ApplyTitleBar(this);
+        AppIconCoordinator.ApplyCurrentToWindow(this);
         LoadUiFromSettings();
         LoadAboutInfo();
         Closed += OnClosed;
@@ -425,9 +433,15 @@ public partial class SettingsWindow : Window
             GripPetComboBox.Items.Clear();
             foreach (var pet in pets)
             {
+                var displayName = _gripPetGrowth is not null
+                    ? _gripPetGrowth.GetDisplayName(pet)
+                    : GripPetCatalogService.GetLocalizedName(pet);
+                string suffix = string.Empty;
+                if (_gripPetGrowth is not null && GripPetGrowthService.IsGrowthSupported(pet))
+                    suffix = $" · Lv.{_gripPetGrowth.GetSnapshot(pet).Level}";
                 var label = pet.IsBuiltIn
-                    ? GripPetCatalogService.GetLocalizedName(pet)
-                    : $"{GripPetCatalogService.GetLocalizedName(pet)} (.502pet)";
+                    ? $"{displayName}{suffix}"
+                    : $"{displayName}{suffix} (.502pet)";
                 GripPetComboBox.Items.Add(new ComboBoxItem { Content = label, Tag = pet.Id });
             }
 
@@ -457,7 +471,7 @@ public partial class SettingsWindow : Window
     private void ManagePets_Click(object sender, RoutedEventArgs e)
     {
         if (_gripPetCatalog is null) return;
-        var mgr = new GripPetManagerWindow(_gripPetCatalog, _settingsStore);
+        var mgr = new GripPetManagerWindow(_gripPetCatalog, _settingsStore, _gripPetGrowth, _appIconCoordinator);
         mgr.Owner = this;
         mgr.ShowDialog();
         if (mgr.Changed)

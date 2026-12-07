@@ -9,6 +9,7 @@ using AgyClip.Native;
 using AgyClip.Services;
 using AgyClip.Storage;
 using AgyClip.Views;
+using AgyClip.Views.Controllers;
 
 namespace AgyClip;
 
@@ -23,6 +24,8 @@ public partial class App : System.Windows.Application
     private IClipLibraryService? _libraryService;
     private IScreenshotCacheService? _screenshotCache;
     private IGripPetCatalogService? _gripPetCatalog;
+    private IGripPetGrowthService? _gripPetGrowth;
+    private AppIconCoordinator? _appIconCoordinator;
     private ForegroundTrackerService? _foregroundTracker;
     private ClipboardCoordinatorService? _clipboardCoordinator;
     private TrayIconController? _trayController;
@@ -55,12 +58,15 @@ public partial class App : System.Windows.Application
         _libraryService = new ClipLibraryService(_repository, _settingsStore);
         var baseDir = Path.GetDirectoryName(dbPath) ?? AppContext.BaseDirectory;
         _screenshotCache = new ScreenshotCacheService(Path.Combine(baseDir, "screenshot_cache"));
-        _gripPetCatalog = new GripPetCatalogService(Path.Combine(baseDir, "pets"));
+        var petsDir = Path.Combine(baseDir, "pets");
+        _gripPetCatalog = new GripPetCatalogService(petsDir);
+        _gripPetGrowth = new GripPetGrowthService(petsDir);
+        _appIconCoordinator = new AppIconCoordinator(_gripPetCatalog, _gripPetGrowth, _settingsStore);
         _foregroundTracker = new ForegroundTrackerService(_libraryService, _settingsStore);
         _clipboardCoordinator = new ClipboardCoordinatorService(_libraryService, _foregroundTracker, _settingsStore);
         var windowPinService = new WindowPinService(new Win32TopmostWindow());
 
-        _mainWindow = new MainWindow(_libraryService, _settingsStore, _foregroundTracker, _clipboardCoordinator, windowPinService, _screenshotCache, _gripPetCatalog);
+        _mainWindow = new MainWindow(_libraryService, _settingsStore, _foregroundTracker, _clipboardCoordinator, windowPinService, _screenshotCache, _gripPetCatalog, _gripPetGrowth, _appIconCoordinator);
         MainWindow = _mainWindow;
 
         _trayController = new TrayIconController(
@@ -84,6 +90,7 @@ public partial class App : System.Windows.Application
 
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => _trayController.SyncAutoCaptureChecked(enabled);
         _settingsStore.SettingsChanged += (_, s) => _trayController.SyncAutoPasteChecked(s.AutoPasteOnClick);
+        _appIconCoordinator.AttachTrayController(_trayController);
         _mainWindow.Show();
 
         // Trim one-time cold-start pages shortly after initial render completes
@@ -106,6 +113,7 @@ public partial class App : System.Windows.Application
     {
         try
         {
+            _gripPetGrowth?.Flush();
             _foregroundTracker?.Dispose();
             _repository?.Dispose();
             _trayController?.Dispose();

@@ -142,6 +142,56 @@ public static class Win32CursorHelper
         return CreateCursorFromBitmap(bmp, c, c);
     }
 
+    /// <summary>
+    /// Converts a 32-bit ARGB GDI+ Bitmap into a crisp, true-alpha System.Drawing.Icon
+    /// using CreateDIBSection + CreateIconIndirect (zero alpha washout, proper HICON cleanup).
+    /// </summary>
+    public static Icon? CreateTrueAlphaIconFromBitmap(Bitmap bmp)
+    {
+        if (bmp is null || bmp.Width <= 0 || bmp.Height <= 0)
+            return null;
+
+        IntPtr hColor = IntPtr.Zero;
+        IntPtr hMask = IntPtr.Zero;
+        IntPtr hIcon = IntPtr.Zero;
+        try
+        {
+            hColor = CreateTrueAlphaDib(bmp);
+            if (hColor == IntPtr.Zero)
+                return null;
+
+            hMask = CreateBitmap(bmp.Width, bmp.Height, 1, 1, IntPtr.Zero);
+            if (hMask == IntPtr.Zero)
+                return null;
+
+            var info = new ICONINFO
+            {
+                fIcon = true,
+                xHotspot = 0,
+                yHotspot = 0,
+                hbmMask = hMask,
+                hbmColor = hColor
+            };
+
+            hIcon = CreateIconIndirect(ref info);
+            if (hIcon == IntPtr.Zero)
+                return null;
+
+            using var temp = Icon.FromHandle(hIcon);
+            return (Icon)temp.Clone();
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (hIcon != IntPtr.Zero) DestroyIcon(hIcon);
+            if (hColor != IntPtr.Zero) DeleteObject(hColor);
+            if (hMask != IntPtr.Zero) DeleteObject(hMask);
+        }
+    }
+
     private static WpfCursor? CreateCursorFromBitmap(Bitmap bmp, int hotspotX, int hotspotY)
     {
         IntPtr hColor = IntPtr.Zero;

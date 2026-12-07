@@ -17,7 +17,6 @@
             <Border Width="28" Height="32"
                     CornerRadius="8"
                     Margin="0,0,5,0"
-                    ToolTip="{DynamicResource Str_GripPetTooltip}"
                     MouseRightButtonUp="GripPet_MouseRightButtonUp">
                 <Border.Style>
                     <Style TargetType="Border">
@@ -29,7 +28,7 @@
                         </Style.Triggers>
                     </Style>
                 </Border.Style>
-                <controls:GripPetControl Pet="{Binding ActiveGripPet}" IsHorizontalGrip="False" PetSize="26" />
+                <controls:GripPetControl Pet="{Binding ActiveGripPet}" PetLevel="{Binding ActiveGripPetLevel}" IsHorizontalGrip="False" PetSize="26" />
             </Border>
 
             <Button Width="26" Height="26"
@@ -40,24 +39,22 @@
             </Button>
 
             <Button Width="26" Height="26"
-                    MinHeight="26"
-                    Margin="2,0,4,0"
-                    Padding="0"
-                    Style="{StaticResource PrimaryButtonStyle}"
+                    Margin="2,0,2,0"
+                    Style="{StaticResource IconButtonStyle}"
                     ToolTip="{DynamicResource Str_SaveClipTooltip}"
                     Click="Capture_Click">
                 <Path Data="{StaticResource IconPlusGeo}"
-                      Width="11" Height="11"
+                      Width="12" Height="12"
                       Stretch="Uniform"
-                      Stroke="#FFFFFF"
-                      StrokeThickness="2"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      StrokeThickness="1.7"
                       StrokeStartLineCap="Round"
                       StrokeEndLineCap="Round" />
             </Button>
 
             <ToggleButton Width="26" Height="26"
                           Padding="0"
-                          Margin="0,0,4,0"
+                          Margin="0,0,2,0"
                           IsChecked="{Binding IsAutoPasteEnabled, Mode=TwoWay}"
                           Style="{StaticResource CompactTogglePillStyle}"
                           ToolTip="{DynamicResource Str_AutoPaste}">

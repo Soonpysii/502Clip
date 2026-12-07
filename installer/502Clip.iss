@@ -76,7 +76,7 @@ UninstalledMost=%1 已卸载完成，用户数据保留在安装目录中。
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; GroupDescription: "快捷方式与启动选项:"
-Name: "autostart"; Description: "开机自动启动 502Clip(&A)"; GroupDescription: "快捷方式与启动选项:"; Flags: unchecked
+Name: "autostart"; Description: "开机自动启动 502Clip(&A)"; GroupDescription: "快捷方式与启动选项:"
 
 [Files]
 Source: "{#StagingDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

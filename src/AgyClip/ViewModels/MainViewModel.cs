@@ -7,7 +7,7 @@ using AgyClip.Services;
 
 namespace AgyClip.ViewModels;
 
-public sealed class MainViewModel : INotifyPropertyChanged
+public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly IClipLibraryService _library;
     private readonly IAppSettingsStore _settingsStore;
@@ -395,17 +395,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _isAutoFollowEnabled = settings.AutoFollowForegroundApp;
         _isAutoCaptureEnabled = settings.AutoCaptureClipboard;
         _isAutoPasteEnabled = settings.AutoPasteOnClick;
-        _isLockedExpanded = !settings.AutoHideWhenDocked;
+        _isLockedExpanded = !settings.AutoHideWhenDocked || settings.DefaultDockEdge == DockEdge.None;
         _activeAppDisplayName = AppLocalization.T("Str_GlobalScope");
         _activeGripPet = gripPetCatalog?.GetActivePet(settings.GripPetId) ?? new GripPetDefinition();
         RefreshActiveGripPetLevel();
-        AppThemeService.ThemeChanged += (_, _) =>
-        {
-            var disp = System.Windows.Application.Current?.Dispatcher;
-            if (disp is null || disp.CheckAccess()) RefreshItems();
-            else disp.BeginInvoke(RefreshItems);
-        };
+        AppThemeService.ThemeChanged += OnThemeChanged;
     }
+
+    private void OnThemeChanged(object? sender, string theme)
+    {
+        var disp = System.Windows.Application.Current?.Dispatcher;
+        if (disp is null || disp.CheckAccess()) RefreshItems();
+        else disp.BeginInvoke(RefreshItems);
+    }
+
+    public void Dispose() => AppThemeService.ThemeChanged -= OnThemeChanged;
 
     public void RefreshActiveGripPet()
     {
@@ -458,7 +462,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         IsLockedExpanded = !IsLockedExpanded;
         bool autoHide = !IsLockedExpanded;
-        _settingsStore.Update(s => s.AutoHideWhenDocked = autoHide);
+        _settingsStore.Update(s =>
+        {
+            s.AutoHideWhenDocked = autoHide;
+            if (autoHide && s.DefaultDockEdge == DockEdge.None)
+                s.DefaultDockEdge = DockEdge.Right;
+        });
         return IsLockedExpanded;
     }
 

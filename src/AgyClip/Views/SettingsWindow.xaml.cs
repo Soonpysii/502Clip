@@ -75,7 +75,6 @@ public partial class SettingsWindow : Window
             SelectComboByTag(ThemeComboBox, AppThemeService.NormalizeTheme(settings.Theme));
             SelectComboByTag(DisplayModeComboBox, settings.DisplayMode.ToString());
             SelectComboByTag(DockEdgeComboBox, settings.DefaultDockEdge.ToString());
-            AutoHideCheckBox.IsChecked = settings.AutoHideWhenDocked;
             AutoFollowCheckBox.IsChecked = settings.AutoFollowForegroundApp;
             ShowTopmostBorderCheckBox.IsChecked = settings.ShowTopmostBorder;
             UnpinOnExitCheckBox.IsChecked = settings.UnpinWindowsOnExit;
@@ -193,11 +192,14 @@ public partial class SettingsWindow : Window
 
             var edgeTag = (DockEdgeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
             if (Enum.TryParse<DockEdge>(edgeTag, out var parsedEdge))
+            {
                 s.DefaultDockEdge = parsedEdge;
+                if (parsedEdge == DockEdge.None)
+                    s.AutoHideWhenDocked = false;
+            }
 
             s.AutoPasteOnClick = AutoPasteCheckBox.IsChecked == true;
             s.AutoCaptureClipboard = AutoCaptureCheckBox.IsChecked == true;
-            s.AutoHideWhenDocked = AutoHideCheckBox.IsChecked == true;
             s.AutoFollowForegroundApp = AutoFollowCheckBox.IsChecked == true;
             s.ShowTopmostBorder = ShowTopmostBorderCheckBox.IsChecked == true;
             s.UnpinWindowsOnExit = UnpinOnExitCheckBox.IsChecked == true;

@@ -69,6 +69,22 @@ public sealed class EdgeDockBehavior : IDisposable
         NotifyStateChanged();
     }
 
+    public void EnableAutoCollapseAndDock()
+    {
+        if (!_canDockAndAutoHide())
+            return;
+
+        if (CurrentEdge == DockEdge.None)
+        {
+            CurrentEdge = DockEdge.Right;
+            _settingsStore.Update(s => s.DefaultDockEdge = DockEdge.Right);
+        }
+
+        _cursorLeftSinceTick = 0;
+        Collapse(animate: true);
+        _hoverPollTimer.Start();
+    }
+
     public void SyncPolling()
     {
         if (IsActiveDocking && _settingsStore.Current.AutoHideWhenDocked)
@@ -100,7 +116,12 @@ public sealed class EdgeDockBehavior : IDisposable
         var bounds = new Rect(_window.Left, _window.Top, _window.Width, _window.Height);
 
         CurrentEdge = EdgeDockController.DetectSnapEdge(bounds, wa);
-        _settingsStore.Update(s => s.DefaultDockEdge = CurrentEdge);
+        _settingsStore.Update(s =>
+        {
+            s.DefaultDockEdge = CurrentEdge;
+            if (CurrentEdge == DockEdge.None)
+                s.AutoHideWhenDocked = false;
+        });
 
         if (CurrentEdge != DockEdge.None)
         {

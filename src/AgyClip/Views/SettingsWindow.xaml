@@ -91,8 +91,6 @@
                             </ComboBox>
                         </Grid>
 
-                        <CheckBox x:Name="AutoHideCheckBox" Content="{DynamicResource Str_OptAutoHide}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2,0,10" />
-
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="130" />

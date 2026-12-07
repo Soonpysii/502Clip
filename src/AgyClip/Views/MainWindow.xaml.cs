@@ -78,6 +78,7 @@ public partial class MainWindow : Window
         _dragController.DragCompleted += (_, _) =>
         {
             _edgeDock.SnapAfterDrag();
+            _viewModel.IsLockedExpanded = !Settings.AutoHideWhenDocked || _edgeDock.CurrentEdge == DockEdge.None;
             _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
         };
 
@@ -397,15 +398,22 @@ public partial class MainWindow : Window
         else ShowToast(AppLocalization.T("Str_ToastAutoFollowLocked"));
     }
 
-    private void ToggleLockExpand() { bool locked = _viewModel.ToggleLockExpand(); _edgeDock.SyncPolling(); ShowToast(AppLocalization.T(locked ? "Str_ToastLockExpanded" : "Str_ToastAutoCollapse")); }
+    private void ToggleLockExpand()
+    {
+        bool locked = _viewModel.ToggleLockExpand();
+        if (locked) _edgeDock.SyncPolling(); else _edgeDock.EnableAutoCollapseAndDock();
+        ShowToast(AppLocalization.T(locked ? "Str_ToastLockExpanded" : "Str_ToastAutoCollapse"));
+    }
 
     private void ApplyUpdatedSettings()
     {
         _edgeDock.SetEdge(Settings.DefaultDockEdge); _edgeDock.SyncOpacity();
-        _viewModel.IsLockedExpanded = !Settings.AutoHideWhenDocked;
+        _viewModel.IsLockedExpanded = !Settings.AutoHideWhenDocked || Settings.DefaultDockEdge == DockEdge.None;
         _viewModel.IsAutoFollowEnabled = Settings.AutoFollowForegroundApp;
         _viewModel.IsAutoCaptureEnabled = Settings.AutoCaptureClipboard;
         if (_viewModel.DisplayMode != Settings.DisplayMode) SetDisplayMode(Settings.DisplayMode);
+        else if (_viewModel.DisplayMode == WindowDisplayMode.Standard && Settings.DefaultDockEdge != DockEdge.None)
+            _layoutController.PositionForMode(_viewModel.DisplayMode, _edgeDock.CurrentEdge);
         _hotkeys.Register(_hwnd, Settings);
         _edgeDock.Expand(animate: true); _edgeDock.SyncPolling();
         if (_foregroundTracker.CurrentApp is not null && _viewModel.IsAutoFollowEnabled)
@@ -431,7 +439,7 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (!_allowRealClose) { e.Cancel = true; Hide(); return; }
-        _toastTimer.Stop(); _petGrowthCoordinator.Dispose(); _edgeDock.Dispose(); _hotkeys.Dispose(); _windowPinController.Dispose();
+        _toastTimer.Stop(); _petGrowthCoordinator.Dispose(); _viewModel.Dispose(); _edgeDock.Dispose(); _hotkeys.Dispose(); _windowPinController.Dispose();
         _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
         _clipboardCoordinator.Stop(); _hwndSource?.RemoveHook(WndProc);
     }

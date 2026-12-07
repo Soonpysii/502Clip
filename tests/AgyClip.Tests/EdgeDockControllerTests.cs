@@ -1,6 +1,9 @@
+using System.IO;
 using System.Windows;
 using AgyClip.Models;
 using AgyClip.Services;
+using AgyClip.Storage;
+using AgyClip.ViewModels;
 using Xunit;
 
 namespace AgyClip.Tests;
@@ -51,5 +54,44 @@ public sealed class EdgeDockControllerTests
         var collapsed = EdgeDockController.ComputeTargetPosition(DockEdge.Left, wa, size, -1920, 150, stripThickness: 8, collapsed: true);
         Assert.Equal(-1920 - 340 + 8, collapsed.X);
         Assert.Equal(150, collapsed.Y);
+    }
+
+    [Fact]
+    public void ToggleLockExpand_DefaultsToRightEdgeWhenUnset_AndPreservesConfiguredEdge()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "502Clip_dock_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            using var repo = new SqliteClipRepository(Path.Combine(tempDir, "dock.db"));
+            repo.Initialize();
+            var store = new AppSettingsStore(repo);
+            var lib = new ClipLibraryService(repo, store);
+
+            // Free-floating (DockEdge.None) starts as locked-expanded (not auto-hiding)
+            store.Update(s => { s.DefaultDockEdge = DockEdge.None; s.AutoHideWhenDocked = true; });
+            using var vm = new MainViewModel(lib, store);
+            Assert.True(vm.IsLockedExpanded);
+
+            // Turning ON auto-collapse with no edge set defaults cleanly to Right edge
+            bool locked = vm.ToggleLockExpand();
+            Assert.False(locked);
+            Assert.True(store.Current.AutoHideWhenDocked);
+            Assert.Equal(DockEdge.Right, store.Current.DefaultDockEdge);
+
+            // Turning OFF auto-collapse keeps edge preference intact
+            Assert.True(vm.ToggleLockExpand());
+            Assert.False(store.Current.AutoHideWhenDocked);
+
+            // If user explicitly picked Left edge, turning ON auto-collapse preserves Left edge
+            store.Update(s => s.DefaultDockEdge = DockEdge.Left);
+            Assert.False(vm.ToggleLockExpand());
+            Assert.True(store.Current.AutoHideWhenDocked);
+            Assert.Equal(DockEdge.Left, store.Current.DefaultDockEdge);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
     }
 }

@@ -145,7 +145,7 @@
                             </Style.Triggers>
                         </Style>
                     </Border.Style>
-                    <controls:GripPetControl Pet="{Binding ActiveGripPet}" PetLevel="{Binding ActiveGripPetLevel}" IsHorizontalGrip="False" PetSize="26" />
+                    <controls:GripPetControl Pet="{Binding ActiveGripPet}" IsHorizontalGrip="False" PetSize="26" />
                 </Border>
 
                 <Button x:Name="AppSelectorButton"

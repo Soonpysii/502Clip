@@ -37,6 +37,8 @@
         <GradientStop Color="#EFEFF3" Offset="1" />
     </LinearGradientBrush>
 
+    <SolidColorBrush x:Key="ShellGlassSheenBrush" Color="Transparent" />
+
     <LinearGradientBrush x:Key="ShellInnerHighlightBrush" StartPoint="0,0" EndPoint="0,1">
         <GradientStop Color="#F2FFFFFF" Offset="0" />
         <GradientStop Color="#55FFFFFF" Offset="0.35" />

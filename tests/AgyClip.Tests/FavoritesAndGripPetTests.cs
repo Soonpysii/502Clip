@@ -358,10 +358,25 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.Equal("light", store.Current.Theme);
         AppThemeService.SetTheme("dark");
         Assert.True(AppThemeService.IsDark);
+        Assert.False(AppThemeService.IsGlass);
         var darkBg = StripColorPalette.GetSwatch(0).Background.Color;
+
+        AppThemeService.SetTheme(AppThemeService.GlassLight);
+        Assert.False(AppThemeService.IsDark);
+        Assert.True(AppThemeService.IsGlass);
+        var glassLightBg = StripColorPalette.GetSwatch(0).Background.Color;
+        Assert.True(glassLightBg.A is >= 190 and < 255); // Dense frosted translucency
+
+        AppThemeService.SetTheme(AppThemeService.GlassDark);
+        Assert.True(AppThemeService.IsDark);
+        Assert.True(AppThemeService.IsGlass);
+        var glassDarkBg = StripColorPalette.GetSwatch(0).Background.Color;
+        Assert.True(glassDarkBg.A is >= 190 and < 255);
+        Assert.NotEqual(glassLightBg, glassDarkBg);
 
         AppThemeService.SetTheme("light");
         Assert.False(AppThemeService.IsDark);
+        Assert.False(AppThemeService.IsGlass);
         var lightBg = StripColorPalette.GetSwatch(0).Background.Color;
         Assert.NotEqual(lightBg, darkBg);
 

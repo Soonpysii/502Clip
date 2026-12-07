@@ -28,7 +28,7 @@
                         </Style.Triggers>
                     </Style>
                 </Border.Style>
-                <controls:GripPetControl Pet="{Binding ActiveGripPet}" PetLevel="{Binding ActiveGripPetLevel}" IsHorizontalGrip="True" PetSize="26" />
+                <controls:GripPetControl Pet="{Binding ActiveGripPet}" IsHorizontalGrip="True" PetSize="26" />
             </Border>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,5">

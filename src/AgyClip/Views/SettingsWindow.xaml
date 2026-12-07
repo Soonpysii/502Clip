@@ -59,6 +59,8 @@
                             <ComboBox x:Name="ThemeComboBox" Grid.Column="1" Height="30" SelectionChanged="ThemeComboBox_SelectionChanged">
                                 <ComboBoxItem Content="{DynamicResource Str_ThemeLight}" Tag="light" />
                                 <ComboBoxItem Content="{DynamicResource Str_ThemeDark}" Tag="dark" />
+                                <ComboBoxItem Content="{DynamicResource Str_ThemeGlassLight}" Tag="glass-light" />
+                                <ComboBoxItem Content="{DynamicResource Str_ThemeGlassDark}" Tag="glass-dark" />
                             </ComboBox>
                         </Grid>
 

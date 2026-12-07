@@ -1,9 +1,11 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using AgyClip.Models;
 using AgyClip.Services;
 using AgyClip.ViewModels;
+using Brushes = System.Windows.Media.Brushes;
 using ContextMenu = System.Windows.Controls.ContextMenu;
 using MenuItem = System.Windows.Controls.MenuItem;
 
@@ -178,16 +180,7 @@ public static class ClipContextMenuBuilder
 
         if (activeSnap.IsSupported)
         {
-            string xpLabel = activeSnap.Level >= GripPetGrowthConstants.MaxLevel
-                ? "MAX"
-                : $"{Math.Floor(activeSnap.CurrentLevelXp):0}/{Math.Ceiling(activeSnap.NextLevelXp):0} XP";
-
-            menu.Items.Add(new MenuItem
-            {
-                Header = $"{activeSnap.DisplayName} · Lv.{activeSnap.Level} ({xpLabel})",
-                IsEnabled = false,
-                FontWeight = FontWeights.SemiBold
-            });
+            menu.Items.Add(BuildPetIdentityCard(activeSnap));
 
             bool isCurrentAppIcon = !string.IsNullOrWhiteSpace(appIconPetId) &&
                                     string.Equals(appIconPetId, activePet.Id, StringComparison.OrdinalIgnoreCase);
@@ -235,5 +228,90 @@ public static class ClipContextMenuBuilder
         menu.Items.Add(manage);
 
         return menu;
+    }
+
+    private static Border BuildPetIdentityCard(GripPetGrowthSnapshot snap)
+    {
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(2, 2, 2, 4),
+            MinWidth = 178,
+            BorderThickness = new Thickness(1)
+        };
+        card.SetResourceReference(Border.BackgroundProperty, "BgStageBrush");
+        card.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+
+        var stack = new StackPanel();
+
+        var headerRow = new DockPanel();
+        var lvBadge = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(6.5, 1.5, 6.5, 1.5),
+            Margin = new Thickness(10, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        lvBadge.SetResourceReference(Border.BackgroundProperty, "BrandOrangeBrush");
+        lvBadge.Child = new TextBlock
+        {
+            Text = $"Lv.{snap.Level}",
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White
+        };
+        DockPanel.SetDock(lvBadge, Dock.Right);
+        headerRow.Children.Add(lvBadge);
+
+        var nameText = new TextBlock
+        {
+            Text = snap.DisplayName,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        nameText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        headerRow.Children.Add(nameText);
+        stack.Children.Add(headerRow);
+
+        double ratio = snap.ProgressRatio;
+        var track = new Border
+        {
+            Height = 4,
+            CornerRadius = new CornerRadius(2),
+            Margin = new Thickness(0, 7, 0, 4),
+            ClipToBounds = true
+        };
+        track.SetResourceReference(Border.BackgroundProperty, "BgSecondaryBrush");
+
+        if (ratio > 0)
+        {
+            var barGrid = new Grid();
+            double fillStar = Math.Max(0.04, Math.Min(1.0, ratio));
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(fillStar, GridUnitType.Star) });
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 1.0 - fillStar), GridUnitType.Star) });
+            var fill = new Border { CornerRadius = new CornerRadius(2) };
+            fill.SetResourceReference(Border.BackgroundProperty, "BrandOrangeGradientBrush");
+            Grid.SetColumn(fill, 0);
+            barGrid.Children.Add(fill);
+            track.Child = barGrid;
+        }
+        stack.Children.Add(track);
+
+        string xpLabel = snap.Level >= GripPetGrowthConstants.MaxLevel
+            ? "MAX"
+            : $"{Math.Floor(snap.CurrentLevelXp):0} / {Math.Ceiling(snap.NextLevelXp):0} XP";
+        var xpText = new TextBlock
+        {
+            Text = xpLabel,
+            FontSize = 10.5
+        };
+        xpText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+        stack.Children.Add(xpText);
+
+        card.Child = stack;
+        return card;
     }
 }

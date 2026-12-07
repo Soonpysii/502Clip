@@ -30,7 +30,10 @@
         </Border.RenderTransform>
 
         <Grid>
-            <!-- Subtle macOS glass specular inner rim -->
+            <!-- Liquid Glass diagonal frosted sheen (transparent in Light/Dark; subtle specular frost in Glass themes) -->
+            <Border Background="{DynamicResource ShellGlassSheenBrush}" CornerRadius="14" Panel.ZIndex="9" IsHitTestVisible="False" />
+
+            <!-- Subtle macOS / iOS glass specular inner rim -->
             <Border BorderBrush="{DynamicResource ShellInnerHighlightBrush}"
                     BorderThickness="1"
                     CornerRadius="14"

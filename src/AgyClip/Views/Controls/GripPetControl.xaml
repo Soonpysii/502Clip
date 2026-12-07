@@ -41,31 +41,5 @@
                 </TransformGroup>
             </Image.RenderTransform>
         </Image>
-
-        <!-- Brand-orange top-right level badge floating cleanly above the toolbar (delayed hide on mouse leave) -->
-        <Popup x:Name="LevelHoverPopup"
-               PlacementTarget="{Binding ElementName=PetImage}"
-               Placement="Relative"
-               HorizontalOffset="14"
-               VerticalOffset="-28"
-               AllowsTransparency="True"
-               Focusable="False"
-               StaysOpen="True"
-               PopupAnimation="None"
-               IsOpen="False">
-            <Border x:Name="LevelHoverPill"
-                    IsHitTestVisible="False"
-                    Background="{DynamicResource BrandOrangeBrush}"
-                    BorderThickness="0"
-                    CornerRadius="6"
-                    Padding="5.5,1.5"
-                    Opacity="0">
-                <TextBlock x:Name="LevelHoverText"
-                           FontSize="9.5"
-                           FontWeight="SemiBold"
-                           Foreground="#FFFFFF"
-                           LineHeight="11" />
-            </Border>
-        </Popup>
     </Grid>
 </UserControl>

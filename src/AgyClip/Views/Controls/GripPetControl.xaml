@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
-    <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+    <Grid Background="Transparent" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
         <!-- Classic Vertical 6-dot grip -->
         <Path x:Name="DotsVerticalPath"
               Data="{StaticResource IconGripVerticalGeo}"

@@ -1592,6 +1592,26 @@ internal static class BuiltInGripPetFactory
         double reactFps,
         double dragFps)
     {
+        // Merge reserved lowercase interactive-FX palette entries (guaranteed zero collision with uppercase sprite keys)
+        var fullPalette = new Dictionary<string, string>(palette, StringComparer.Ordinal)
+        {
+            ["o"] = "#1E1B24", // FX crisp dark outline
+            ["h"] = "#FF5C8A", // affectionate heart pink
+            ["j"] = "#FF9EB8", // soft heart highlight / blush
+            ["g"] = "#FDE047", // joyful gold sparkle
+            ["w"] = "#FFFFFF", // bright specular shine
+            ["q"] = "#38BDF8", // sad teardrop cyan / energy core
+            ["u"] = "#64748B", // gloomy mood lines & bowl rim
+            ["v"] = "#334155", // empty bowl shadow
+            ["m"] = "#FFD4A8", // gentle petting hand warm peach
+            ["f"] = ResolveTreatPrimaryColor(id),
+            ["e"] = ResolveTreatAccentColor(id)
+        };
+
+        var feedFrames = BuildFeedFrames(id, idleFrames, reactFrames);
+        var petFrames = BuildPettingFrames(idleFrames, reactFrames);
+        var hungryFrames = BuildHungryFrames(idleFrames);
+
         return new GripPetDefinition
         {
             SchemaVersion = GripPetDefinition.CurrentSchemaVersion,
@@ -1608,24 +1628,240 @@ internal static class BuiltInGripPetFactory
             {
                 Width = 32,
                 Height = 32,
-                Palette = palette,
+                Palette = fullPalette,
                 Frames = idleFrames,
                 States = new Dictionary<string, List<List<string>>>
                 {
                     [GripPetStateNames.Idle] = idleFrames,
                     [GripPetStateNames.React] = reactFrames,
                     [GripPetStateNames.Drag] = dragFrames,
-                    [GripPetStateNames.Sleep] = sleepFrames
+                    [GripPetStateNames.Sleep] = sleepFrames,
+                    [GripPetStateNames.Feed] = feedFrames,
+                    [GripPetStateNames.Pet] = petFrames,
+                    [GripPetStateNames.Hungry] = hungryFrames
                 },
                 StateFps = new Dictionary<string, double>
                 {
                     [GripPetStateNames.Idle] = idleFps,
                     [GripPetStateNames.React] = reactFps,
                     [GripPetStateNames.Drag] = dragFps,
-                    [GripPetStateNames.Sleep] = 1.0
+                    [GripPetStateNames.Sleep] = 1.0,
+                    [GripPetStateNames.Feed] = 9.5,
+                    [GripPetStateNames.Pet] = 8.5,
+                    [GripPetStateNames.Hungry] = 1.0
                 }
             }
         };
+    }
+
+    private static string ResolveTreatPrimaryColor(string id) => id switch
+    {
+        "pixel-cat" => "#38BDF8",      // tasty blue fish
+        "pixel-luigi" => "#22C55E",    // 1-UP green mushroom
+        "cyber-bot" => "#34D399",      // green energy battery
+        "iron-hero" => "#22D3EE",      // glowing arc energy core
+        "princess-zelda" => "#FF4D6D", // royal heart container
+        "happy-slime" => "#FB923C",    // juicy citrus candy
+        _ => "#EF4444"                 // red berry / mushroom / cherry
+    };
+
+    private static string ResolveTreatAccentColor(string id) => id switch
+    {
+        "pixel-mario" or "pixel-luigi" => "#FFF4E6", // mushroom spots & stem
+        "pixel-cat" => "#BAE6FD",                    // fish belly highlight
+        "cyber-bot" or "iron-hero" => "#FDE047",     // electric bolt accent
+        "princess-zelda" => "#FACC15",               // golden rim
+        _ => "#4ADE80"                               // fresh green leaf
+    };
+
+    private static List<List<string>> BuildFeedFrames(string id, List<List<string>> idleFrames, List<List<string>> reactFrames)
+    {
+        var frames = new List<List<string>>(6);
+        for (int i = 0; i < 6; i++)
+        {
+            // Expectant -> munching -> joyful full bounce
+            var baseFrame = i switch
+            {
+                0 => idleFrames[0],
+                1 => idleFrames[Math.Min(5, idleFrames.Count - 1)],
+                2 => idleFrames[Math.Min(2, idleFrames.Count - 1)],
+                3 => reactFrames[Math.Min(1, reactFrames.Count - 1)],
+                4 => reactFrames[Math.Min(2, reactFrames.Count - 1)],
+                _ => reactFrames[Math.Min(4, reactFrames.Count - 1)]
+            };
+
+            int shiftY = i is 1 or 3 ? 1 : (i == 4 ? -1 : 0);
+            var c = PixelCanvas32.FromRows(baseFrame, shiftX: 0, shiftY: shiftY);
+
+            if (i == 0)
+            {
+                // Treat flying in from top-right
+                DrawThemedTreat(c, id, 24, 9);
+                c.DrawSparkle(28, 5, 'g');
+            }
+            else if (i == 1)
+            {
+                // Treat approaching mouth
+                DrawThemedTreat(c, id, 21, 13);
+            }
+            else if (i == 2)
+            {
+                // Chomp! Crumb & happy sparkles around mouth
+                DrawThemedTreat(c, id, 18, 16);
+                c.Set(22, 13, 'g');
+                c.Set(23, 18, 'f');
+            }
+            else if (i == 3)
+            {
+                // Yummy chew + rosy blush glow + floating crumbs
+                c.FillRect(8, 15, 2, 1, 'j');
+                c.FillRect(22, 15, 2, 1, 'j');
+                c.DrawSparkle(5, 8, 'g');
+                c.DrawSparkle(26, 9, 'g');
+            }
+            else if (i == 4)
+            {
+                // Full & delighted: heart + gold stars!
+                c.DrawHeart(23, 3, 'h');
+                c.Set(24, 4, 'j');
+                c.DrawSparkle(4, 6, 'g');
+                c.DrawSparkle(27, 12, 'g');
+            }
+            else
+            {
+                // Satisfied glowing finish
+                c.DrawHeart(22, 2, 'h');
+                c.Set(23, 3, 'j');
+                c.DrawSparkle(6, 5, 'g');
+            }
+
+            frames.Add(c.ToRows());
+        }
+        return frames;
+    }
+
+    private static List<List<string>> BuildPettingFrames(List<List<string>> idleFrames, List<List<string>> reactFrames)
+    {
+        var frames = new List<List<string>>(6);
+        for (int i = 0; i < 6; i++)
+        {
+            // Cozy happy squinting/cuddle sway while being gently petted by mouse wheel
+            var baseFrame = i switch
+            {
+                0 => idleFrames[Math.Min(3, idleFrames.Count - 1)],
+                1 => reactFrames[Math.Min(4, reactFrames.Count - 1)],
+                2 => idleFrames[Math.Min(3, idleFrames.Count - 1)],
+                3 => reactFrames[Math.Min(1, reactFrames.Count - 1)],
+                4 => idleFrames[Math.Min(3, idleFrames.Count - 1)],
+                _ => reactFrames[Math.Min(5, reactFrames.Count - 1)]
+            };
+
+            int shiftX = i is 1 or 4 ? 1 : (i is 2 or 5 ? -1 : 0);
+            int shiftY = i % 2 == 0 ? 1 : 0; // gentle cozy squish downward
+            var c = PixelCanvas32.FromRows(baseFrame, shiftX, shiftY);
+
+            // Soft gentle petting hand/palm stroking across the top
+            int handX = 12 + (i % 4 == 0 ? -2 : i % 4 == 1 ? 1 : i % 4 == 2 ? 3 : 0);
+            int handY = 2 + (i % 2);
+            c.FillRect(handX, handY, 6, 3, 'm');
+            c.DrawLine(handX - 1, handY + 1, handX - 1, handY + 2, 'o');
+            c.DrawLine(handX + 6, handY + 1, handX + 6, handY + 2, 'o');
+            c.DrawLine(handX, handY - 1, handX + 5, handY - 1, 'o');
+            c.DrawLine(handX, handY + 3, handX + 5, handY + 3, 'o');
+            c.Set(handX + 1, handY, 'w');
+
+            // Rising affectionate pink hearts on both sides
+            int h1Y = 9 - (i % 3) * 2;
+            int h2Y = 12 - ((i + 1) % 3) * 2;
+            c.DrawHeart(2, h1Y, 'h');
+            c.Set(3, h1Y + 1, 'j');
+            c.DrawHeart(24, h2Y, 'h');
+            c.Set(25, h2Y + 1, 'j');
+
+            if (i % 2 == 1)
+                c.DrawSparkle(5, 3, 'j');
+
+            frames.Add(c.ToRows());
+        }
+        return frames;
+    }
+
+    private static List<List<string>> BuildHungryFrames(List<List<string>> idleFrames)
+    {
+        // Static sulky/hungry pose (shown after 30 minutes of no interaction, 0% CPU)
+        var baseFrame = idleFrames[0];
+        var c = PixelCanvas32.FromRows(baseFrame, shiftX: -1, shiftY: 2);
+
+        // Gloomy vertical manga-style depression lines top-left
+        c.DrawLine(3, 3, 3, 9, 'u');
+        c.DrawLine(5, 2, 5, 8, 'u');
+        c.DrawLine(7, 3, 7, 7, 'u');
+
+        // Sad shiny blue teardrop near cheek/eye
+        c.FillRect(9, 13, 2, 3, 'q');
+        c.Set(9, 13, 'w');
+        c.Set(10, 16, 'q');
+
+        // Empty little food bowl bottom-right (visual cue to click & feed!)
+        c.DrawLine(22, 26, 29, 26, 'o');
+        c.FillRect(22, 27, 8, 2, 'u');
+        c.FillRect(23, 29, 6, 1, 'v');
+        c.DrawLine(21, 27, 21, 29, 'o');
+        c.DrawLine(30, 27, 30, 29, 'o');
+        c.DrawLine(22, 30, 29, 30, 'o');
+        c.DrawLine(23, 27, 28, 27, 'w'); // empty inner rim glint
+
+        // Tiny dizzy hunger grumble dot above bowl
+        c.Set(26, 22, 'u');
+        c.Set(25, 23, 'u');
+        c.Set(27, 23, 'u');
+        c.Set(26, 24, 'u');
+
+        return new List<List<string>> { c.ToRows() };
+    }
+
+    private static void DrawThemedTreat(PixelCanvas32 c, string id, int cx, int cy)
+    {
+        if (id is "pixel-mario" or "pixel-luigi")
+        {
+            // Classic pixel mushroom
+            c.FillEllipse(cx, cy - 1, 3, 2, 'f');
+            c.Set(cx - 1, cy - 2, 'w');
+            c.Set(cx + 1, cy - 1, 'w');
+            c.FillRect(cx - 2, cy + 1, 4, 2, 'e');
+            c.DrawLine(cx - 2, cy - 3, cx + 2, cy - 3, 'o');
+        }
+        else if (id == "pixel-cat")
+        {
+            // Cute pixel fish treat
+            c.FillEllipse(cx, cy, 3, 2, 'f');
+            c.Set(cx - 1, cy, 'e');
+            c.Set(cx + 1, cy - 1, 'o');
+            c.FillTriangle(cx + 3, cy, cx + 5, cy - 2, cx + 5, cy + 2, 'f');
+        }
+        else if (id is "cyber-bot" or "iron-hero")
+        {
+            // Glowing energy cell / arc crystal
+            c.FillRect(cx - 2, cy - 2, 5, 5, 'o');
+            c.FillRect(cx - 1, cy - 1, 3, 3, 'f');
+            c.Set(cx, cy, 'w');
+            c.Set(cx, cy - 3, 'e');
+        }
+        else if (id == "princess-zelda")
+        {
+            // Royal Heart Container
+            c.DrawHeart(cx - 2, cy - 2, 'f');
+            c.Set(cx - 1, cy - 1, 'w');
+            c.Set(cx, cy - 3, 'e');
+        }
+        else
+        {
+            // Sweet plump berry / apple with green leaf
+            c.FillEllipse(cx, cy, 3, 3, 'f');
+            c.Set(cx - 1, cy - 1, 'w');
+            c.DrawLine(cx, cy - 3, cx + 2, cy - 4, 'e');
+            c.Set(cx + 1, cy - 3, 'e');
+        }
     }
 
     /// <summary>
@@ -1641,6 +1877,24 @@ internal static class BuiltInGripPetFactory
             for (int y = 0; y < Size; y++)
                 for (int x = 0; x < Size; x++)
                     _grid[y, x] = '.';
+        }
+
+        public static PixelCanvas32 FromRows(IReadOnlyList<string> rows, int shiftX = 0, int shiftY = 0)
+        {
+            var c = new PixelCanvas32();
+            int maxY = Math.Min(Size, rows.Count);
+            for (int y = 0; y < maxY; y++)
+            {
+                var row = rows[y];
+                int maxX = Math.Min(Size, row.Length);
+                for (int x = 0; x < maxX; x++)
+                {
+                    char ch = row[x];
+                    if (ch != '.' && ch != ' ')
+                        c.Set(x + shiftX, y + shiftY, ch);
+                }
+            }
+            return c;
         }
 
         public void Set(int x, int y, char ch)

@@ -134,7 +134,6 @@
                 <Border Width="28" Height="28"
                         CornerRadius="7"
                         Margin="0,0,5,0"
-                        Cursor="SizeAll"
                         ToolTip="{DynamicResource Str_GripPetTooltip}"
                         MouseRightButtonUp="GripPet_MouseRightButtonUp">
                     <Border.Style>

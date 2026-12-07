@@ -143,12 +143,18 @@ public partial class GripPetManagerWindow : Window
         ApplyStatePillStyle(StateBtnReact, _selectedPreviewState == GripPetState.React);
         ApplyStatePillStyle(StateBtnDrag, _selectedPreviewState == GripPetState.Drag);
         ApplyStatePillStyle(StateBtnSleep, _selectedPreviewState == GripPetState.Sleep);
+        ApplyStatePillStyle(StateBtnFeed, _selectedPreviewState == GripPetState.Feed);
+        ApplyStatePillStyle(StateBtnPet, _selectedPreviewState == GripPetState.Pet);
+        ApplyStatePillStyle(StateBtnHungry, _selectedPreviewState == GripPetState.Hungry);
 
         StageStateHintText.Text = _selectedPreviewState switch
         {
             GripPetState.React => AppLocalization.T("Str_PetStateHintReact"),
             GripPetState.Drag => AppLocalization.T("Str_PetStateHintDrag"),
             GripPetState.Sleep => AppLocalization.T("Str_PetStateHintSleep"),
+            GripPetState.Feed => AppLocalization.T("Str_PetStateHintFeed"),
+            GripPetState.Pet => AppLocalization.T("Str_PetStateHintPet"),
+            GripPetState.Hungry => AppLocalization.T("Str_PetStateHintHungry"),
             _ => AppLocalization.T("Str_PetStateHintIdle")
         };
     }

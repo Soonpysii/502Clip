@@ -162,18 +162,23 @@
                                    Margin="0,3,0,0" />
                     </StackPanel>
 
-                    <!-- 4-State Preview Switcher -->
+                    <!-- 7-State Preview Switcher -->
                     <StackPanel Grid.Row="3">
                         <TextBlock Text="{DynamicResource Str_PetMgrStatePreviewLabel}"
                                    FontSize="11.5"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    Margin="0,0,0,6" />
-                        <UniformGrid Columns="4" Margin="0,0,0,6">
-                            <Button x:Name="StateBtnIdle" Content="{DynamicResource Str_PetStateIdle}" Height="28" Margin="0,0,4,0" Click="StatePreview_Click" Tag="idle" />
-                            <Button x:Name="StateBtnReact" Content="{DynamicResource Str_PetStateReact}" Height="28" Margin="0,0,4,0" Click="StatePreview_Click" Tag="react" />
-                            <Button x:Name="StateBtnDrag" Content="{DynamicResource Str_PetStateDrag}" Height="28" Margin="0,0,4,0" Click="StatePreview_Click" Tag="drag" />
-                            <Button x:Name="StateBtnSleep" Content="{DynamicResource Str_PetStateSleep}" Height="28" Margin="0" Click="StatePreview_Click" Tag="sleep" />
+                        <UniformGrid Columns="4" Margin="0,0,0,4">
+                            <Button x:Name="StateBtnIdle" Content="{DynamicResource Str_PetStateIdle}" Height="26" Margin="0,0,4,0" Click="StatePreview_Click" Tag="idle" />
+                            <Button x:Name="StateBtnReact" Content="{DynamicResource Str_PetStateReact}" Height="26" Margin="0,0,4,0" Click="StatePreview_Click" Tag="react" />
+                            <Button x:Name="StateBtnDrag" Content="{DynamicResource Str_PetStateDrag}" Height="26" Margin="0,0,4,0" Click="StatePreview_Click" Tag="drag" />
+                            <Button x:Name="StateBtnSleep" Content="{DynamicResource Str_PetStateSleep}" Height="26" Margin="0" Click="StatePreview_Click" Tag="sleep" />
+                        </UniformGrid>
+                        <UniformGrid Columns="3" Margin="0,0,0,6">
+                            <Button x:Name="StateBtnFeed" Content="{DynamicResource Str_PetStateFeed}" Height="26" Margin="0,0,4,0" Click="StatePreview_Click" Tag="feed" />
+                            <Button x:Name="StateBtnPet" Content="{DynamicResource Str_PetStatePet}" Height="26" Margin="0,0,4,0" Click="StatePreview_Click" Tag="pet" />
+                            <Button x:Name="StateBtnHungry" Content="{DynamicResource Str_PetStateHungry}" Height="26" Margin="0" Click="StatePreview_Click" Tag="hungry" />
                         </UniformGrid>
                         <TextBlock x:Name="StageStateHintText"
                                    FontSize="11"

@@ -18,25 +18,37 @@ public sealed class GripPetRenderedStateSet
         Array.Empty<GripPetRenderedFrame>(),
         Array.Empty<GripPetRenderedFrame>(),
         Array.Empty<GripPetRenderedFrame>(),
+        Array.Empty<GripPetRenderedFrame>(),
+        Array.Empty<GripPetRenderedFrame>(),
+        Array.Empty<GripPetRenderedFrame>(),
         Array.Empty<GripPetRenderedFrame>());
 
     public IReadOnlyList<GripPetRenderedFrame> Idle { get; }
     public IReadOnlyList<GripPetRenderedFrame> React { get; }
     public IReadOnlyList<GripPetRenderedFrame> Drag { get; }
     public IReadOnlyList<GripPetRenderedFrame> Sleep { get; }
+    public IReadOnlyList<GripPetRenderedFrame> Feed { get; }
+    public IReadOnlyList<GripPetRenderedFrame> Pet { get; }
+    public IReadOnlyList<GripPetRenderedFrame> Hungry { get; }
 
-    public bool HasAnyFrames => Idle.Count > 0 || React.Count > 0 || Drag.Count > 0 || Sleep.Count > 0;
+    public bool HasAnyFrames => Idle.Count > 0 || React.Count > 0 || Drag.Count > 0 || Sleep.Count > 0 || Feed.Count > 0 || Pet.Count > 0 || Hungry.Count > 0;
 
     public GripPetRenderedStateSet(
         IReadOnlyList<GripPetRenderedFrame> idle,
         IReadOnlyList<GripPetRenderedFrame> react,
         IReadOnlyList<GripPetRenderedFrame> drag,
-        IReadOnlyList<GripPetRenderedFrame> sleep)
+        IReadOnlyList<GripPetRenderedFrame> sleep,
+        IReadOnlyList<GripPetRenderedFrame>? feed = null,
+        IReadOnlyList<GripPetRenderedFrame>? pet = null,
+        IReadOnlyList<GripPetRenderedFrame>? hungry = null)
     {
         Idle = idle;
         React = react.Count > 0 ? react : idle;
         Drag = drag.Count > 0 ? drag : idle;
         Sleep = sleep.Count > 0 ? sleep : (idle.Count > 0 ? new[] { idle[0] } : Array.Empty<GripPetRenderedFrame>());
+        Feed = feed is { Count: > 0 } ? feed : React;
+        Pet = pet is { Count: > 0 } ? pet : React;
+        Hungry = hungry is { Count: > 0 } ? hungry : Sleep;
     }
 
     public IReadOnlyList<GripPetRenderedFrame> GetFrames(GripPetState state) => state switch
@@ -44,6 +56,9 @@ public sealed class GripPetRenderedStateSet
         GripPetState.React => React,
         GripPetState.Drag => Drag,
         GripPetState.Sleep => Sleep,
+        GripPetState.Feed => Feed,
+        GripPetState.Pet => Pet,
+        GripPetState.Hungry => Hungry,
         _ => Idle
     };
 }
@@ -129,6 +144,9 @@ public static class GripPetRenderer
         var reactRows = GetStateRows(GripPetState.React);
         var dragRows = GetStateRows(GripPetState.Drag);
         var sleepRows = GetStateRows(GripPetState.Sleep);
+        var feedRows = GetStateRows(GripPetState.Feed);
+        var petRows = GetStateRows(GripPetState.Pet);
+        var hungryRows = GetStateRows(GripPetState.Hungry);
 
         var react = reactRows is not null
             ? RenderPixelFrameList(data.Width, data.Height, palette, reactRows, ResolveStateDelayMs(data.StateFps, GripPetState.React, Math.Max(45, (int)(defaultDelayMs * 0.8))))
@@ -139,8 +157,17 @@ public static class GripPetRenderer
         IReadOnlyList<GripPetRenderedFrame> sleep = sleepRows is not null
             ? RenderPixelFrameList(data.Width, data.Height, palette, sleepRows, ResolveStateDelayMs(data.StateFps, GripPetState.Sleep, 1000))
             : new[] { idle[0] };
+        var feed = feedRows is not null
+            ? RenderPixelFrameList(data.Width, data.Height, palette, feedRows, ResolveStateDelayMs(data.StateFps, GripPetState.Feed, Math.Max(45, (int)(defaultDelayMs * 0.85))))
+            : react;
+        var petting = petRows is not null
+            ? RenderPixelFrameList(data.Width, data.Height, palette, petRows, ResolveStateDelayMs(data.StateFps, GripPetState.Pet, Math.Max(45, (int)(defaultDelayMs * 0.9))))
+            : react;
+        IReadOnlyList<GripPetRenderedFrame> hungry = hungryRows is not null
+            ? RenderPixelFrameList(data.Width, data.Height, palette, hungryRows, ResolveStateDelayMs(data.StateFps, GripPetState.Hungry, 1000))
+            : sleep;
 
-        return new GripPetRenderedStateSet(idle, react, drag, sleep);
+        return new GripPetRenderedStateSet(idle, react, drag, sleep, feed, petting, hungry);
     }
 
     private static List<GripPetRenderedFrame> RenderPixelFrameList(
@@ -222,7 +249,10 @@ public static class GripPetRenderer
         var react = RenderSvgFrameList(data.ViewBoxWidth, data.ViewBoxHeight, GetStateLayers(GripPetState.React), ResolveStateDelayMs(data.StateFps, GripPetState.React, defaultDelayMs));
         var drag = RenderSvgFrameList(data.ViewBoxWidth, data.ViewBoxHeight, GetStateLayers(GripPetState.Drag), ResolveStateDelayMs(data.StateFps, GripPetState.Drag, defaultDelayMs));
         var sleep = RenderSvgFrameList(data.ViewBoxWidth, data.ViewBoxHeight, GetStateLayers(GripPetState.Sleep), ResolveStateDelayMs(data.StateFps, GripPetState.Sleep, 1000));
-        return new GripPetRenderedStateSet(idle, react, drag, sleep);
+        var feed = RenderSvgFrameList(data.ViewBoxWidth, data.ViewBoxHeight, GetStateLayers(GripPetState.Feed), ResolveStateDelayMs(data.StateFps, GripPetState.Feed, defaultDelayMs));
+        var petting = RenderSvgFrameList(data.ViewBoxWidth, data.ViewBoxHeight, GetStateLayers(GripPetState.Pet), ResolveStateDelayMs(data.StateFps, GripPetState.Pet, defaultDelayMs));
+        var hungry = RenderSvgFrameList(data.ViewBoxWidth, data.ViewBoxHeight, GetStateLayers(GripPetState.Hungry), ResolveStateDelayMs(data.StateFps, GripPetState.Hungry, 1000));
+        return new GripPetRenderedStateSet(idle, react, drag, sleep, feed, petting, hungry);
     }
 
     private static List<GripPetRenderedFrame> RenderSvgFrameList(double viewBoxW, double viewBoxH, List<List<GripPetSvgLayer>>? frames, int delayMs)
@@ -305,14 +335,22 @@ public static class GripPetRenderer
         var reactImg = FindStateImg(GripPetState.React);
         var dragImg = FindStateImg(GripPetState.Drag);
         var sleepImg = FindStateImg(GripPetState.Sleep);
+        var feedImg = FindStateImg(GripPetState.Feed);
+        var petImg = FindStateImg(GripPetState.Pet);
+        var hungryImg = FindStateImg(GripPetState.Hungry);
 
         var react = reactImg is not null ? RenderImageFrames(reactImg, defaultDelayMs) : (IReadOnlyList<GripPetRenderedFrame>)idle;
         var drag = dragImg is not null ? RenderImageFrames(dragImg, defaultDelayMs) : (IReadOnlyList<GripPetRenderedFrame>)idle;
         IReadOnlyList<GripPetRenderedFrame> sleep = sleepImg is not null
             ? RenderImageFrames(sleepImg, 1000)
             : new[] { idle[0] };
+        var feed = feedImg is not null ? RenderImageFrames(feedImg, defaultDelayMs) : react;
+        var petting = petImg is not null ? RenderImageFrames(petImg, defaultDelayMs) : react;
+        IReadOnlyList<GripPetRenderedFrame> hungry = hungryImg is not null
+            ? RenderImageFrames(hungryImg, 1000)
+            : sleep;
 
-        return new GripPetRenderedStateSet(idle, react, drag, sleep);
+        return new GripPetRenderedStateSet(idle, react, drag, sleep, feed, petting, hungry);
     }
 
     private static List<GripPetRenderedFrame> RenderImageFrames(GripPetImageData? data, int defaultDelayMs)

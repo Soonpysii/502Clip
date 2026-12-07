@@ -14,11 +14,15 @@ namespace AgyClip.Views.Controllers;
 /// </summary>
 public sealed class WindowDragController
 {
+    private const int DragThresholdPx = 4;
+
     private readonly Window _window;
     private Win32WindowStyles.POINT _startCursorPx;
     private double _startLeftDip;
     private double _startTopDip;
     private DpiScale _dragDpi;
+    private bool _startedOnGripPet;
+    private bool _movedBeyondThreshold;
 
     public bool IsDragging { get; private set; }
     public event EventHandler? DragCompleted;
@@ -54,8 +58,11 @@ public sealed class WindowDragController
         _startLeftDip = _window.Left;
         _startTopDip = _window.Top;
         _dragDpi = VisualTreeHelper.GetDpi(_window);
+        _startedOnGripPet = IsAncestorOfType<GripPetControl>(origin);
+        _movedBeyondThreshold = false;
         IsDragging = true;
-        GripPetActivityBus.SetDragging(true);
+        if (!_startedOnGripPet)
+            GripPetActivityBus.SetDragging(true);
         _window.CaptureMouse();
         e.Handled = true;
         return true;
@@ -73,8 +80,20 @@ public sealed class WindowDragController
 
         if (Win32WindowStyles.GetCursorPos(out var cur))
         {
-            double dxDip = (cur.X - _startCursorPx.X) / _dragDpi.DpiScaleX;
-            double dyDip = (cur.Y - _startCursorPx.Y) / _dragDpi.DpiScaleY;
+            int dxPx = cur.X - _startCursorPx.X;
+            int dyPx = cur.Y - _startCursorPx.Y;
+            if (!_movedBeyondThreshold)
+            {
+                if (Math.Abs(dxPx) < DragThresholdPx && Math.Abs(dyPx) < DragThresholdPx)
+                    return;
+
+                _movedBeyondThreshold = true;
+                if (_startedOnGripPet)
+                    GripPetActivityBus.SetDragging(true);
+            }
+
+            double dxDip = dxPx / _dragDpi.DpiScaleX;
+            double dyDip = dyPx / _dragDpi.DpiScaleY;
             _window.Left = _startLeftDip + dxDip;
             _window.Top = _startTopDip + dyDip;
         }
@@ -93,18 +112,24 @@ public sealed class WindowDragController
     {
         if (!IsDragging) return;
 
+        bool wasPetClick = _startedOnGripPet && !_movedBeyondThreshold;
         try
         {
             IsDragging = false;
+            _startedOnGripPet = false;
+            _movedBeyondThreshold = false;
             if (_window.IsMouseCaptured)
                 _window.ReleaseMouseCapture();
 
-            DragCompleted?.Invoke(this, EventArgs.Empty);
+            if (!wasPetClick)
+                DragCompleted?.Invoke(this, EventArgs.Empty);
         }
         finally
         {
             IsDragging = false;
             GripPetActivityBus.SetDragging(false);
+            if (wasPetClick)
+                GripPetActivityBus.PulseFeed();
             if (_window.IsMouseCaptured)
                 _window.ReleaseMouseCapture();
         }

@@ -58,11 +58,12 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                 bool shouldWrite = !File.Exists(refPath);
                 if (!shouldWrite)
                 {
-                    // Upgrade older v1 16x16 official reference files to v2 32x32 multi-state automatically
+                    // Upgrade older official reference files automatically when new states are added
                     try
                     {
                         var existingText = File.ReadAllText(refPath, Encoding.UTF8);
-                        if (!existingText.Contains("\"schemaVersion\": 2", StringComparison.Ordinal))
+                        if (!existingText.Contains("\"schemaVersion\": 2", StringComparison.Ordinal) ||
+                            !existingText.Contains("\"hungry\"", StringComparison.Ordinal))
                             shouldWrite = true;
                     }
                     catch
@@ -90,11 +91,14 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
 
         【必须严格遵守的 4 条格式红线】
         1. 支持 16×16 或 32×32（推荐 32×32 更细腻，width 与 height 保持一致）。每帧是字符串数组，每行字符数必须严格等于 width；"." 表示透明，不要把 "." 写入 palette。
-        2. 使用 schemaVersion: 2，在 pixel.states 中提供 4 个独立状态（每个状态都是二维数组 string[][]，严禁重复同名键、严禁写成一维数组）：
+        2. 使用 schemaVersion: 2，在 pixel.states 中提供独立状态（每个状态都是二维数组 string[][]，严禁重复同名键、严禁写成一维数组）：
            - "idle"（待机，4~6 帧）：呼吸、眨眼、轻晃等自然动作
            - "react"（交互欢呼，4~6 帧）：跳跃、冒爱心/星星/闪电等欢呼动作
            - "drag"（拖拽中，3~4 帧）：悬空蹬腿、加速冲刺、晃动等动作
+           - "feed"（投喂，4~6 帧，可选）：点击桌宠时吃美食、咀嚼冒星光
+           - "pet"（抚摸，4~6 帧，可选）：滚轮抚摸时眯眼撒娇冒粉色爱心
            - "sleep"（休眠静置，1 帧）：闭眼趴卧/打盹 + zZ（闲置 10 秒后静态显示）
+           - "hungry"（饥饿不开心，1 帧，可选）：30 分钟未互动时委屈流泪+空饭碗静态图
         3. 各状态的帧之间必须有明显可见的像素动作差异（严禁复制粘贴完全相同的帧）。
         4. 输出前自检：纯合法 UTF-8 JSON、无 // 注释、无省略号、无重复键、每帧行数 == height、每行字符数 == width。
 
@@ -213,11 +217,14 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
         ==================================================
 
         本目录已内置 10 套官方 32×32 多状态动画桌宠（elec-mouse、chomp-ball、pixel-cat、arcade-ghost、cyber-bot、happy-slime、pixel-mario、pixel-luigi、iron-hero、princess-zelda）供参考学习。
-        每套桌宠包含 4 种独立状态动画：
-        - idle  ：待机活跃（鼠标移入或操作后 10 秒内）
-        - react ：交互欢呼（复制、粘贴、存入、截屏、收藏时触发）
-        - drag  ：拖拽中（按住拖动悬浮条时触发）
-        - sleep ：静置休眠（10 秒无操作后静态显示，0% CPU）
+        每套桌宠包含 7 种独立状态动画：
+        - idle   ：待机活跃（鼠标移入或操作后 10 秒内）
+        - react  ：交互欢呼（复制、粘贴、存入、截屏、收藏时触发）
+        - drag   ：拖拽中（按住拖动悬浮条时触发）
+        - feed   ：投喂美食（单击桌宠时触发）
+        - pet    ：温柔抚摸（在桌宠上滚动鼠标滚轮时触发）
+        - sleep  ：静置休眠（10 秒无操作后静态显示，0% CPU）
+        - hungry ：饿了不开心（30 分钟无互动后静态显示，单击投喂或滚轮抚摸即可恢复）
 
         如何添加自己的桌宠：
         1. 导入图片 / GIF：在 502Clip 右键桌宠 ->「管理桌宠...」-> 点击「导入图片 / GIF」或直接拖入窗口即可；自定义桌宠还可在右侧预览区分别为 4 种状态绑定不同的 GIF/PNG。

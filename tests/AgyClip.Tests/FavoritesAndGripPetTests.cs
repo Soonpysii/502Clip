@@ -126,7 +126,7 @@ public sealed class FavoritesAndGripPetTests : IDisposable
             Assert.NotNull(pet.Pixel);
             Assert.Equal(32, pet.Pixel!.Width);
             Assert.Equal(32, pet.Pixel.Height);
-            Assert.Equal(4, pet.GetDefinedStateCount());
+            Assert.Equal(7, pet.GetDefinedStateCount());
             Assert.NotEmpty(pet.Pixel.Frames);
             foreach (var frame in pet.Pixel.Frames)
             {
@@ -139,8 +139,18 @@ public sealed class FavoritesAndGripPetTests : IDisposable
             Assert.True(stateSet.React.Count >= 4);
             Assert.True(stateSet.Drag.Count >= 3);
             Assert.Single(stateSet.Sleep);
+            Assert.True(stateSet.Feed.Count >= 4);
+            Assert.True(stateSet.Pet.Count >= 4);
+            Assert.Single(stateSet.Hungry);
 
-            Assert.All(stateSet.Idle.Concat(stateSet.React).Concat(stateSet.Drag).Concat(stateSet.Sleep), f =>
+            var allFrames = stateSet.Idle
+                .Concat(stateSet.React)
+                .Concat(stateSet.Drag)
+                .Concat(stateSet.Sleep)
+                .Concat(stateSet.Feed)
+                .Concat(stateSet.Pet)
+                .Concat(stateSet.Hungry);
+            Assert.All(allFrames, f =>
             {
                 Assert.NotNull(f.Image);
                 Assert.True(f.Image.IsFrozen);
@@ -149,6 +159,13 @@ public sealed class FavoritesAndGripPetTests : IDisposable
                 Assert.True(f.DelayMs >= 35);
             });
         }
+
+        // Verify 30-minute hunger threshold logic and translucent dot cursor creation
+        GripPetActivityBus.MarkInteractionNow();
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Assert.False(GripPetActivityBus.IsHungryAt(nowMs + 10_000));
+        Assert.True(GripPetActivityBus.IsHungryAt(nowMs + GripPetActivityBus.HungryThresholdMs + 1000));
+        Assert.NotNull(Win32CursorHelper.GetSharedTranslucentDotCursor());
     }
 
     [Fact]

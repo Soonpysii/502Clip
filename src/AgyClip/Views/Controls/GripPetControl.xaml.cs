@@ -1,35 +1,76 @@
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using AgyClip.Models;
+using AgyClip.Native;
+using Cursors = System.Windows.Input.Cursors;
 using UserControl = System.Windows.Controls.UserControl;
 
 namespace AgyClip.Views.Controls;
 
 /// <summary>
 /// Lightweight multi-state activity bus so 502Clip interactions trigger dedicated desktop pet animations:
-/// Idle (hover/active), React (copy/paste/save/screenshot/favorite), Drag (dragging strip), and Sleep (10s idle -> static 0% CPU).
+/// Idle (hover/active), React (copy/paste/save/screenshot/favorite), Drag (dragging strip),
+/// Feed (click pet), Pet (scroll wheel on pet), Sleep (10s idle -> static 0% CPU), and Hungry (30m no interaction -> static sad pose).
 /// </summary>
 public static class GripPetActivityBus
 {
+    public const long HungryThresholdMs = 30L * 60L * 1000L; // 30 minutes
+
+    private static long _lastInteractionUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    public static long LastInteractionUtcMs => System.Threading.Interlocked.Read(ref _lastInteractionUtcMs);
+
     public static event Action<GripPetState>? StateTriggered;
     public static event Action<bool>? DragStateChanged;
 
     public static void Pulse() => WakeIdle();
     public static void WakeIdle() => StateTriggered?.Invoke(GripPetState.Idle);
-    public static void PulseReact() => StateTriggered?.Invoke(GripPetState.React);
-    public static void SetDragging(bool isDragging) => DragStateChanged?.Invoke(isDragging);
+
+    public static void PulseReact()
+    {
+        MarkInteractionNow();
+        StateTriggered?.Invoke(GripPetState.React);
+    }
+
+    public static void PulseFeed()
+    {
+        MarkInteractionNow();
+        StateTriggered?.Invoke(GripPetState.Feed);
+    }
+
+    public static void PulsePet()
+    {
+        MarkInteractionNow();
+        StateTriggered?.Invoke(GripPetState.Pet);
+    }
+
+    public static void SetDragging(bool isDragging)
+    {
+        if (isDragging) MarkInteractionNow();
+        DragStateChanged?.Invoke(isDragging);
+    }
+
+    public static void MarkInteractionNow() =>
+        System.Threading.Interlocked.Exchange(ref _lastInteractionUtcMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+    public static bool IsHungryAt(long nowUtcMs) =>
+        (nowUtcMs - LastInteractionUtcMs) >= HungryThresholdMs;
 }
 
 /// <summary>
-/// High-clarity multi-state animated desktop-pet control supporting 32x32/16x16 pixel art, SVG paths,
-/// and single/multi-state GIF/PNG images with smooth spring feedback and 0% CPU idle sleep.
+/// High-clarity 7-state animated desktop-pet control supporting 32x32/16x16 pixel art, SVG paths,
+/// and single/multi-state GIF/PNG images with click-to-feed, wheel-to-pet, 10s sleep, 30m hungry mood,
+/// and a subtle translucent dot cursor that never blocks the sprite.
 /// </summary>
 public partial class GripPetControl : UserControl
 {
     private const long IdleSleepMs = 10_000;
     private const long ReactDurationMs = 2_200;
+    private const long FeedDurationMs = 2_600;
+    private const long PetDurationMs = 2_400;
 
     public static readonly DependencyProperty PetProperty = DependencyProperty.Register(
         nameof(Pet),
@@ -62,6 +103,7 @@ public partial class GripPetControl : UserControl
         new PropertyMetadata(null, OnPreviewStateChanged));
 
     private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _hungerTimer;
     private GripPetRenderedStateSet _stateSet = GripPetRenderedStateSet.Empty;
     private IReadOnlyList<GripPetRenderedFrame> _activeFrames = Array.Empty<GripPetRenderedFrame>();
     private GripPetState _currentState = GripPetState.Idle;
@@ -69,6 +111,8 @@ public partial class GripPetControl : UserControl
     private double _bounceAmp;
     private long _lastActivityUtcMs;
     private long _reactUntilUtcMs;
+    private long _feedUntilUtcMs;
+    private long _petUntilUtcMs;
     private bool _isDragging;
 
     public GripPetDefinition? Pet
@@ -106,6 +150,14 @@ public partial class GripPetControl : UserControl
         InitializeComponent();
         _timer = new DispatcherTimer(DispatcherPriority.Render);
         _timer.Tick += OnFrameTick;
+
+        _hungerTimer = new DispatcherTimer(DispatcherPriority.Background);
+        _hungerTimer.Tick += (_, _) =>
+        {
+            _hungerTimer.Stop();
+            SyncStateAndPlayback(forceResetFrame: false);
+        };
+
         _lastActivityUtcMs = NowMs();
 
         IsVisibleChanged += (_, _) =>
@@ -115,6 +167,7 @@ public partial class GripPetControl : UserControl
         };
         Loaded += (_, _) =>
         {
+            ApplyInteractiveCursor();
             SubscribeBus();
             SyncStateAndPlayback(forceResetFrame: false);
         };
@@ -122,12 +175,30 @@ public partial class GripPetControl : UserControl
         {
             UnsubscribeBus();
             _timer.Stop();
+            _hungerTimer.Stop();
         };
         MouseEnter += (_, _) =>
         {
-            if (PreviewState is null)
+            // Keep hungry pose visible until the user actually feeds/pets/interacts
+            if (PreviewState is null && !GripPetActivityBus.IsHungryAt(NowMs()))
                 WakeUp(GripPetState.Idle);
         };
+        PreviewMouseWheel += (_, e) =>
+        {
+            if (PreviewState is not null || !_stateSet.HasAnyFrames) return;
+            GripPetActivityBus.PulsePet();
+            e.Handled = true;
+        };
+    }
+
+    private void ApplyInteractiveCursor()
+    {
+        if (PreviewState is not null)
+        {
+            Cursor = Cursors.Arrow;
+            return;
+        }
+        Cursor = Win32CursorHelper.GetSharedTranslucentDotCursor() ?? Cursors.Hand;
     }
 
     private void SubscribeBus()
@@ -175,19 +246,31 @@ public partial class GripPetControl : UserControl
     {
         long now = NowMs();
         _lastActivityUtcMs = now;
-        if (trigger == GripPetState.React)
+        if (trigger == GripPetState.Feed)
+        {
+            _feedUntilUtcMs = now + FeedDurationMs;
+            PlayPopSpring(1.16);
+        }
+        else if (trigger == GripPetState.Pet)
+        {
+            _petUntilUtcMs = now + PetDurationMs;
+            PlayPopSpring(1.10);
+        }
+        else if (trigger == GripPetState.React)
         {
             _reactUntilUtcMs = now + ReactDurationMs;
-            PlayPopSpring();
+            PlayPopSpring(1.13);
         }
-        SyncStateAndPlayback(forceResetFrame: trigger == GripPetState.React);
+
+        bool reset = trigger is GripPetState.React or GripPetState.Feed or GripPetState.Pet;
+        SyncStateAndPlayback(forceResetFrame: reset);
     }
 
-    private void PlayPopSpring()
+    private void PlayPopSpring(double peakScale = 1.13)
     {
         if (!IsVisible || PetImage.Visibility != Visibility.Visible) return;
         var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.45 };
-        var anim = new DoubleAnimation(1.13, 1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease };
+        var anim = new DoubleAnimation(peakScale, 1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease };
         PopScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
         PopScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
     }
@@ -195,11 +278,12 @@ public partial class GripPetControl : UserControl
     private void PauseToStatic()
     {
         _timer.Stop();
+        _hungerTimer.Stop();
         _frameIndex = 0;
         ResetTransforms();
-        var sleepFrames = _stateSet.Sleep;
-        if (sleepFrames.Count > 0)
-            PetImage.Source = sleepFrames[0].Image;
+        var staticFrames = GripPetActivityBus.IsHungryAt(NowMs()) ? _stateSet.Hungry : _stateSet.Sleep;
+        if (staticFrames.Count > 0)
+            PetImage.Source = staticFrames[0].Image;
     }
 
     private void ResetTransforms()
@@ -231,8 +315,9 @@ public partial class GripPetControl : UserControl
     {
         if (d is GripPetControl ctrl)
         {
+            ctrl.ApplyInteractiveCursor();
             ctrl.SubscribeBus();
-            if (ctrl.PreviewState == GripPetState.React)
+            if (ctrl.PreviewState is GripPetState.React or GripPetState.Feed or GripPetState.Pet)
                 ctrl.PlayPopSpring();
             ctrl.SyncStateAndPlayback(forceResetFrame: true);
         }
@@ -241,6 +326,7 @@ public partial class GripPetControl : UserControl
     private void RebuildVisual()
     {
         _timer.Stop();
+        _hungerTimer.Stop();
         _frameIndex = 0;
         ResetTransforms();
 
@@ -279,13 +365,41 @@ public partial class GripPetControl : UserControl
             return GripPetState.Drag;
 
         long now = NowMs();
+        if (now < _feedUntilUtcMs)
+            return GripPetState.Feed;
+
+        if (now < _petUntilUtcMs)
+            return GripPetState.Pet;
+
         if (now < _reactUntilUtcMs)
             return GripPetState.React;
 
-        if (!AlwaysAnimate && (now - _lastActivityUtcMs >= IdleSleepMs))
-            return GripPetState.Sleep;
+        if (!AlwaysAnimate)
+        {
+            if (GripPetActivityBus.IsHungryAt(now))
+                return GripPetState.Hungry;
+
+            if (now - _lastActivityUtcMs >= IdleSleepMs)
+                return GripPetState.Sleep;
+        }
 
         return GripPetState.Idle;
+    }
+
+    private void ScheduleHungerCheckIfNeeded()
+    {
+        _hungerTimer.Stop();
+        if (PreviewState.HasValue || AlwaysAnimate || !IsVisible)
+            return;
+
+        long now = NowMs();
+        long remainingMs = GripPetActivityBus.HungryThresholdMs - (now - GripPetActivityBus.LastInteractionUtcMs);
+        if (remainingMs <= 0)
+            return;
+
+        // Single-shot timer set directly to remaining time until 30 minutes -> zero periodic CPU wakeups
+        _hungerTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1000, remainingMs + 250));
+        _hungerTimer.Start();
     }
 
     private void SyncStateAndPlayback(bool forceResetFrame)
@@ -293,6 +407,7 @@ public partial class GripPetControl : UserControl
         if (!_stateSet.HasAnyFrames || !IsVisible)
         {
             _timer.Stop();
+            _hungerTimer.Stop();
             return;
         }
 
@@ -313,14 +428,19 @@ public partial class GripPetControl : UserControl
             return;
         }
 
-        // Sleep state settles calmly to its static resting frame (0% CPU)
-        if (_currentState == GripPetState.Sleep && _activeFrames.Count <= 1)
+        // Static resting states (Sleep after 10s, Hungry after 30m) stop the animation timer completely (0% CPU)
+        if (_currentState is GripPetState.Sleep or GripPetState.Hungry && _activeFrames.Count <= 1)
         {
             _timer.Stop();
             ResetTransforms();
+            if (_currentState == GripPetState.Sleep)
+                ScheduleHungerCheckIfNeeded();
+            else
+                _hungerTimer.Stop();
             return;
         }
 
+        _hungerTimer.Stop();
         bool needsTimer = _activeFrames.Count > 1 || _bounceAmp > 0.01 || _currentState == GripPetState.Drag || !AlwaysAnimate;
         if (!needsTimer)
         {
@@ -356,7 +476,6 @@ public partial class GripPetControl : UserControl
             return;
         }
 
-        // Re-evaluate state transitions (e.g. React -> Idle after 2.2s, Idle -> Sleep after 10s)
         var desired = ResolveDesiredState();
         if (desired != _currentState)
         {
@@ -378,12 +497,21 @@ public partial class GripPetControl : UserControl
             _timer.Interval = TimeSpan.FromMilliseconds(Math.Max(35, current.DelayMs));
         }
 
-        // Smooth expressive micro-motion per state
         double phase = (_frameIndex / (double)Math.Max(1, _activeFrames.Count)) * Math.PI * 2.0;
         if (_currentState == GripPetState.Drag)
         {
             BounceTransform.Y = -Math.Abs(Math.Sin(phase)) * Math.Max(1.0, _bounceAmp);
             TiltTransform.Angle = Math.Sin(phase) * 6.5;
+        }
+        else if (_currentState == GripPetState.Feed)
+        {
+            BounceTransform.Y = -Math.Abs(Math.Sin(phase)) * Math.Max(1.3, _bounceAmp * 1.35);
+            TiltTransform.Angle = Math.Sin(phase) * 3.5;
+        }
+        else if (_currentState == GripPetState.Pet)
+        {
+            BounceTransform.Y = Math.Abs(Math.Sin(phase)) * 0.9; // cozy downward nuzzle
+            TiltTransform.Angle = Math.Sin(phase) * 5.0;
         }
         else if (_currentState == GripPetState.React)
         {

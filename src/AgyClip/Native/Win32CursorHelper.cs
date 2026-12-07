@@ -72,6 +72,7 @@ public static class Win32CursorHelper
     }
 
     private static WpfCursor? _cachedCrosshair;
+    private static WpfCursor? _cachedTranslucentDot;
 
     /// <summary>
     /// Returns a process-wide cached hardware crosshair cursor so Alt+A screenshot launch
@@ -80,6 +81,39 @@ public static class Win32CursorHelper
     public static WpfCursor? GetSharedColorfulCrosshairCursor()
     {
         return _cachedCrosshair ??= TryCreateColorfulCrosshairCursor();
+    }
+
+    /// <summary>
+    /// Returns a subtle, unobtrusive translucent small dot cursor for hovering over desktop pets
+    /// so the pet sprite stays completely visible instead of being obscured by a bulky SizeAll cross.
+    /// </summary>
+    public static WpfCursor? GetSharedTranslucentDotCursor()
+    {
+        return _cachedTranslucentDot ??= TryCreateTranslucentDotCursor();
+    }
+
+    public static WpfCursor? TryCreateTranslucentDotCursor()
+    {
+        const int size = 16;
+        const int c = 8;
+
+        using var bmp = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.Transparent);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            // Soft semi-transparent dark core + translucent white halo so it reads cleanly on both light & dark themes
+            using var outerGlow = new SolidBrush(Color.FromArgb(95, 255, 255, 255));
+            using var innerDot = new SolidBrush(Color.FromArgb(118, 255, 107, 0));
+            using var rimPen = new Pen(Color.FromArgb(145, 255, 255, 255), 1.1f);
+            g.FillEllipse(outerGlow, c - 4.5f, c - 4.5f, 9.0f, 9.0f);
+            g.FillEllipse(innerDot, c - 3.2f, c - 3.2f, 6.4f, 6.4f);
+            g.DrawEllipse(rimPen, c - 3.6f, c - 3.6f, 7.2f, 7.2f);
+        }
+
+        return CreateCursorFromBitmap(bmp, c, c);
     }
 
     public static WpfCursor? TryCreateColorfulCrosshairCursor()
@@ -105,6 +139,11 @@ public static class Win32CursorHelper
             g.DrawRectangle(centerOrange, c - 2.5f, c - 2.5f, 5.0f, 5.0f);
         }
 
+        return CreateCursorFromBitmap(bmp, c, c);
+    }
+
+    private static WpfCursor? CreateCursorFromBitmap(Bitmap bmp, int hotspotX, int hotspotY)
+    {
         IntPtr hColor = IntPtr.Zero;
         IntPtr hMask = IntPtr.Zero;
         try
@@ -113,15 +152,15 @@ public static class Win32CursorHelper
             if (hColor == IntPtr.Zero)
                 return null;
 
-            hMask = CreateBitmap(size, size, 1, 1, IntPtr.Zero);
+            hMask = CreateBitmap(bmp.Width, bmp.Height, 1, 1, IntPtr.Zero);
             if (hMask == IntPtr.Zero)
                 return null;
 
             var info = new ICONINFO
             {
                 fIcon = false,
-                xHotspot = c,
-                yHotspot = c,
+                xHotspot = hotspotX,
+                yHotspot = hotspotY,
                 hbmMask = hMask,
                 hbmColor = hColor
             };

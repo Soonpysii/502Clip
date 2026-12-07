@@ -2,31 +2,56 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              IsHitTestVisible="False">
-    <!-- Pure 2D zero-shader 4-layer concentric soft prism rim (Apple Intelligence-style flowing edge glow) -->
+    <UserControl.Resources>
+        <!-- Continuous 6-stop smooth Gaussian-like edge falloff masks (zero banding, zero shaders) -->
+        <LinearGradientBrush x:Key="TopEdgeFadeMask" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#98000000" Offset="0.00" />
+            <GradientStop Color="#58000000" Offset="0.18" />
+            <GradientStop Color="#2C000000" Offset="0.40" />
+            <GradientStop Color="#12000000" Offset="0.64" />
+            <GradientStop Color="#04000000" Offset="0.84" />
+            <GradientStop Color="#00000000" Offset="1.00" />
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="BottomEdgeFadeMask" StartPoint="0,1" EndPoint="0,0">
+            <GradientStop Color="#98000000" Offset="0.00" />
+            <GradientStop Color="#58000000" Offset="0.18" />
+            <GradientStop Color="#2C000000" Offset="0.40" />
+            <GradientStop Color="#12000000" Offset="0.64" />
+            <GradientStop Color="#04000000" Offset="0.84" />
+            <GradientStop Color="#00000000" Offset="1.00" />
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="LeftEdgeFadeMask" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#98000000" Offset="0.00" />
+            <GradientStop Color="#58000000" Offset="0.18" />
+            <GradientStop Color="#2C000000" Offset="0.40" />
+            <GradientStop Color="#12000000" Offset="0.64" />
+            <GradientStop Color="#04000000" Offset="0.84" />
+            <GradientStop Color="#00000000" Offset="1.00" />
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="RightEdgeFadeMask" StartPoint="1,0" EndPoint="0,0">
+            <GradientStop Color="#98000000" Offset="0.00" />
+            <GradientStop Color="#58000000" Offset="0.18" />
+            <GradientStop Color="#2C000000" Offset="0.40" />
+            <GradientStop Color="#12000000" Offset="0.64" />
+            <GradientStop Color="#04000000" Offset="0.84" />
+            <GradientStop Color="#00000000" Offset="1.00" />
+        </LinearGradientBrush>
+    </UserControl.Resources>
+
+    <!-- Pure 2D zero-shader continuous inner-edge glow clipped cleanly to the rounded shell -->
     <Grid x:Name="GlowRoot" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False">
-        <Border x:Name="HaloLayer4"
-                CornerRadius="12"
-                BorderThickness="11.5"
-                Margin="1.5"
-                Opacity="0.06"
-                IsHitTestVisible="False" />
-        <Border x:Name="HaloLayer3"
-                CornerRadius="12.5"
-                BorderThickness="7"
-                Margin="1"
-                Opacity="0.14"
-                IsHitTestVisible="False" />
-        <Border x:Name="HaloLayer2"
-                CornerRadius="13.5"
-                BorderThickness="3.8"
-                Margin="0.5"
-                Opacity="0.32"
-                IsHitTestVisible="False" />
-        <Border x:Name="HaloLayer1"
+        <Grid x:Name="AuraHost" IsHitTestVisible="False">
+            <Rectangle x:Name="TopGlow" VerticalAlignment="Top" Height="22" OpacityMask="{StaticResource TopEdgeFadeMask}" />
+            <Rectangle x:Name="BottomGlow" VerticalAlignment="Bottom" Height="22" OpacityMask="{StaticResource BottomEdgeFadeMask}" />
+            <Rectangle x:Name="LeftGlow" HorizontalAlignment="Left" Width="22" OpacityMask="{StaticResource LeftEdgeFadeMask}" />
+            <Rectangle x:Name="RightGlow" HorizontalAlignment="Right" Width="22" OpacityMask="{StaticResource RightEdgeFadeMask}" />
+        </Grid>
+
+        <!-- Crisp luminous 1.6px outer prism rim -->
+        <Border x:Name="RimBorder"
                 CornerRadius="14"
-                BorderThickness="1.7"
-                Margin="0"
-                Opacity="0.90"
+                BorderThickness="1.6"
+                Opacity="0.88"
                 IsHitTestVisible="False" />
     </Grid>
 </UserControl>

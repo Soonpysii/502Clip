@@ -9,8 +9,8 @@ namespace AgyClip.Views.Controls;
 
 /// <summary>
 /// Pure 2D GPU-composited Apple Intelligence-style flowing iridescent edge glow overlay
-/// (zero DropShadowEffect / zero offscreen shaders, 0% idle cost) triggered when the user
-/// feeds or pets the desktop pet to satisfaction across Standard, Horizontal, and Vertical modes.
+/// using smooth continuous 6-stop edge opacity masks (zero banding, zero DropShadowEffect/shaders,
+/// 0% idle cost) across Standard, Horizontal, and Vertical modes.
 /// </summary>
 public partial class AppleGlowOverlayControl : UserControl
 {
@@ -47,9 +47,11 @@ public partial class AppleGlowOverlayControl : UserControl
             (MediaColor.FromRgb(0x38, 0xBD, 0xF8), 1.00));
 
         ApplyBrush(_warmPrismBrush);
+        SizeChanged += (_, _) => SyncClipAndSpread();
 
         Loaded += (_, _) =>
         {
+            SyncClipAndSpread();
             GripPetActivityBus.GlowTriggered -= OnGlowTriggered;
             GripPetActivityBus.GlowTriggered += OnGlowTriggered;
         };
@@ -60,6 +62,25 @@ public partial class AppleGlowOverlayControl : UserControl
         };
     }
 
+    private void SyncClipAndSpread()
+    {
+        double w = ActualWidth;
+        double h = ActualHeight;
+        if (w <= 2 || h <= 2) return;
+
+        var clip = new RectangleGeometry(new Rect(0, 0, w, h), 14, 14);
+        clip.Freeze();
+        AuraHost.Clip = clip;
+
+        // Keep glow spread harmonious on both slim compact strips and full standard panel
+        double vSpread = Math.Min(24.0, Math.Max(12.0, h * 0.34));
+        double hSpread = Math.Min(24.0, Math.Max(12.0, w * 0.24));
+        TopGlow.Height = vSpread;
+        BottomGlow.Height = vSpread;
+        LeftGlow.Width = hSpread;
+        RightGlow.Width = hSpread;
+    }
+
     private void OnGlowTriggered(GripPetGlowKind kind)
     {
         if (!Dispatcher.CheckAccess())
@@ -68,17 +89,18 @@ public partial class AppleGlowOverlayControl : UserControl
             return;
         }
 
-        if (!IsVisible && GlowRoot.Visibility == Visibility.Collapsed && PresentationSource.FromVisual(this) is null)
+        if (PresentationSource.FromVisual(this) is null)
             return;
 
         bool isFull = kind is GripPetGlowKind.FeedSatisfied or GripPetGlowKind.PetSatisfied;
         if (!isFull && _isPlayingFullGlow)
-            return; // Never interrupt a full Apple Intelligence satisfaction celebration with a micro-pulse
+            return;
 
         var brush = kind is GripPetGlowKind.FeedStep or GripPetGlowKind.FeedSatisfied
             ? _warmPrismBrush
             : _nebulaPrismBrush;
         ApplyBrush(brush);
+        SyncClipAndSpread();
         SyncLayerOpacitiesForTheme();
 
         if (isFull)
@@ -90,10 +112,8 @@ public partial class AppleGlowOverlayControl : UserControl
     private void SyncLayerOpacitiesForTheme()
     {
         bool dark = AppThemeService.IsDark;
-        HaloLayer1.Opacity = dark ? 0.96 : 0.88;
-        HaloLayer2.Opacity = dark ? 0.42 : 0.30;
-        HaloLayer3.Opacity = dark ? 0.20 : 0.13;
-        HaloLayer4.Opacity = dark ? 0.09 : 0.055;
+        AuraHost.Opacity = dark ? 0.78 : 0.62;
+        RimBorder.Opacity = dark ? 0.94 : 0.84;
     }
 
     private void PlayStepMicroPulse()
@@ -113,7 +133,7 @@ public partial class AppleGlowOverlayControl : UserControl
         _gradientRotate.BeginAnimation(RotateTransform.AngleProperty, rotAnim);
 
         var opAnim = new DoubleAnimationUsingKeyFrames();
-        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.42, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(120)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.45, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(120)), new CubicEase { EasingMode = EasingMode.EaseOut }));
         opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(440)), new QuadraticEase { EasingMode = EasingMode.EaseInOut }));
         opAnim.Completed += (_, _) =>
         {
@@ -139,7 +159,6 @@ public partial class AppleGlowOverlayControl : UserControl
         };
         _gradientRotate.BeginAnimation(RotateTransform.AngleProperty, rotAnim);
 
-        // Smooth Apple Intelligence bloom -> soft breathing shimmer -> graceful fade-out
         var opAnim = new DoubleAnimationUsingKeyFrames();
         opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(260)), new CubicEase { EasingMode = EasingMode.EaseOut }));
         opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.84, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(960)), new SineEase { EasingMode = EasingMode.EaseInOut }));
@@ -168,10 +187,11 @@ public partial class AppleGlowOverlayControl : UserControl
 
     private void ApplyBrush(LinearGradientBrush brush)
     {
-        HaloLayer1.BorderBrush = brush;
-        HaloLayer2.BorderBrush = brush;
-        HaloLayer3.BorderBrush = brush;
-        HaloLayer4.BorderBrush = brush;
+        TopGlow.Fill = brush;
+        BottomGlow.Fill = brush;
+        LeftGlow.Fill = brush;
+        RightGlow.Fill = brush;
+        RimBorder.BorderBrush = brush;
     }
 
     private static LinearGradientBrush BuildPrismBrush(RotateTransform rotateTransform, params (MediaColor Color, double Offset)[] stops)

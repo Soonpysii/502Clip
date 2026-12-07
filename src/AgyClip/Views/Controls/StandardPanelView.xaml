@@ -242,6 +242,7 @@
             <Button Grid.Column="0"
                     Content="{Binding SaveButtonLabel}"
                     Style="{StaticResource PrimaryButtonStyle}"
+                    Background="{DynamicResource BrandOrangeGradientBrush}"
                     Height="34"
                     ToolTip="{DynamicResource Str_SaveClipTooltip}"
                     Click="Capture_Click" />

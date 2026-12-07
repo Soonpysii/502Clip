@@ -91,7 +91,7 @@ public sealed class WindowLayoutController
             standardDockEdge,
             stdWa,
             new System.Windows.Size(_window.Width, _window.Height),
-            stdX ?? (stdWa.Right - _window.Width),
+            stdX ?? (stdWa.Right - _window.Width - (standardDockEdge == DockEdge.None ? 36 : 0)),
             stdY ?? (stdWa.Top + (stdWa.Height - _window.Height) / 2.0),
             Math.Max(14, s.EdgeStripThickness),
             collapsed: false,

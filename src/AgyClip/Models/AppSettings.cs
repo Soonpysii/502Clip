@@ -2,11 +2,11 @@ namespace AgyClip.Models;
 
 public sealed class AppSettings
 {
-    public DockEdge DefaultDockEdge { get; set; } = DockEdge.Right;
+    public DockEdge DefaultDockEdge { get; set; } = DockEdge.None;
     public WindowDisplayMode DisplayMode { get; set; } = WindowDisplayMode.Standard;
     public string Language { get; set; } = "zh-CN";
-    public string Theme { get; set; } = "light";
-    public bool AutoHideWhenDocked { get; set; } = true;
+    public string Theme { get; set; } = "glass-dark";
+    public bool AutoHideWhenDocked { get; set; } = false;
     public int CollapseDelayMs { get; set; } = 350;
     public int ExpandDelayMs { get; set; } = 80;
     public int EdgeStripThickness { get; set; } = 14;
@@ -31,7 +31,7 @@ public sealed class AppSettings
     public int MaxItemSizeMb { get; set; } = 50;
     public bool EnableScreenshotCache { get; set; } = true;
     public int ScreenshotCacheMaxMb { get; set; } = 100;
-    public string GripPetId { get; set; } = "elec-mouse";
+    public string GripPetId { get; set; } = "pixel-cat";
     public string? AppIconPetId { get; set; }
     public bool RunAtStartup { get; set; }
     public uint HotkeyModifiers { get; set; } = 0x0001; // MOD_ALT

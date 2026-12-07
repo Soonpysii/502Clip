@@ -251,7 +251,10 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         repo.Initialize();
         var store = new AppSettingsStore(repo);
 
-        Assert.Equal("elec-mouse", store.Current.GripPetId);
+        Assert.Equal("pixel-cat", store.Current.GripPetId);
+        Assert.Equal(DockEdge.None, store.Current.DefaultDockEdge);
+        Assert.Equal(WindowDisplayMode.Standard, store.Current.DisplayMode);
+        Assert.False(store.Current.AutoHideWhenDocked);
         store.Update(s => s.GripPetId = "chomp-ball");
         store.Reload();
         Assert.Equal("chomp-ball", store.Current.GripPetId);
@@ -355,7 +358,7 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         repo.Initialize();
         var store = new AppSettingsStore(repo);
 
-        Assert.Equal("light", store.Current.Theme);
+        Assert.Equal(AppThemeService.GlassDark, store.Current.Theme);
         AppThemeService.SetTheme("dark");
         Assert.True(AppThemeService.IsDark);
         Assert.False(AppThemeService.IsGlass);

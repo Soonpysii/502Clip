@@ -1,0 +1,189 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using AgyClip.Services;
+using MediaColor = System.Windows.Media.Color;
+using UserControl = System.Windows.Controls.UserControl;
+
+namespace AgyClip.Views.Controls;
+
+/// <summary>
+/// Pure 2D GPU-composited Apple Intelligence-style flowing iridescent edge glow overlay
+/// (zero DropShadowEffect / zero offscreen shaders, 0% idle cost) triggered when the user
+/// feeds or pets the desktop pet to satisfaction across Standard, Horizontal, and Vertical modes.
+/// </summary>
+public partial class AppleGlowOverlayControl : UserControl
+{
+    private readonly RotateTransform _gradientRotate = new(0, 0.5, 0.5);
+    private readonly LinearGradientBrush _warmPrismBrush;
+    private readonly LinearGradientBrush _nebulaPrismBrush;
+
+    private bool _isPlayingFullGlow;
+    private int _animationGeneration;
+    private double _currentAngle;
+
+    public AppleGlowOverlayControl()
+    {
+        InitializeComponent();
+
+        // Warm Sunset Apple Intelligence prism (Feed Satisfied)
+        _warmPrismBrush = BuildPrismBrush(
+            _gradientRotate,
+            (MediaColor.FromRgb(0xFF, 0x7A, 0x1A), 0.00), // Brand Orange
+            (MediaColor.FromRgb(0xFF, 0x4D, 0x8D), 0.22), // Cherry Rose
+            (MediaColor.FromRgb(0xC0, 0x84, 0xFC), 0.44), // Soft Lilac
+            (MediaColor.FromRgb(0x38, 0xBD, 0xF8), 0.66), // Sky Cyan
+            (MediaColor.FromRgb(0xFA, 0xCC, 0x15), 0.85), // Warm Gold
+            (MediaColor.FromRgb(0xFF, 0x7A, 0x1A), 1.00));
+
+        // Iridescent Nebula Apple Intelligence prism (Pet Satisfied)
+        _nebulaPrismBrush = BuildPrismBrush(
+            _gradientRotate,
+            (MediaColor.FromRgb(0x38, 0xBD, 0xF8), 0.00), // Sky Blue
+            (MediaColor.FromRgb(0xA8, 0x55, 0xF7), 0.22), // Apple Intelligence Violet
+            (MediaColor.FromRgb(0xEC, 0x48, 0x99), 0.44), // Blush Magenta
+            (MediaColor.FromRgb(0xFB, 0x92, 0x3C), 0.66), // Warm Peach
+            (MediaColor.FromRgb(0x34, 0xD3, 0x99), 0.86), // Luminous Mint
+            (MediaColor.FromRgb(0x38, 0xBD, 0xF8), 1.00));
+
+        ApplyBrush(_warmPrismBrush);
+
+        Loaded += (_, _) =>
+        {
+            GripPetActivityBus.GlowTriggered -= OnGlowTriggered;
+            GripPetActivityBus.GlowTriggered += OnGlowTriggered;
+        };
+        Unloaded += (_, _) =>
+        {
+            GripPetActivityBus.GlowTriggered -= OnGlowTriggered;
+            StopAndHide();
+        };
+    }
+
+    private void OnGlowTriggered(GripPetGlowKind kind)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => OnGlowTriggered(kind));
+            return;
+        }
+
+        if (!IsVisible && GlowRoot.Visibility == Visibility.Collapsed && PresentationSource.FromVisual(this) is null)
+            return;
+
+        bool isFull = kind is GripPetGlowKind.FeedSatisfied or GripPetGlowKind.PetSatisfied;
+        if (!isFull && _isPlayingFullGlow)
+            return; // Never interrupt a full Apple Intelligence satisfaction celebration with a micro-pulse
+
+        var brush = kind is GripPetGlowKind.FeedStep or GripPetGlowKind.FeedSatisfied
+            ? _warmPrismBrush
+            : _nebulaPrismBrush;
+        ApplyBrush(brush);
+        SyncLayerOpacitiesForTheme();
+
+        if (isFull)
+            PlayFullSatisfactionGlow();
+        else
+            PlayStepMicroPulse();
+    }
+
+    private void SyncLayerOpacitiesForTheme()
+    {
+        bool dark = AppThemeService.IsDark;
+        HaloLayer1.Opacity = dark ? 0.96 : 0.88;
+        HaloLayer2.Opacity = dark ? 0.42 : 0.30;
+        HaloLayer3.Opacity = dark ? 0.20 : 0.13;
+        HaloLayer4.Opacity = dark ? 0.09 : 0.055;
+    }
+
+    private void PlayStepMicroPulse()
+    {
+        int gen = ++_animationGeneration;
+        _isPlayingFullGlow = false;
+        GlowRoot.Visibility = Visibility.Visible;
+
+        double startAngle = _currentAngle % 360.0;
+        double endAngle = startAngle + 55.0;
+        _currentAngle = endAngle;
+
+        var rotAnim = new DoubleAnimation(startAngle, endAngle, TimeSpan.FromMilliseconds(440))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+        };
+        _gradientRotate.BeginAnimation(RotateTransform.AngleProperty, rotAnim);
+
+        var opAnim = new DoubleAnimationUsingKeyFrames();
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.42, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(120)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(440)), new QuadraticEase { EasingMode = EasingMode.EaseInOut }));
+        opAnim.Completed += (_, _) =>
+        {
+            if (gen == _animationGeneration)
+                GlowRoot.Visibility = Visibility.Collapsed;
+        };
+        GlowRoot.BeginAnimation(OpacityProperty, opAnim);
+    }
+
+    private void PlayFullSatisfactionGlow()
+    {
+        int gen = ++_animationGeneration;
+        _isPlayingFullGlow = true;
+        GlowRoot.Visibility = Visibility.Visible;
+
+        double startAngle = _currentAngle % 360.0;
+        double endAngle = startAngle + 450.0;
+        _currentAngle = endAngle % 360.0;
+
+        var rotAnim = new DoubleAnimation(startAngle, endAngle, TimeSpan.FromMilliseconds(2400))
+        {
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        };
+        _gradientRotate.BeginAnimation(RotateTransform.AngleProperty, rotAnim);
+
+        // Smooth Apple Intelligence bloom -> soft breathing shimmer -> graceful fade-out
+        var opAnim = new DoubleAnimationUsingKeyFrames();
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(260)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.84, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(960)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1680)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(2400)), new QuinticEase { EasingMode = EasingMode.EaseInOut }));
+        opAnim.Completed += (_, _) =>
+        {
+            if (gen == _animationGeneration)
+            {
+                _isPlayingFullGlow = false;
+                GlowRoot.Visibility = Visibility.Collapsed;
+            }
+        };
+        GlowRoot.BeginAnimation(OpacityProperty, opAnim);
+    }
+
+    private void StopAndHide()
+    {
+        _animationGeneration++;
+        _isPlayingFullGlow = false;
+        GlowRoot.BeginAnimation(OpacityProperty, null);
+        _gradientRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        GlowRoot.Opacity = 0;
+        GlowRoot.Visibility = Visibility.Collapsed;
+    }
+
+    private void ApplyBrush(LinearGradientBrush brush)
+    {
+        HaloLayer1.BorderBrush = brush;
+        HaloLayer2.BorderBrush = brush;
+        HaloLayer3.BorderBrush = brush;
+        HaloLayer4.BorderBrush = brush;
+    }
+
+    private static LinearGradientBrush BuildPrismBrush(RotateTransform rotateTransform, params (MediaColor Color, double Offset)[] stops)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new System.Windows.Point(0, 0),
+            EndPoint = new System.Windows.Point(1, 1),
+            RelativeTransform = rotateTransform
+        };
+        foreach (var (c, o) in stops)
+            brush.GradientStops.Add(new GradientStop(c, o));
+        return brush;
+    }
+}

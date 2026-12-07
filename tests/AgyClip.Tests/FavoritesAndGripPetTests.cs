@@ -383,4 +383,31 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         var bgHit = Win32WindowElementDetector.FindBestTargetAt(targets, 1500, 900);
         Assert.Equal(new Rectangle(0, 0, 1920, 1080), bgHit);
     }
+
+    [Fact]
+    public void GripPetSatisfactionGlow_TriggersOnFeedAndPetThresholdsWithReset()
+    {
+        GripPetActivityBus.ResetSatisfactionProgress();
+        long t = 1_000_000;
+
+        // 3 feeds within 12s -> FeedStep, FeedStep, FeedSatisfied, then resets
+        Assert.Equal(GripPetGlowKind.FeedStep, GripPetActivityBus.RecordFeedProgress(t));
+        Assert.Equal(GripPetGlowKind.FeedStep, GripPetActivityBus.RecordFeedProgress(t + 500));
+        Assert.Equal(GripPetGlowKind.FeedSatisfied, GripPetActivityBus.RecordFeedProgress(t + 1000));
+        Assert.Equal(GripPetGlowKind.FeedStep, GripPetActivityBus.RecordFeedProgress(t + 1500));
+
+        // Window expiration resets feed count cleanly
+        Assert.Equal(GripPetGlowKind.FeedStep, GripPetActivityBus.RecordFeedProgress(t + 20_000));
+
+        // 6 debounced wheel pets within 8s -> 5x PetStep, 6th -> PetSatisfied
+        long p = 2_000_000;
+        Assert.Equal(GripPetGlowKind.PetStep, GripPetActivityBus.RecordPetProgress(p));
+        Assert.Null(GripPetActivityBus.RecordPetProgress(p + 30)); // debounced rapid burst
+        Assert.Equal(GripPetGlowKind.PetStep, GripPetActivityBus.RecordPetProgress(p + 120));
+        Assert.Equal(GripPetGlowKind.PetStep, GripPetActivityBus.RecordPetProgress(p + 250));
+        Assert.Equal(GripPetGlowKind.PetStep, GripPetActivityBus.RecordPetProgress(p + 380));
+        Assert.Equal(GripPetGlowKind.PetStep, GripPetActivityBus.RecordPetProgress(p + 510));
+        Assert.Equal(GripPetGlowKind.PetSatisfied, GripPetActivityBus.RecordPetProgress(p + 640));
+        Assert.Equal(GripPetGlowKind.PetStep, GripPetActivityBus.RecordPetProgress(p + 780));
+    }
 }

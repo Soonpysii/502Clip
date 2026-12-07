@@ -10,21 +10,41 @@ using UserControl = System.Windows.Controls.UserControl;
 
 namespace AgyClip.Views.Controls;
 
+public enum GripPetGlowKind
+{
+    FeedStep = 0,
+    FeedSatisfied = 1,
+    PetStep = 2,
+    PetSatisfied = 3
+}
+
 /// <summary>
 /// Lightweight multi-state activity bus so 502Clip interactions trigger dedicated desktop pet animations:
 /// Idle (hover/active), React (copy/paste/save/screenshot/favorite), Drag (dragging strip),
 /// Feed (click pet), Pet (scroll wheel on pet), Sleep (10s idle -> static 0% CPU), and Hungry (30m no interaction -> static sad pose).
+/// Also tracks cumulative feeding/petting satisfaction thresholds for the Apple Intelligence-style edge glow.
 /// </summary>
 public static class GripPetActivityBus
 {
     public const long HungryThresholdMs = 30L * 60L * 1000L; // 30 minutes
+    public const int FeedSatisfiedThreshold = 3;
+    public const long FeedWindowMs = 12_000;
+    public const int PetSatisfiedThreshold = 6;
+    public const long PetWindowMs = 8_000;
+    public const long PetStepDebounceMs = 95;
 
+    private static readonly object SatisfactionLock = new();
     private static long _lastInteractionUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    private static int _feedCount;
+    private static long _lastFeedUtcMs;
+    private static int _petCount;
+    private static long _lastPetUtcMs;
 
     public static long LastInteractionUtcMs => System.Threading.Interlocked.Read(ref _lastInteractionUtcMs);
 
     public static event Action<GripPetState>? StateTriggered;
     public static event Action<bool>? DragStateChanged;
+    public static event Action<GripPetGlowKind>? GlowTriggered;
 
     public static void Pulse() => WakeIdle();
     public static void WakeIdle() => StateTriggered?.Invoke(GripPetState.Idle);
@@ -37,14 +57,21 @@ public static class GripPetActivityBus
 
     public static void PulseFeed()
     {
-        MarkInteractionNow();
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        MarkInteractionAt(now);
+        var glow = RecordFeedProgress(now);
         StateTriggered?.Invoke(GripPetState.Feed);
+        GlowTriggered?.Invoke(glow);
     }
 
     public static void PulsePet()
     {
-        MarkInteractionNow();
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        MarkInteractionAt(now);
+        var glow = RecordPetProgress(now);
         StateTriggered?.Invoke(GripPetState.Pet);
+        if (glow.HasValue)
+            GlowTriggered?.Invoke(glow.Value);
     }
 
     public static void SetDragging(bool isDragging)
@@ -54,10 +81,63 @@ public static class GripPetActivityBus
     }
 
     public static void MarkInteractionNow() =>
-        System.Threading.Interlocked.Exchange(ref _lastInteractionUtcMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        MarkInteractionAt(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+    private static void MarkInteractionAt(long nowUtcMs) =>
+        System.Threading.Interlocked.Exchange(ref _lastInteractionUtcMs, nowUtcMs);
 
     public static bool IsHungryAt(long nowUtcMs) =>
         (nowUtcMs - LastInteractionUtcMs) >= HungryThresholdMs;
+
+    public static GripPetGlowKind RecordFeedProgress(long nowUtcMs)
+    {
+        lock (SatisfactionLock)
+        {
+            if (nowUtcMs - _lastFeedUtcMs > FeedWindowMs)
+                _feedCount = 0;
+
+            _lastFeedUtcMs = nowUtcMs;
+            _feedCount++;
+            if (_feedCount >= FeedSatisfiedThreshold)
+            {
+                _feedCount = 0;
+                return GripPetGlowKind.FeedSatisfied;
+            }
+            return GripPetGlowKind.FeedStep;
+        }
+    }
+
+    public static GripPetGlowKind? RecordPetProgress(long nowUtcMs)
+    {
+        lock (SatisfactionLock)
+        {
+            if (_lastPetUtcMs > 0 && (nowUtcMs - _lastPetUtcMs) < PetStepDebounceMs)
+                return null;
+
+            if (nowUtcMs - _lastPetUtcMs > PetWindowMs)
+                _petCount = 0;
+
+            _lastPetUtcMs = nowUtcMs;
+            _petCount++;
+            if (_petCount >= PetSatisfiedThreshold)
+            {
+                _petCount = 0;
+                return GripPetGlowKind.PetSatisfied;
+            }
+            return GripPetGlowKind.PetStep;
+        }
+    }
+
+    public static void ResetSatisfactionProgress()
+    {
+        lock (SatisfactionLock)
+        {
+            _feedCount = 0;
+            _lastFeedUtcMs = 0;
+            _petCount = 0;
+            _lastPetUtcMs = 0;
+        }
+    }
 }
 
 /// <summary>

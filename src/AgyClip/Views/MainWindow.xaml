@@ -37,6 +37,9 @@
                     Panel.ZIndex="10"
                     IsHitTestVisible="False" />
 
+            <!-- Apple Intelligence-style pure-2D satisfaction edge glow (zero shaders, 0% idle cost) -->
+            <controls:AppleGlowOverlayControl Panel.ZIndex="35" />
+
             <controls:CollapsedEdgeHandleControl x:Name="CollapsedHandleControl" Panel.ZIndex="40" />
 
             <controls:StandardPanelView x:Name="StandardView"

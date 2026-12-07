@@ -134,9 +134,6 @@ public partial class GripPetManagerWindow : Window
         bool supportsGrowth = _activeSnapshot is { IsSupported: true };
 
         StageNameText.Text = supportsGrowth ? _activeSnapshot!.DisplayName : GripPetCatalogService.GetLocalizedName(pet);
-        StageDescText.Text = string.IsNullOrWhiteSpace(pet.Description)
-            ? AppLocalization.T("Str_PetMgrNoDesc")
-            : pet.Description;
 
         StageLevelBadge.Visibility = supportsGrowth ? Visibility.Visible : Visibility.Collapsed;
         RenamePanel.Visibility = supportsGrowth ? Visibility.Visible : Visibility.Collapsed;
@@ -162,9 +159,6 @@ public partial class GripPetManagerWindow : Window
         StageSpecText.Text = stateCount > 1
             ? AppLocalization.F("Str_PetMgrSpecMultiFmt", pet.GetResolutionLabel(), stateCount)
             : pet.GetResolutionLabel();
-
-        bool canBindState = !pet.IsBuiltIn && !string.Equals(pet.Mode, "dots", StringComparison.OrdinalIgnoreCase);
-        BindStateImageBtn.Visibility = canBindState ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateStatePillButtons();
     }
@@ -266,17 +260,6 @@ public partial class GripPetManagerWindow : Window
         ApplyStatePillStyle(StateBtnFeed, _selectedPreviewState == GripPetState.Feed);
         ApplyStatePillStyle(StateBtnPet, _selectedPreviewState == GripPetState.Pet);
         ApplyStatePillStyle(StateBtnHungry, _selectedPreviewState == GripPetState.Hungry);
-
-        StageStateHintText.Text = _selectedPreviewState switch
-        {
-            GripPetState.React => AppLocalization.T("Str_PetStateHintReact"),
-            GripPetState.Drag => AppLocalization.T("Str_PetStateHintDrag"),
-            GripPetState.Sleep => AppLocalization.T("Str_PetStateHintSleep"),
-            GripPetState.Feed => AppLocalization.T("Str_PetStateHintFeed"),
-            GripPetState.Pet => AppLocalization.T("Str_PetStateHintPet"),
-            GripPetState.Hungry => AppLocalization.T("Str_PetStateHintHungry"),
-            _ => AppLocalization.T("Str_PetStateHintIdle")
-        };
     }
 
     private static void ApplyStatePillStyle(System.Windows.Controls.Button btn, bool active)
@@ -446,46 +429,6 @@ public partial class GripPetManagerWindow : Window
         }
     }
 
-    private void BindStateImage_Click(object sender, RoutedEventArgs e)
-    {
-        if (_activePet is null || _activePet.IsBuiltIn) return;
-        var dlg = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = AppLocalization.T("Str_BtnBindStateImage"),
-            Filter = AppLocalization.T("Str_PetImageImportFilter")
-        };
-        if (dlg.ShowDialog(this) != true) return;
-
-        try
-        {
-            _catalog.SetCustomPetStateImage(_activePet.Id, _selectedPreviewState, dlg.FileName);
-            Changed = true;
-            _onPetSelected?.Invoke(_activePet.Id);
-            RefreshGallery();
-            ShowToast(AppLocalization.T("Str_PetMgrStateBoundToast"));
-        }
-        catch (Exception ex)
-        {
-            System.Windows.MessageBox.Show(
-                this,
-                AppLocalization.F("Str_MsgPetImportFailed", ex.Message),
-                AppLocalization.T("Str_ErrorTitle"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
-        }
-    }
-
-    private void ImportImagePet_Click(object sender, RoutedEventArgs e)
-    {
-        var dlg = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = AppLocalization.T("Str_BtnImportImagePet"),
-            Filter = AppLocalization.T("Str_PetImageImportFilter")
-        };
-        if (dlg.ShowDialog(this) == true)
-            TryImportPath(dlg.FileName);
-    }
-
     private void Import502Pet_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
@@ -587,33 +530,30 @@ public partial class GripPetManagerWindow : Window
 
     private void Window_DragOver(object sender, System.Windows.DragEventArgs e)
     {
-        bool canDrop = e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop);
-        e.Effects = canDrop ? System.Windows.DragDropEffects.Copy : System.Windows.DragDropEffects.None;
-        if (canDrop)
+        bool canDrop = false;
+        if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) &&
+            e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files &&
+            files.Length > 0)
         {
-            DropBarBorder.BorderBrush = DropHighlightBorderBrush;
-            DropBarBorder.Background = ThemeActiveBgBrush;
+            canDrop = string.Equals(Path.GetExtension(files[0]), GripPetCatalogService.FileExtension, StringComparison.OrdinalIgnoreCase);
         }
+        e.Effects = canDrop ? System.Windows.DragDropEffects.Copy : System.Windows.DragDropEffects.None;
         e.Handled = true;
     }
 
     private void Window_DragLeave(object sender, System.Windows.DragEventArgs e)
     {
-        ResetDropBarVisual();
     }
 
     private void Window_Drop(object sender, System.Windows.DragEventArgs e)
     {
-        ResetDropBarVisual();
         if (!e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) return;
-        if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files && files.Length > 0)
+        if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files &&
+            files.Length > 0 &&
+            string.Equals(Path.GetExtension(files[0]), GripPetCatalogService.FileExtension, StringComparison.OrdinalIgnoreCase))
+        {
             TryImportPath(files[0]);
-    }
-
-    private void ResetDropBarVisual()
-    {
-        DropBarBorder.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
-        DropBarBorder.SetResourceReference(Border.BackgroundProperty, "BgCardBrush");
+        }
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

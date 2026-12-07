@@ -42,12 +42,12 @@
             </Image.RenderTransform>
         </Image>
 
-        <!-- Subtle non-blocking top-left hover level micro-badge (never clips or obscures sprite) -->
+        <!-- Brand-orange top-right level badge floating cleanly above the toolbar (delayed hide on mouse leave) -->
         <Popup x:Name="LevelHoverPopup"
                PlacementTarget="{Binding ElementName=PetImage}"
                Placement="Relative"
-               HorizontalOffset="-8"
-               VerticalOffset="-16"
+               HorizontalOffset="14"
+               VerticalOffset="-28"
                AllowsTransparency="True"
                Focusable="False"
                StaysOpen="True"
@@ -55,16 +55,15 @@
                IsOpen="False">
             <Border x:Name="LevelHoverPill"
                     IsHitTestVisible="False"
-                    Background="{DynamicResource PetLevelPillBgBrush}"
-                    BorderBrush="{DynamicResource PetLevelPillBorderBrush}"
-                    BorderThickness="0.8"
-                    CornerRadius="5"
-                    Padding="4.5,1"
+                    Background="{DynamicResource BrandOrangeBrush}"
+                    BorderThickness="0"
+                    CornerRadius="6"
+                    Padding="5.5,1.5"
                     Opacity="0">
                 <TextBlock x:Name="LevelHoverText"
                            FontSize="9.5"
                            FontWeight="SemiBold"
-                           Foreground="{DynamicResource PetLevelPillFgBrush}"
+                           Foreground="#FFFFFF"
                            LineHeight="11" />
             </Border>
         </Popup>

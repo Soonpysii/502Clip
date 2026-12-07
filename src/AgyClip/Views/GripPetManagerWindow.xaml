@@ -5,9 +5,9 @@
         Title="{DynamicResource Str_PetMgrTitle}"
         Icon="pack://application:,,,/Resources/502Clip.ico"
         Width="820"
-        Height="648"
+        Height="586"
         MinWidth="760"
-        MinHeight="590"
+        MinHeight="540"
         WindowStartupLocation="CenterScreen"
         Topmost="True"
         AllowDrop="True"
@@ -22,7 +22,6 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -104,7 +103,6 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <!-- Stage Header -->
@@ -170,17 +168,8 @@
                                        TextTrimming="CharacterEllipsis" />
                         </DockPanel>
 
-                        <TextBlock x:Name="StageDescText"
-                                   FontSize="11"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   TextWrapping="Wrap"
-                                   LineHeight="15.5"
-                                   MaxHeight="32"
-                                   TextTrimming="CharacterEllipsis"
-                                   Margin="0,2,0,0" />
-
                         <!-- Independent Pet Custom Nickname -->
-                        <Grid x:Name="RenamePanel" Margin="0,7,0,0">
+                        <Grid x:Name="RenamePanel" Margin="0,8,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="6" />
@@ -262,28 +251,18 @@
                     </StackPanel>
 
                     <!-- 7-State Preview Switcher -->
-                    <StackPanel Grid.Row="3">
-                        <TextBlock Text="{DynamicResource Str_PetMgrStatePreviewLabel}"
-                                   FontSize="11"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="0,0,0,5" />
+                    <StackPanel Grid.Row="3" Margin="0,4,0,0">
                         <UniformGrid Columns="4" Margin="0,0,0,4">
                             <Button x:Name="StateBtnIdle" Content="{DynamicResource Str_PetStateIdle}" Height="25" Margin="0,0,4,0" Click="StatePreview_Click" Tag="idle" />
                             <Button x:Name="StateBtnReact" Content="{DynamicResource Str_PetStateReact}" Height="25" Margin="0,0,4,0" Click="StatePreview_Click" Tag="react" />
                             <Button x:Name="StateBtnDrag" Content="{DynamicResource Str_PetStateDrag}" Height="25" Margin="0,0,4,0" Click="StatePreview_Click" Tag="drag" />
                             <Button x:Name="StateBtnSleep" Content="{DynamicResource Str_PetStateSleep}" Height="25" Margin="0" Click="StatePreview_Click" Tag="sleep" />
                         </UniformGrid>
-                        <UniformGrid Columns="3" Margin="0,0,0,5">
+                        <UniformGrid Columns="3" Margin="0,0,0,0">
                             <Button x:Name="StateBtnFeed" Content="{DynamicResource Str_PetStateFeed}" Height="25" Margin="0,0,4,0" Click="StatePreview_Click" Tag="feed" />
                             <Button x:Name="StateBtnPet" Content="{DynamicResource Str_PetStatePet}" Height="25" Margin="0,0,4,0" Click="StatePreview_Click" Tag="pet" />
                             <Button x:Name="StateBtnHungry" Content="{DynamicResource Str_PetStateHungry}" Height="25" Margin="0" Click="StatePreview_Click" Tag="hungry" />
                         </UniformGrid>
-                        <TextBlock x:Name="StageStateHintText"
-                                   FontSize="10.5"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   TextWrapping="Wrap"
-                                   LineHeight="15" />
                     </StackPanel>
 
                     <!-- Interaction & Growth Guide (moved cleanly here from hover tooltip) -->
@@ -294,7 +273,7 @@
                             BorderThickness="1"
                             CornerRadius="8"
                             Padding="9,7"
-                            Margin="0,8,0,0">
+                            Margin="0,10,0,0">
                         <StackPanel>
                             <TextBlock Text="{DynamicResource Str_GripPetGuideText}"
                                        FontSize="10.5"
@@ -310,92 +289,45 @@
                                        Margin="0,3,0,0" />
                         </StackPanel>
                     </Border>
-
-                    <!-- Custom Pet Per-State Image Binding -->
-                    <Button x:Name="BindStateImageBtn"
-                            Grid.Row="5"
-                            Content="{DynamicResource Str_BtnBindStateImage}"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            MinHeight="28"
-                            Height="28"
-                            Padding="10,0"
-                            FontSize="11"
-                            Margin="0,7,0,0"
-                            Visibility="Collapsed"
-                            Click="BindStateImage_Click" />
                 </Grid>
             </Border>
         </Grid>
 
-        <!-- Row 2: Unified Drag-Drop & Import Action Bar -->
-        <Border x:Name="DropBarBorder"
-                Grid.Row="2"
-                Background="{DynamicResource BgCardBrush}"
-                BorderBrush="{DynamicResource BorderSubtleBrush}"
-                BorderThickness="1"
-                CornerRadius="12"
-                Padding="14,12"
-                Margin="0,12,0,0">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <TextBlock Text="{DynamicResource Str_PetMgrImportBarTitle}"
-                               FontSize="13"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                    <TextBlock Text="{DynamicResource Str_PetMgrDropHint}"
-                               FontSize="11.5"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               Margin="0,3,0,0"
-                               TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="{DynamicResource Str_BtnImportImagePet}"
-                            Style="{StaticResource PrimaryButtonStyle}"
-                            Height="34"
-                            Padding="14,0"
-                            FontSize="12"
-                            Margin="0,0,8,0"
-                            Click="ImportImagePet_Click" />
-                    <Button Content="{DynamicResource Str_BtnImportPet}"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            Height="34"
-                            Padding="12,0"
-                            FontSize="12"
-                            Margin="0,0,8,0"
-                            Click="Import502Pet_Click" />
-                    <Button x:Name="CopyAiPromptBtn"
-                            Content="{DynamicResource Str_BtnCopyPetSkill}"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            Height="34"
-                            Padding="12,0"
-                            FontSize="12"
-                            Click="CopyAiPrompt_Click" />
-                </StackPanel>
-            </Grid>
-        </Border>
-
-        <!-- Row 3: Footer Toast Feedback + Close -->
-        <Grid Grid.Row="3" Margin="0,12,0,0">
+        <!-- Row 2: Clean Footer (.502pet Import + AI Prompt + Toast + Close) -->
+        <Grid Grid.Row="2" Margin="0,14,0,0">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="{DynamicResource Str_BtnImportPet}"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        Height="32"
+                        Padding="14,0"
+                        FontSize="12"
+                        Margin="0,0,8,0"
+                        Click="Import502Pet_Click" />
+                <Button x:Name="CopyAiPromptBtn"
+                        Content="{DynamicResource Str_BtnCopyPetSkill}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Height="32"
+                        Padding="12,0"
+                        FontSize="12"
+                        Click="CopyAiPrompt_Click" />
+            </StackPanel>
+
             <Border x:Name="ToastBanner"
-                    Grid.Column="0"
-                    HorizontalAlignment="Left"
+                    Grid.Column="1"
+                    HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Background="{DynamicResource SuccessBgBrush}"
                     BorderBrush="{DynamicResource SuccessBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="10,5"
+                    Margin="10,0"
                     Visibility="Collapsed">
                 <TextBlock x:Name="ToastText"
                            FontSize="12"
@@ -404,7 +336,7 @@
                            TextTrimming="CharacterEllipsis" />
             </Border>
 
-            <Button Grid.Column="1"
+            <Button Grid.Column="2"
                     Content="{DynamicResource Str_Close}"
                     Style="{StaticResource SecondaryButtonStyle}"
                     Width="88"

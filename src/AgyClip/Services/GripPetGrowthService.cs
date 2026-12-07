@@ -48,15 +48,24 @@ public sealed class GripPetGrowthService : IGripPetGrowthService
     }
 
     /// <summary>
-    /// Fast-early, slow-late progression:
-    /// Lv.1->2 = 20 XP, Lv.2->3 = 42, Lv.3->4 = 72, Lv.4->5 = 110 (App Icon unlock at 244 total XP),
-    /// Lv.5->6 = 156, Lv.10->11 = 506, Lv.20->21 = 1806.
+    /// 10-year companionship curve (calibrated for ~3 hours/day active use ≈ 850 XP/day -> ~3.19M XP to Lv.99).
+    /// Fast early (Lv.1->2 = 20 XP, Lv.5 App Icon unlock at 276 cumulative XP), smoothly slowing over 10 years:
+    /// Year 1 ≈ Lv.50 (~290k XP), Year 3 ≈ Lv.70 (~935k XP), Year 10 ≈ Lv.99 (~3.19M XP).
     /// </summary>
     public static double XpRequiredForLevelUp(int level)
     {
         int lv = Math.Max(GripPetGrowthConstants.MinLevel, level);
-        int n = lv - 1;
-        return 20.0 + (18.0 * n) + (4.0 * n * n);
+        double n = lv - 1;
+        return Math.Round(20.0 + (25.0 * n) + (3.0 * n * n) + (0.095 * n * n * n));
+    }
+
+    public static double TotalXpForLevel(int targetLevel)
+    {
+        int target = Math.Max(GripPetGrowthConstants.MinLevel, Math.Min(GripPetGrowthConstants.MaxLevel, targetLevel));
+        double sum = 0.0;
+        for (int lv = GripPetGrowthConstants.MinLevel; lv < target; lv++)
+            sum += XpRequiredForLevelUp(lv);
+        return sum;
     }
 
     public static (int Level, double CurrentLevelXp, double NextLevelXp) ComputeLevel(double totalXp)

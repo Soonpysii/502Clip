@@ -190,6 +190,7 @@ public partial class GripPetControl : UserControl
 
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _hungerTimer;
+    private readonly DispatcherTimer _levelHideTimer;
     private GripPetRenderedStateSet _stateSet = GripPetRenderedStateSet.Empty;
     private IReadOnlyList<GripPetRenderedFrame> _activeFrames = Array.Empty<GripPetRenderedFrame>();
     private GripPetState _currentState = GripPetState.Idle;
@@ -250,12 +251,23 @@ public partial class GripPetControl : UserControl
             SyncStateAndPlayback(forceResetFrame: false);
         };
 
+        _levelHideTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(1200)
+        };
+        _levelHideTimer.Tick += (_, _) =>
+        {
+            _levelHideTimer.Stop();
+            if (!IsMouseOver)
+                FadeOutAndHideLevelHoverBadge();
+        };
+
         _lastActivityUtcMs = NowMs();
 
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) SyncStateAndPlayback(forceResetFrame: false);
-            else { HideLevelHoverBadge(); PauseToStatic(); }
+            else { HideLevelHoverBadgeImmediate(); PauseToStatic(); }
         };
         Loaded += (_, _) =>
         {
@@ -265,7 +277,7 @@ public partial class GripPetControl : UserControl
         };
         Unloaded += (_, _) =>
         {
-            HideLevelHoverBadge();
+            HideLevelHoverBadgeImmediate();
             UnsubscribeBus();
             _timer.Stop();
             _hungerTimer.Stop();
@@ -277,7 +289,7 @@ public partial class GripPetControl : UserControl
             if (PreviewState is null && !GripPetActivityBus.IsHungryAt(NowMs()))
                 WakeUp(GripPetState.Idle);
         };
-        MouseLeave += (_, _) => HideLevelHoverBadge();
+        MouseLeave += (_, _) => ScheduleLevelHoverBadgeHide();
         PreviewMouseWheel += (_, e) =>
         {
             if (PreviewState is not null || !_stateSet.HasAnyFrames) return;
@@ -333,7 +345,7 @@ public partial class GripPetControl : UserControl
         }
         if (PreviewState is not null) return;
         _isDragging = dragging;
-        if (dragging) HideLevelHoverBadge();
+        if (dragging) HideLevelHoverBadgeImmediate();
         _lastActivityUtcMs = NowMs();
         SyncStateAndPlayback(forceResetFrame: true);
     }
@@ -346,11 +358,13 @@ public partial class GripPetControl : UserControl
         {
             _feedUntilUtcMs = now + FeedDurationMs;
             PlayPopSpring(1.16);
+            KeepLevelHoverBadgeAliveOnInteract();
         }
         else if (trigger == GripPetState.Pet)
         {
             _petUntilUtcMs = now + PetDurationMs;
             PlayPopSpring(1.10);
+            KeepLevelHoverBadgeAliveOnInteract();
         }
         else if (trigger == GripPetState.React)
         {
@@ -413,7 +427,7 @@ public partial class GripPetControl : UserControl
         {
             ctrl.ApplyInteractiveCursor();
             ctrl.SubscribeBus();
-            if (ctrl.PreviewState is not null) ctrl.HideLevelHoverBadge();
+            if (ctrl.PreviewState is not null) ctrl.HideLevelHoverBadgeImmediate();
             if (ctrl.PreviewState is GripPetState.React or GripPetState.Feed or GripPetState.Pet)
                 ctrl.PlayPopSpring();
             ctrl.SyncStateAndPlayback(forceResetFrame: true);
@@ -431,7 +445,7 @@ public partial class GripPetControl : UserControl
         if (PetLevel > 0)
             LevelHoverText.Text = $"Lv.{PetLevel}";
         else
-            HideLevelHoverBadge();
+            HideLevelHoverBadgeImmediate();
     }
 
     private void ShowLevelHoverBadgeIfEligible()
@@ -439,16 +453,55 @@ public partial class GripPetControl : UserControl
         if (PreviewState is not null || _isDragging || PetLevel <= 0 || !_stateSet.HasAnyFrames || !IsVisible)
             return;
 
+        _levelHideTimer.Stop();
         LevelHoverText.Text = $"Lv.{PetLevel}";
+
+        bool alreadyOpen = LevelHoverPopup.IsOpen;
         LevelHoverPopup.IsOpen = true;
-        LevelHoverPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 0.88, TimeSpan.FromMilliseconds(130))
+        if (!alreadyOpen || LevelHoverPill.Opacity < 0.9)
         {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-        });
+            LevelHoverPill.BeginAnimation(OpacityProperty, new DoubleAnimation(LevelHoverPill.Opacity, 0.96, TimeSpan.FromMilliseconds(120))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            });
+        }
     }
 
-    private void HideLevelHoverBadge()
+    private void KeepLevelHoverBadgeAliveOnInteract()
     {
+        if (LevelHoverPopup.IsOpen || IsMouseOver)
+        {
+            ShowLevelHoverBadgeIfEligible();
+            if (!IsMouseOver)
+                ScheduleLevelHoverBadgeHide();
+        }
+    }
+
+    private void ScheduleLevelHoverBadgeHide()
+    {
+        if (!LevelHoverPopup.IsOpen) return;
+        _levelHideTimer.Stop();
+        _levelHideTimer.Start();
+    }
+
+    private void FadeOutAndHideLevelHoverBadge()
+    {
+        if (!LevelHoverPopup.IsOpen) return;
+        var fade = new DoubleAnimation(LevelHoverPill.Opacity, 0.0, TimeSpan.FromMilliseconds(180))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+        };
+        fade.Completed += (_, _) =>
+        {
+            if (!IsMouseOver && !_levelHideTimer.IsEnabled && LevelHoverPill.Opacity <= 0.01)
+                LevelHoverPopup.IsOpen = false;
+        };
+        LevelHoverPill.BeginAnimation(OpacityProperty, fade);
+    }
+
+    private void HideLevelHoverBadgeImmediate()
+    {
+        _levelHideTimer.Stop();
         if (!LevelHoverPopup.IsOpen) return;
         LevelHoverPill.BeginAnimation(OpacityProperty, null);
         LevelHoverPill.Opacity = 0;

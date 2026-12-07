@@ -427,6 +427,11 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.True(lv1 < lv2 && lv2 < lv5 && lv5 < lv10 && lv10 < lv20);
         Assert.True((lv20 - lv10) > (lv10 - lv1));
 
+        // 10-year curve calibration (~3h/day ≈ 850 XP/day -> ~3.1M XP across 3,650 days to reach Lv.99)
+        double totalToMax = GripPetGrowthService.TotalXpForLevel(GripPetGrowthConstants.MaxLevel);
+        Assert.InRange(totalToMax, 2_800_000.0, 3_600_000.0);
+        Assert.Equal(GripPetGrowthConstants.MaxLevel, GripPetGrowthService.ComputeLevel(totalToMax).Level);
+
         var petsDir = Path.Combine(_tempDir, "growth_pets");
         var catalog = new GripPetCatalogService(petsDir);
         var mouse = catalog.GetActivePet("elec-mouse");
@@ -474,7 +479,7 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         };
 
         long curT = t + 10_000;
-        for (int i = 0; i < 25; i++)
+        for (int i = 0; i < 28; i++)
         {
             curT += 3_000;
             growth.RecordFeatureUse(mouse, curT);

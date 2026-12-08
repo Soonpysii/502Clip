@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
-    <Grid Background="Transparent" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+    <Grid Background="Transparent" ClipToBounds="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
         <!-- Classic Vertical 6-dot grip -->
         <Path x:Name="DotsVerticalPath"
               Data="{StaticResource IconGripVerticalGeo}"
@@ -23,6 +23,76 @@
                    VerticalAlignment="Center"
                    Margin="0,-2,0,0"
                    Visibility="Collapsed" />
+
+        <!-- Siri-Style Pure 2D Fluid Iridescent Pet Backdrop Aura (10s on Full/Satisfied milestones, 0% idle cost) -->
+        <Grid x:Name="PetSiriAuraRoot"
+              IsHitTestVisible="False"
+              ClipToBounds="False"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              RenderTransformOrigin="0.5,0.5"
+              Opacity="0"
+              Visibility="Collapsed">
+            <Grid.RenderTransform>
+                <ScaleTransform x:Name="SiriAuraScale" ScaleX="1" ScaleY="1" />
+            </Grid.RenderTransform>
+
+            <!-- Layer 1: Soft outer feathered halo -->
+            <Ellipse x:Name="SiriOuterHalo"
+                     Width="38" Height="38"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Opacity="0.62" />
+
+            <!-- Layer 2: Clockwise swirling primary Siri fluid orb -->
+            <Ellipse x:Name="SiriOrbA"
+                     Width="32" Height="32"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                     RenderTransformOrigin="0.5,0.5"
+                     Opacity="0.88">
+                <Ellipse.RenderTransform>
+                    <RotateTransform x:Name="SiriOrbARotate" Angle="0" />
+                </Ellipse.RenderTransform>
+                <Ellipse.OpacityMask>
+                    <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+                        <GradientStop Color="#FFFFFFFF" Offset="0.00" />
+                        <GradientStop Color="#E6FFFFFF" Offset="0.55" />
+                        <GradientStop Color="#66FFFFFF" Offset="0.82" />
+                        <GradientStop Color="#00FFFFFF" Offset="1.00" />
+                    </RadialGradientBrush>
+                </Ellipse.OpacityMask>
+            </Ellipse>
+
+            <!-- Layer 3: Counter-clockwise swirling secondary Siri fluid orb for organic color intertwining -->
+            <Ellipse x:Name="SiriOrbB"
+                     Width="30" Height="30"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                     RenderTransformOrigin="0.46,0.54"
+                     Opacity="0.72">
+                <Ellipse.RenderTransform>
+                    <RotateTransform x:Name="SiriOrbBRotate" Angle="90" />
+                </Ellipse.RenderTransform>
+                <Ellipse.OpacityMask>
+                    <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.38,0.38" RadiusX="0.5" RadiusY="0.5">
+                        <GradientStop Color="#FFFFFFFF" Offset="0.00" />
+                        <GradientStop Color="#CCFFFFFF" Offset="0.48" />
+                        <GradientStop Color="#33FFFFFF" Offset="0.80" />
+                        <GradientStop Color="#00FFFFFF" Offset="1.00" />
+                    </RadialGradientBrush>
+                </Ellipse.OpacityMask>
+            </Ellipse>
+
+            <!-- Layer 4: Crisp rotating prism glass rim around the pet -->
+            <Ellipse x:Name="SiriPrismRing"
+                     Width="33" Height="33"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                     StrokeThickness="1.75"
+                     RenderTransformOrigin="0.5,0.5"
+                     Opacity="0.85">
+                <Ellipse.RenderTransform>
+                    <RotateTransform x:Name="SiriRingRotate" Angle="0" />
+                </Ellipse.RenderTransform>
+            </Ellipse>
+        </Grid>
 
         <!-- Normal Awake Static Underlay (shown only during slow cross-fade out of Full/Satisfied mood) -->
         <Image x:Name="StaticAwakeImage"

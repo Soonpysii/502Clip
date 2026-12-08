@@ -18,6 +18,9 @@ public sealed class GripPetGrowthCoordinator : IDisposable
     private readonly MainViewModel _viewModel;
     private readonly Dispatcher _dispatcher;
     private readonly Action<string> _showSoftToast;
+    private readonly Action<string>? _showPersistentSoftToast;
+    private readonly Action? _clearSoftToast;
+    private bool _isShowingMilestoneToast;
     private bool _disposed;
 
     public GripPetGrowthCoordinator(
@@ -26,7 +29,9 @@ public sealed class GripPetGrowthCoordinator : IDisposable
         IAppSettingsStore settingsStore,
         MainViewModel viewModel,
         Dispatcher dispatcher,
-        Action<string> showSoftToast)
+        Action<string> showSoftToast,
+        Action<string>? showPersistentSoftToast = null,
+        Action? clearSoftToast = null)
     {
         _catalog = catalog;
         _growth = growth;
@@ -34,12 +39,15 @@ public sealed class GripPetGrowthCoordinator : IDisposable
         _viewModel = viewModel;
         _dispatcher = dispatcher;
         _showSoftToast = showSoftToast;
+        _showPersistentSoftToast = showPersistentSoftToast;
+        _clearSoftToast = clearSoftToast;
 
         _growth.ApplyDecayIfNeeded(_settingsStore.Current.GripPetId);
         _viewModel.RefreshActiveGripPetLevel();
 
         GripPetActivityBus.StateTriggered += OnBusStateTriggered;
         GripPetActivityBus.GlowTriggered += OnBusGlowTriggered;
+        GripPetActivityBus.MilestoneHoldReleased += OnMilestoneHoldReleased;
         _growth.PetLevelUp += OnPetLevelUp;
         _growth.ProfileChanged += OnProfileChanged;
     }
@@ -87,11 +95,29 @@ public sealed class GripPetGrowthCoordinator : IDisposable
         {
             var displayName = _growth.GetDisplayName(active);
             var key = isFull ? "Str_ToastPetFullFmt" : "Str_ToastPetSatisfiedFmt";
-            _showSoftToast(AppLocalization.F(key, displayName));
+            var msg = AppLocalization.F(key, displayName);
+            _isShowingMilestoneToast = true;
+            if (_showPersistentSoftToast is not null)
+                _showPersistentSoftToast(msg);
+            else
+                _showSoftToast(msg);
         }
 
         if (_dispatcher.CheckAccess()) Notify();
         else _dispatcher.BeginInvoke(Notify);
+    }
+
+    private void OnMilestoneHoldReleased()
+    {
+        void Clear()
+        {
+            if (!_isShowingMilestoneToast) return;
+            _isShowingMilestoneToast = false;
+            _clearSoftToast?.Invoke();
+        }
+
+        if (_dispatcher.CheckAccess()) Clear();
+        else _dispatcher.BeginInvoke(Clear);
     }
 
     private void OnProfileChanged(object? sender, EventArgs e)
@@ -122,6 +148,7 @@ public sealed class GripPetGrowthCoordinator : IDisposable
         _disposed = true;
         GripPetActivityBus.StateTriggered -= OnBusStateTriggered;
         GripPetActivityBus.GlowTriggered -= OnBusGlowTriggered;
+        GripPetActivityBus.MilestoneHoldReleased -= OnMilestoneHoldReleased;
         _growth.PetLevelUp -= OnPetLevelUp;
         _growth.ProfileChanged -= OnProfileChanged;
         _growth.Flush();

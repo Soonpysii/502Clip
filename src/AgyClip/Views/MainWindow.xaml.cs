@@ -87,7 +87,7 @@ public partial class MainWindow : Window
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _viewModel.HideToast(); };
-        _petGrowthCoordinator = new GripPetGrowthCoordinator(_gripPetCatalog, _gripPetGrowth, _settingsStore, _viewModel, Dispatcher, ShowSoftToast);
+        _petGrowthCoordinator = new GripPetGrowthCoordinator(_gripPetCatalog, _gripPetGrowth, _settingsStore, _viewModel, Dispatcher, ShowSoftToast, ShowPersistentSoftToast, ClearSoftToast);
 
         WireChildViews();
 
@@ -433,6 +433,8 @@ public partial class MainWindow : Window
 
     private void ShowToast(string message) { Controls.GripPetActivityBus.PulseReact(); ShowSoftToast(message); }
     private void ShowSoftToast(string message) { _viewModel.ShowToast(message); _toastTimer.Stop(); _toastTimer.Start(); }
+    private void ShowPersistentSoftToast(string message) { _toastTimer.Stop(); _viewModel.ShowToast(message); }
+    private void ClearSoftToast() { _toastTimer.Stop(); _viewModel.HideToast(); }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {

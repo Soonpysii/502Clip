@@ -439,6 +439,7 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.Equal(10L * 60L * 1000L, GripPetActivityBus.IdleSleepThresholdMs);
         Assert.Equal(10L * 60L * 1000L, GripPetControl.IdleSleepMs);
         Assert.Equal(60_000L, GripPetControl.MoodHoldDurationMs);
+        Assert.Equal(10_000L, GripPetControl.PetAuraDurationMs);
 
         GripPetActivityBus.ResetSatisfactionProgress();
         long ft = 5_000_000;
@@ -483,6 +484,38 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         double midFade = GripPetControl.ComputeMoodFadeProgress(moodEnd - GripPetControl.MoodFadeWindowMs / 2, moodEnd);
         Assert.InRange(midFade, 0.45, 0.55);
         Assert.Equal(1.0, GripPetControl.ComputeMoodFadeProgress(moodEnd, moodEnd), 3);
+
+        // Sustained milestone hold keeps glow alive while user continues within 10s, releases strictly after >10s idle
+        GripPetActivityBus.ResetSatisfactionProgress();
+        long holdStart = 8_000_000;
+        GripPetActivityBus.ActivateMilestoneHold(GripPetGlowKind.PetBlissMilestone, holdStart);
+        Assert.True(GripPetActivityBus.IsMilestoneHoldActiveAt(holdStart + 9_500));
+        Assert.True(GripPetActivityBus.TryKeepAliveMilestoneHold(holdStart + 9_500, out var keptKind));
+        Assert.Equal(GripPetGlowKind.PetBlissMilestone, keptKind);
+        // Extended by another 10s from holdStart + 9_500 -> still active at +18_000!
+        Assert.True(GripPetActivityBus.IsMilestoneHoldActiveAt(holdStart + 18_000));
+        Assert.False(GripPetActivityBus.ReleaseMilestoneHoldIfExpired(holdStart + 18_000));
+        // After >10s of silence (at +20_000), hold expires & releases cleanly
+        bool releaseEventFired = false;
+        Action onRel = () => releaseEventFired = true;
+        GripPetActivityBus.MilestoneHoldReleased += onRel;
+        try
+        {
+            Assert.True(GripPetActivityBus.ReleaseMilestoneHoldIfExpired(holdStart + 20_000));
+            Assert.True(releaseEventFired);
+            Assert.False(GripPetActivityBus.IsMilestoneHoldActiveAt(holdStart + 20_000));
+        }
+        finally
+        {
+            GripPetActivityBus.MilestoneHoldReleased -= onRel;
+        }
+
+        // Standard Panel edge glow must be significantly wider than Compact Strip glow
+        var stdMetrics = AppleGlowOverlayControl.ComputeSpreadMetrics(360, 540, isMilestone: true);
+        var stripMetrics = AppleGlowOverlayControl.ComputeSpreadMetrics(480, 44, isMilestone: true);
+        Assert.True(stdMetrics.VSpread >= 34.0 && stdMetrics.HSpread >= 34.0);
+        Assert.True(stdMetrics.VSpread > stripMetrics.VSpread * 1.5);
+        Assert.True(stdMetrics.RimThickness > stripMetrics.RimThickness);
     }
 
     [Fact]

@@ -5,7 +5,9 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using AgyClip.Models;
 using AgyClip.Native;
+using Color = System.Windows.Media.Color;
 using Cursors = System.Windows.Input.Cursors;
+using Point = System.Windows.Point;
 using UserControl = System.Windows.Controls.UserControl;
 
 namespace AgyClip.Views.Controls;
@@ -43,6 +45,7 @@ public static class GripPetActivityBus
     public const long PetContinuousStepCapMs = 1_500;
     public const long PetResumeStepCreditMs = 250;
     public const long PetBlissResetGapMs = 15_000;
+    public const long MilestoneGlowIdleReleaseMs = 10_000;      // Keep milestone glow alive while interacting; release after >10s idle
 
     private static readonly object SatisfactionLock = new();
     private static long _lastInteractionUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -54,12 +57,16 @@ public static class GripPetActivityBus
     private static long _lastPetUtcMs;
     private static long _petAccumulatedMs;
     private static long _lastPetBlissUtcMs;
+    private static GripPetGlowKind? _activeMilestoneGlow;
+    private static long _lastMilestoneKeepAliveUtcMs;
 
     public static long LastInteractionUtcMs => System.Threading.Interlocked.Read(ref _lastInteractionUtcMs);
 
     public static event Action<GripPetState>? StateTriggered;
     public static event Action<bool>? DragStateChanged;
     public static event Action<GripPetGlowKind>? GlowTriggered;
+    public static event Action<GripPetGlowKind>? MilestoneHoldKeepAlive;
+    public static event Action? MilestoneHoldReleased;
 
     public static void Pulse() => WakeIdle();
     public static void WakeIdle() => StateTriggered?.Invoke(GripPetState.Idle);
@@ -74,21 +81,134 @@ public static class GripPetActivityBus
     {
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         MarkInteractionAt(now);
+        if (TryKeepAliveMilestoneHold(now, out var activeMilestone))
+        {
+            var holdGlow = RecordFeedProgress(now, out _);
+            if (holdGlow == GripPetGlowKind.FeedFullMilestone)
+                holdGlow = GripPetGlowKind.FeedSatisfied;
+            StateTriggered?.Invoke(activeMilestone == GripPetGlowKind.FeedFullMilestone ? GripPetState.Full : GripPetState.Satisfied);
+            MilestoneHoldKeepAlive?.Invoke(activeMilestone);
+            GlowTriggered?.Invoke(holdGlow); // Award XP without disrupting sustained milestone visuals
+            return;
+        }
+
         var glow = RecordFeedProgress(now, out bool reachedFull);
-        StateTriggered?.Invoke(reachedFull ? GripPetState.Full : GripPetState.Feed);
-        GlowTriggered?.Invoke(reachedFull ? GripPetGlowKind.FeedFullMilestone : glow);
+        if (reachedFull)
+        {
+            ActivateMilestoneHold(GripPetGlowKind.FeedFullMilestone, now);
+            StateTriggered?.Invoke(GripPetState.Full);
+            GlowTriggered?.Invoke(GripPetGlowKind.FeedFullMilestone);
+            return;
+        }
+
+        StateTriggered?.Invoke(GripPetState.Feed);
+        GlowTriggered?.Invoke(glow);
     }
 
     public static void PulsePet()
     {
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         MarkInteractionAt(now);
+        if (TryKeepAliveMilestoneHold(now, out var activeMilestone))
+        {
+            var holdGlow = RecordPetProgress(now, out _);
+            if (holdGlow == GripPetGlowKind.PetBlissMilestone)
+                holdGlow = GripPetGlowKind.PetSatisfied;
+            StateTriggered?.Invoke(activeMilestone == GripPetGlowKind.FeedFullMilestone ? GripPetState.Full : GripPetState.Satisfied);
+            MilestoneHoldKeepAlive?.Invoke(activeMilestone);
+            if (holdGlow.HasValue)
+                GlowTriggered?.Invoke(holdGlow.Value); // Award XP without disrupting sustained milestone visuals
+            return;
+        }
+
         var glow = RecordPetProgress(now, out bool reachedBliss);
-        StateTriggered?.Invoke(reachedBliss ? GripPetState.Satisfied : GripPetState.Pet);
         if (reachedBliss)
+        {
+            ActivateMilestoneHold(GripPetGlowKind.PetBlissMilestone, now);
+            StateTriggered?.Invoke(GripPetState.Satisfied);
             GlowTriggered?.Invoke(GripPetGlowKind.PetBlissMilestone);
-        else if (glow.HasValue)
+            return;
+        }
+
+        StateTriggered?.Invoke(GripPetState.Pet);
+        if (glow.HasValue)
             GlowTriggered?.Invoke(glow.Value);
+    }
+
+    public static bool IsMilestoneHoldActiveAt(long nowUtcMs)
+    {
+        lock (SatisfactionLock)
+        {
+            return _activeMilestoneGlow.HasValue && (nowUtcMs - _lastMilestoneKeepAliveUtcMs) < MilestoneGlowIdleReleaseMs;
+        }
+    }
+
+    public static long GetMilestoneRemainingIdleMs(long nowUtcMs)
+    {
+        lock (SatisfactionLock)
+        {
+            if (!_activeMilestoneGlow.HasValue) return 0;
+            return Math.Max(0, MilestoneGlowIdleReleaseMs - (nowUtcMs - _lastMilestoneKeepAliveUtcMs));
+        }
+    }
+
+    public static void ActivateMilestoneHold(GripPetGlowKind kind, long nowUtcMs)
+    {
+        lock (SatisfactionLock)
+        {
+            _activeMilestoneGlow = kind;
+            _lastMilestoneKeepAliveUtcMs = nowUtcMs;
+        }
+    }
+
+    public static bool TryKeepAliveMilestoneHold(long nowUtcMs, out GripPetGlowKind activeKind)
+    {
+        lock (SatisfactionLock)
+        {
+            if (_activeMilestoneGlow.HasValue && (nowUtcMs - _lastMilestoneKeepAliveUtcMs) < MilestoneGlowIdleReleaseMs)
+            {
+                _lastMilestoneKeepAliveUtcMs = nowUtcMs;
+                activeKind = _activeMilestoneGlow.Value;
+                return true;
+            }
+            if (_activeMilestoneGlow.HasValue)
+            {
+                _activeMilestoneGlow = null;
+                _lastMilestoneKeepAliveUtcMs = 0;
+            }
+            activeKind = default;
+            return false;
+        }
+    }
+
+    public static bool ReleaseMilestoneHoldIfExpired(long nowUtcMs)
+    {
+        bool released = false;
+        lock (SatisfactionLock)
+        {
+            if (_activeMilestoneGlow.HasValue && (nowUtcMs - _lastMilestoneKeepAliveUtcMs) >= MilestoneGlowIdleReleaseMs)
+            {
+                _activeMilestoneGlow = null;
+                _lastMilestoneKeepAliveUtcMs = 0;
+                released = true;
+            }
+        }
+        if (released)
+            MilestoneHoldReleased?.Invoke();
+        return released;
+    }
+
+    public static void ForceReleaseMilestoneHold()
+    {
+        bool hadActive;
+        lock (SatisfactionLock)
+        {
+            hadActive = _activeMilestoneGlow.HasValue;
+            _activeMilestoneGlow = null;
+            _lastMilestoneKeepAliveUtcMs = 0;
+        }
+        if (hadActive)
+            MilestoneHoldReleased?.Invoke();
     }
 
     public static void PulseCopyFlash() => GlowTriggered?.Invoke(GripPetGlowKind.CopyFlash);
@@ -203,6 +323,8 @@ public static class GripPetActivityBus
             _lastPetUtcMs = 0;
             _petAccumulatedMs = 0;
             _lastPetBlissUtcMs = 0;
+            _activeMilestoneGlow = null;
+            _lastMilestoneKeepAliveUtcMs = 0;
         }
     }
 }
@@ -219,6 +341,7 @@ public partial class GripPetControl : UserControl
     public const long IdleSleepMs = GripPetActivityBus.IdleSleepThresholdMs;      // 10 minutes -> Sleep state
     public const long MoodHoldDurationMs = 60_000;                                // 1 minute hold for Full / Satisfied (even after mouse leaves)
     public const long MoodFadeWindowMs = 25_000;                                  // Slow 25s gradual fade-out at end of 1-minute hold
+    public const long PetAuraDurationMs = 10_000;                                 // 10s Siri-style fluid aura around the pet on Full/Satisfied milestones
     private const long ReactDurationMs = 2_200;
     private const long FeedDurationMs = 2_600;
     private const long PetDurationMs = 2_400;
@@ -255,6 +378,7 @@ public partial class GripPetControl : UserControl
 
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _restTimer;
+    private readonly DispatcherTimer _siriReleaseTimer;
     private GripPetRenderedStateSet _stateSet = GripPetRenderedStateSet.Empty;
     private IReadOnlyList<GripPetRenderedFrame> _activeFrames = Array.Empty<GripPetRenderedFrame>();
     private GripPetState _currentState = GripPetState.Idle;
@@ -268,6 +392,8 @@ public partial class GripPetControl : UserControl
     private long _fullUntilUtcMs;
     private long _satisfiedUntilUtcMs;
     private bool _isDragging;
+    private int _siriAuraGeneration;
+    private bool _isSiriAuraActive;
 
     public GripPetDefinition? Pet
     {
@@ -312,6 +438,22 @@ public partial class GripPetControl : UserControl
             SyncStateAndPlayback(forceResetFrame: false);
         };
 
+        _siriReleaseTimer = new DispatcherTimer(DispatcherPriority.Background);
+        _siriReleaseTimer.Tick += (_, _) =>
+        {
+            _siriReleaseTimer.Stop();
+            long now = NowMs();
+            long remaining = GripPetActivityBus.GetMilestoneRemainingIdleMs(now);
+            if (remaining > 120)
+            {
+                _siriReleaseTimer.Interval = TimeSpan.FromMilliseconds(remaining + 80);
+                _siriReleaseTimer.Start();
+                return;
+            }
+            GripPetActivityBus.ReleaseMilestoneHoldIfExpired(now);
+            FadeOutSiriPetAura();
+        };
+
         _lastActivityUtcMs = NowMs();
         _idleAnimateUntilUtcMs = _lastActivityUtcMs + IdleActiveMs;
 
@@ -331,6 +473,7 @@ public partial class GripPetControl : UserControl
             UnsubscribeBus();
             _timer.Stop();
             _restTimer.Stop();
+            StopSiriPetAura();
         };
         MouseEnter += (_, _) =>
         {
@@ -362,10 +505,14 @@ public partial class GripPetControl : UserControl
     {
         GripPetActivityBus.StateTriggered -= OnBusStateTriggered;
         GripPetActivityBus.DragStateChanged -= OnBusDragStateChanged;
+        GripPetActivityBus.MilestoneHoldKeepAlive -= OnBusMilestoneKeepAlive;
+        GripPetActivityBus.MilestoneHoldReleased -= OnBusMilestoneReleased;
         if (PreviewState is null)
         {
             GripPetActivityBus.StateTriggered += OnBusStateTriggered;
             GripPetActivityBus.DragStateChanged += OnBusDragStateChanged;
+            GripPetActivityBus.MilestoneHoldKeepAlive += OnBusMilestoneKeepAlive;
+            GripPetActivityBus.MilestoneHoldReleased += OnBusMilestoneReleased;
         }
     }
 
@@ -373,6 +520,34 @@ public partial class GripPetControl : UserControl
     {
         GripPetActivityBus.StateTriggered -= OnBusStateTriggered;
         GripPetActivityBus.DragStateChanged -= OnBusDragStateChanged;
+        GripPetActivityBus.MilestoneHoldKeepAlive -= OnBusMilestoneKeepAlive;
+        GripPetActivityBus.MilestoneHoldReleased -= OnBusMilestoneReleased;
+    }
+
+    private void OnBusMilestoneKeepAlive(GripPetGlowKind kind)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => OnBusMilestoneKeepAlive(kind));
+            return;
+        }
+        if (PreviewState is not null || !IsVisible) return;
+        bool isWarm = kind == GripPetGlowKind.FeedFullMilestone;
+        if (!_isSiriAuraActive)
+            PlaySiriPetAura(isFullWarm: isWarm, continuousPreview: false);
+        else
+            RescheduleSiriReleaseTimer();
+    }
+
+    private void OnBusMilestoneReleased()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(OnBusMilestoneReleased);
+            return;
+        }
+        if (PreviewState is not null) return;
+        FadeOutSiriPetAura();
     }
 
     private void OnBusStateTriggered(GripPetState triggeredState)
@@ -405,15 +580,33 @@ public partial class GripPetControl : UserControl
         _lastActivityUtcMs = now;
         if (trigger == GripPetState.Full)
         {
+            bool wasAlreadyFull = now < _fullUntilUtcMs && _isSiriAuraActive;
             _fullUntilUtcMs = now + MoodHoldDurationMs;
             _idleAnimateUntilUtcMs = now;
-            PlayMilestoneDoubleBounce();
+            if (!wasAlreadyFull)
+            {
+                PlayFeedFullBounce();
+                PlaySiriPetAura(isFullWarm: true, continuousPreview: false);
+            }
+            else
+            {
+                RescheduleSiriReleaseTimer();
+            }
         }
         else if (trigger == GripPetState.Satisfied)
         {
+            bool wasAlreadySatisfied = now < _satisfiedUntilUtcMs && _isSiriAuraActive;
             _satisfiedUntilUtcMs = now + MoodHoldDurationMs;
             _idleAnimateUntilUtcMs = now;
-            PlayMilestoneDoubleBounce();
+            if (!wasAlreadySatisfied)
+            {
+                PlayPetSatisfiedSwell();
+                PlaySiriPetAura(isFullWarm: false, continuousPreview: false);
+            }
+            else
+            {
+                RescheduleSiriReleaseTimer();
+            }
         }
         else if (trigger == GripPetState.Feed)
         {
@@ -460,14 +653,31 @@ public partial class GripPetControl : UserControl
         PopScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
     }
 
-    private void PlayMilestoneDoubleBounce()
+    private void PlayFeedFullBounce()
     {
+        // Snappy "hop-hop · rest · big celebratory hop" matching the 30-feed rhythm
         if (!IsVisible || PetImage.Visibility != Visibility.Visible) return;
         var anim = new DoubleAnimationUsingKeyFrames();
-        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.24, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(140)), new CubicEase { EasingMode = EasingMode.EaseOut }));
-        anim.KeyFrames.Add(new EasingDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(270)), new SineEase { EasingMode = EasingMode.EaseInOut }));
-        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.14, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(410)), new CubicEase { EasingMode = EasingMode.EaseOut }));
-        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.00, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(580)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.22, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(120)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(260)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.22, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(400)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(0.96, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(560)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+        anim.KeyFrames.Add(new LinearDoubleKeyFrame(0.98, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(820))));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.28, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1020)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.00, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1360)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+        PopScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+        PopScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+    }
+
+    private void PlayPetSatisfiedSwell()
+    {
+        // Warm, progressively slower breathing purr-swell matching the 30s-petting rhythm
+        if (!IsVisible || PetImage.Visibility != Visibility.Visible) return;
+        var anim = new DoubleAnimationUsingKeyFrames();
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.16, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(360)), new SineEase { EasingMode = EasingMode.EaseOut }));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.02, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(760)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.13, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1240)), new SineEase { EasingMode = EasingMode.EaseOut }));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.00, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1780)), new SineEase { EasingMode = EasingMode.EaseInOut }));
         PopScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
         PopScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
     }
@@ -479,12 +689,200 @@ public partial class GripPetControl : UserControl
         _frameIndex = 0;
         ResetTransforms();
         HideMoodCrossfadeUnderlay();
+        StopSiriPetAura();
         long now = NowMs();
         IReadOnlyList<GripPetRenderedFrame> staticFrames = GripPetActivityBus.IsHungryAt(now)
             ? _stateSet.Hungry
             : (now - _lastActivityUtcMs >= IdleSleepMs ? _stateSet.Sleep : _stateSet.Idle);
         if (staticFrames.Count > 0)
             PetImage.Source = staticFrames[0].Image;
+    }
+
+    private void ApplySiriAuraBrushes(bool isFullWarm)
+    {
+        if (isFullWarm)
+        {
+            // Warm Sunset Siri Fluid Orb (30x Feed Full)
+            SiriOuterHalo.Fill = BuildRadialBrush(
+                (Color.FromArgb(145, 0xFF, 0x7A, 0x1A), 0.00),
+                (Color.FromArgb(92, 0xFF, 0x4D, 0x8D), 0.52),
+                (Color.FromArgb(0, 0xFA, 0xCC, 0x15), 1.00));
+            SiriOrbA.Fill = BuildLinearBrush(
+                (Color.FromArgb(225, 0xFF, 0x7A, 0x1A), 0.00),
+                (Color.FromArgb(215, 0xFF, 0x4D, 0x8D), 0.36),
+                (Color.FromArgb(215, 0xFA, 0xCC, 0x15), 0.72),
+                (Color.FromArgb(225, 0x38, 0xBD, 0xF8), 1.00));
+            SiriOrbB.Fill = BuildLinearBrush(
+                (Color.FromArgb(205, 0xFA, 0xCC, 0x15), 0.00),
+                (Color.FromArgb(200, 0xC0, 0x84, 0xFC), 0.45),
+                (Color.FromArgb(210, 0xFF, 0x6B, 0x00), 1.00));
+            SiriPrismRing.Stroke = BuildLinearBrush(
+                (Color.FromRgb(0xFF, 0x7A, 0x1A), 0.00),
+                (Color.FromRgb(0xFF, 0x4D, 0x8D), 0.28),
+                (Color.FromRgb(0xC0, 0x84, 0xFC), 0.56),
+                (Color.FromRgb(0xFA, 0xCC, 0x15), 0.82),
+                (Color.FromRgb(0xFF, 0x7A, 0x1A), 1.00));
+        }
+        else
+        {
+            // Classic Apple Siri Nebula Fluid Orb (30s Pet Satisfied)
+            SiriOuterHalo.Fill = BuildRadialBrush(
+                (Color.FromArgb(148, 0xA8, 0x55, 0xF7), 0.00),
+                (Color.FromArgb(98, 0x38, 0xBD, 0xF8), 0.52),
+                (Color.FromArgb(0, 0xEC, 0x48, 0x99), 1.00));
+            SiriOrbA.Fill = BuildLinearBrush(
+                (Color.FromArgb(225, 0x38, 0xBD, 0xF8), 0.00),
+                (Color.FromArgb(220, 0xA8, 0x55, 0xF7), 0.35),
+                (Color.FromArgb(215, 0xEC, 0x48, 0x99), 0.70),
+                (Color.FromArgb(215, 0x34, 0xD3, 0x99), 1.00));
+            SiriOrbB.Fill = BuildLinearBrush(
+                (Color.FromArgb(205, 0xEC, 0x48, 0x99), 0.00),
+                (Color.FromArgb(200, 0x38, 0xBD, 0xF8), 0.48),
+                (Color.FromArgb(205, 0xFB, 0x92, 0x3C), 1.00));
+            SiriPrismRing.Stroke = BuildLinearBrush(
+                (Color.FromRgb(0x38, 0xBD, 0xF8), 0.00),
+                (Color.FromRgb(0xA8, 0x55, 0xF7), 0.26),
+                (Color.FromRgb(0xEC, 0x48, 0x99), 0.54),
+                (Color.FromRgb(0x34, 0xD3, 0x99), 0.80),
+                (Color.FromRgb(0x38, 0xBD, 0xF8), 1.00));
+        }
+    }
+
+    private void PlaySiriPetAura(bool isFullWarm, bool continuousPreview)
+    {
+        if (!IsVisible || PetImage.Visibility != Visibility.Visible) return;
+
+        int gen = ++_siriAuraGeneration;
+        _isSiriAuraActive = true;
+        ApplySiriAuraBrushes(isFullWarm);
+        SyncSiriAuraSizing();
+        PetSiriAuraRoot.Visibility = Visibility.Visible;
+
+        // Continuous organic counter-rotating Siri fluid orbs (stays alive seamlessly while user keeps interacting!)
+        var rotA = new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(isFullWarm ? 2600 : 3600)) { RepeatBehavior = RepeatBehavior.Forever };
+        var rotB = new DoubleAnimation(90, -270, TimeSpan.FromMilliseconds(isFullWarm ? 3100 : 4200)) { RepeatBehavior = RepeatBehavior.Forever };
+        var rotRing = new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(isFullWarm ? 2000 : 2800)) { RepeatBehavior = RepeatBehavior.Forever };
+        SiriOrbARotate.BeginAnimation(RotateTransform.AngleProperty, rotA);
+        SiriOrbBRotate.BeginAnimation(RotateTransform.AngleProperty, rotB);
+        SiriRingRotate.BeginAnimation(RotateTransform.AngleProperty, rotRing);
+
+        // Living Siri breathing pulse
+        var scaleAnim = new DoubleAnimation(0.95, 1.09, TimeSpan.FromMilliseconds(isFullWarm ? 700 : 1250))
+        {
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        };
+        SiriAuraScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
+        SiriAuraScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
+
+        if (continuousPreview)
+        {
+            _siriReleaseTimer.Stop();
+            PetSiriAuraRoot.BeginAnimation(OpacityProperty, new DoubleAnimation(0.94, TimeSpan.FromMilliseconds(260)));
+            return;
+        }
+
+        // Opening rhythmic entrance -> then stays continuously glowing until user pauses >10s!
+        var opAnim = new DoubleAnimationUsingKeyFrames();
+        if (isFullWarm)
+        {
+            opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.00, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(160)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+            opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.32, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(360)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+            opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.00, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(540)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+            opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.35, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(820)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+            opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1250)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        }
+        else
+        {
+            opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.98, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(420)), new SineEase { EasingMode = EasingMode.EaseOut }));
+            opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.60, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1400)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+            opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(2400)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+        }
+        opAnim.Completed += (_, _) =>
+        {
+            if (gen != _siriAuraGeneration || !_isSiriAuraActive) return;
+            var holdBreath = new DoubleAnimation(0.76, 0.98, TimeSpan.FromMilliseconds(isFullWarm ? 950 : 1650))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            PetSiriAuraRoot.BeginAnimation(OpacityProperty, holdBreath);
+        };
+        PetSiriAuraRoot.BeginAnimation(OpacityProperty, opAnim);
+        RescheduleSiriReleaseTimer();
+    }
+
+    private void RescheduleSiriReleaseTimer()
+    {
+        _siriReleaseTimer.Stop();
+        _siriReleaseTimer.Interval = TimeSpan.FromMilliseconds(PetAuraDurationMs + 100);
+        _siriReleaseTimer.Start();
+    }
+
+    private void FadeOutSiriPetAura()
+    {
+        _siriReleaseTimer.Stop();
+        if (!_isSiriAuraActive) return;
+        int gen = ++_siriAuraGeneration;
+        _isSiriAuraActive = false;
+
+        var fadeOut = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(1600))
+        {
+            EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseInOut }
+        };
+        fadeOut.Completed += (_, _) =>
+        {
+            if (gen == _siriAuraGeneration)
+                StopSiriPetAura();
+        };
+        PetSiriAuraRoot.BeginAnimation(OpacityProperty, fadeOut);
+    }
+
+    private void StopSiriPetAura()
+    {
+        _siriReleaseTimer.Stop();
+        _siriAuraGeneration++;
+        _isSiriAuraActive = false;
+        PetSiriAuraRoot.BeginAnimation(OpacityProperty, null);
+        SiriOrbARotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        SiriOrbBRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        SiriRingRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        SiriAuraScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        SiriAuraScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        PetSiriAuraRoot.Opacity = 0;
+        PetSiriAuraRoot.Visibility = Visibility.Collapsed;
+    }
+
+    private void SyncSiriAuraSizing()
+    {
+        double sz = Math.Max(14, PetSize);
+        SiriOuterHalo.Width = sz + 24;
+        SiriOuterHalo.Height = sz + 24;
+        SiriOrbA.Width = sz + 15;
+        SiriOrbA.Height = sz + 15;
+        SiriOrbB.Width = sz + 12;
+        SiriOrbB.Height = sz + 12;
+        SiriPrismRing.Width = sz + 14;
+        SiriPrismRing.Height = sz + 14;
+        SiriPrismRing.StrokeThickness = sz >= 48 ? 2.8 : 2.0;
+    }
+
+    private static RadialGradientBrush BuildRadialBrush(params (Color Color, double Offset)[] stops)
+    {
+        var b = new RadialGradientBrush { Center = new Point(0.5, 0.5), GradientOrigin = new Point(0.5, 0.5), RadiusX = 0.5, RadiusY = 0.5 };
+        foreach (var (c, o) in stops) b.GradientStops.Add(new GradientStop(c, o));
+        b.Freeze();
+        return b;
+    }
+
+    private static LinearGradientBrush BuildLinearBrush(params (Color Color, double Offset)[] stops)
+    {
+        var b = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        foreach (var (c, o) in stops) b.GradientStops.Add(new GradientStop(c, o));
+        b.Freeze();
+        return b;
     }
 
     private void HideMoodCrossfadeUnderlay()
@@ -527,6 +925,12 @@ public partial class GripPetControl : UserControl
             if (ctrl.PreviewState is GripPetState.React or GripPetState.Feed or GripPetState.Pet or GripPetState.Full or GripPetState.Satisfied)
                 ctrl.PlayPopSpring();
             ctrl.SyncStateAndPlayback(forceResetFrame: true);
+            if (ctrl.PreviewState == GripPetState.Full)
+                ctrl.PlaySiriPetAura(isFullWarm: true, continuousPreview: true);
+            else if (ctrl.PreviewState == GripPetState.Satisfied)
+                ctrl.PlaySiriPetAura(isFullWarm: false, continuousPreview: true);
+            else
+                ctrl.StopSiriPetAura();
         }
     }
 
@@ -712,6 +1116,7 @@ public partial class GripPetControl : UserControl
         PetImage.Height = size;
         StaticAwakeImage.Width = size;
         StaticAwakeImage.Height = size;
+        SyncSiriAuraSizing();
 
         if (!_stateSet.HasAnyFrames)
         {

@@ -3,37 +3,37 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              IsHitTestVisible="False">
     <UserControl.Resources>
-        <!-- Continuous 6-stop smooth Gaussian-like edge falloff masks (zero banding, zero shaders) -->
+        <!-- Continuous 6-stop smooth Gaussian-like edge falloff masks (zero banding, zero shaders, lush wide glow on Standard Panel) -->
         <LinearGradientBrush x:Key="TopEdgeFadeMask" StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Color="#98000000" Offset="0.00" />
-            <GradientStop Color="#58000000" Offset="0.18" />
-            <GradientStop Color="#2C000000" Offset="0.40" />
-            <GradientStop Color="#12000000" Offset="0.64" />
-            <GradientStop Color="#04000000" Offset="0.84" />
+            <GradientStop Color="#BA000000" Offset="0.00" />
+            <GradientStop Color="#78000000" Offset="0.18" />
+            <GradientStop Color="#42000000" Offset="0.40" />
+            <GradientStop Color="#1C000000" Offset="0.64" />
+            <GradientStop Color="#07000000" Offset="0.84" />
             <GradientStop Color="#00000000" Offset="1.00" />
         </LinearGradientBrush>
         <LinearGradientBrush x:Key="BottomEdgeFadeMask" StartPoint="0,1" EndPoint="0,0">
-            <GradientStop Color="#98000000" Offset="0.00" />
-            <GradientStop Color="#58000000" Offset="0.18" />
-            <GradientStop Color="#2C000000" Offset="0.40" />
-            <GradientStop Color="#12000000" Offset="0.64" />
-            <GradientStop Color="#04000000" Offset="0.84" />
+            <GradientStop Color="#BA000000" Offset="0.00" />
+            <GradientStop Color="#78000000" Offset="0.18" />
+            <GradientStop Color="#42000000" Offset="0.40" />
+            <GradientStop Color="#1C000000" Offset="0.64" />
+            <GradientStop Color="#07000000" Offset="0.84" />
             <GradientStop Color="#00000000" Offset="1.00" />
         </LinearGradientBrush>
         <LinearGradientBrush x:Key="LeftEdgeFadeMask" StartPoint="0,0" EndPoint="1,0">
-            <GradientStop Color="#98000000" Offset="0.00" />
-            <GradientStop Color="#58000000" Offset="0.18" />
-            <GradientStop Color="#2C000000" Offset="0.40" />
-            <GradientStop Color="#12000000" Offset="0.64" />
-            <GradientStop Color="#04000000" Offset="0.84" />
+            <GradientStop Color="#BA000000" Offset="0.00" />
+            <GradientStop Color="#78000000" Offset="0.18" />
+            <GradientStop Color="#42000000" Offset="0.40" />
+            <GradientStop Color="#1C000000" Offset="0.64" />
+            <GradientStop Color="#07000000" Offset="0.84" />
             <GradientStop Color="#00000000" Offset="1.00" />
         </LinearGradientBrush>
         <LinearGradientBrush x:Key="RightEdgeFadeMask" StartPoint="1,0" EndPoint="0,0">
-            <GradientStop Color="#98000000" Offset="0.00" />
-            <GradientStop Color="#58000000" Offset="0.18" />
-            <GradientStop Color="#2C000000" Offset="0.40" />
-            <GradientStop Color="#12000000" Offset="0.64" />
-            <GradientStop Color="#04000000" Offset="0.84" />
+            <GradientStop Color="#BA000000" Offset="0.00" />
+            <GradientStop Color="#78000000" Offset="0.18" />
+            <GradientStop Color="#42000000" Offset="0.40" />
+            <GradientStop Color="#1C000000" Offset="0.64" />
+            <GradientStop Color="#07000000" Offset="0.84" />
             <GradientStop Color="#00000000" Offset="1.00" />
         </LinearGradientBrush>
     </UserControl.Resources>

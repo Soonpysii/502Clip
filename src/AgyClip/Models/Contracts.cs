@@ -48,6 +48,9 @@ public interface IClipRepository : IDisposable
     long DuplicateItemToProfile(long sourceItemId, string targetAppKey, string targetProfileKey, PinScope pinScope);
     void SetPinScope(long id, PinScope scope);
     void SetFavorite(long id, bool isFavorite);
+    void ReorderItems(IReadOnlyList<long> orderedItemIds);
+    void MoveItemToTop(long id);
+    void MoveItemToBottom(long id);
     void IncrementUseCount(long id);
     void DeleteItem(long id);
     int ClearUnpinnedHistory(string? profileKey = null);
@@ -86,6 +89,9 @@ public interface IClipLibraryService
     bool ReplaceItemContent(long id, ClipItem newContent, IReadOnlyList<ClipFormatData> formats);
     void SetPinScope(long id, PinScope scope);
     void SetFavorite(long id, bool isFavorite);
+    void ReorderItems(IReadOnlyList<long> orderedItemIds);
+    void MoveItemToTop(long id);
+    void MoveItemToBottom(long id);
     long DuplicateItemToProfile(long sourceItemId, string targetAppKey, string targetProfileKey, PinScope pinScope);
     void IncrementUseCount(long id);
     void DeleteItem(long id);

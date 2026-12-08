@@ -72,7 +72,7 @@ public partial class MainWindow : Window
             this,
             _settingsStore,
             canDockAndAutoHide: () => _viewModel.DisplayMode == WindowDisplayMode.Standard,
-            isInteractionBusy: () => _dragController.IsDragging || _layoutController.IsResizing || _isDialogOpen || _isContextMenuOpen || _isSearchFocused || _screenshotController.IsCapturing || _windowPinController.IsDraggingForeignWindow);
+            isInteractionBusy: () => _dragController.IsDragging || _layoutController.IsResizing || _isDialogOpen || _isContextMenuOpen || _isSearchFocused || _screenshotController.IsCapturing || _windowPinController.IsDraggingForeignWindow || ClipItemReorderHelper.IsReordering);
         _edgeDock.StateChanged += (_, state) => CollapsedHandleControl.SetState(state.IsCollapsed, state.Edge);
 
         _dragController.DragCompleted += (_, _) =>
@@ -128,6 +128,7 @@ public partial class MainWindow : Window
         StandardView.ItemPinClicked += (_, vm) => _viewModel.TogglePinItem(vm);
         StandardView.ItemEditClicked += (_, vm) => OpenEditDialog(vm);
         StandardView.ItemDeleteClicked += (_, vm) => _viewModel.DeleteItem(vm);
+        StandardView.ItemsReordered += (_, ids) => _viewModel.ReorderItems(ids);
         StandardView.ScreenshotCacheItemClicked += (_, vm) => _screenshotController.OpenCachedScreenshotForEdit(vm);
         StandardView.ScreenshotCacheFavoriteClicked += (_, vm) => ShowToast(AppLocalization.T(_viewModel.ToggleScreenshotFavorite(vm) ? "Str_ToastFavorited" : "Str_ToastUnfavorited"));
         StandardView.ScreenshotCacheCopyClicked += (_, vm) => _screenshotController.CopyCachedScreenshot(vm);
@@ -146,6 +147,7 @@ public partial class MainWindow : Window
         HorizontalView.HideClicked += (_, _) => Hide();
         HorizontalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         HorizontalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
+        HorizontalView.ItemsReordered += (_, ids) => _viewModel.ReorderItems(ids);
         HorizontalView.ResizeWidthDelta += (_, dx) => _layoutController.ResizeHorizontalWidth(dx);
         HorizontalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
 
@@ -159,6 +161,7 @@ public partial class MainWindow : Window
         VerticalView.HideClicked += (_, _) => Hide();
         VerticalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         VerticalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
+        VerticalView.ItemsReordered += (_, ids) => _viewModel.ReorderItems(ids);
         VerticalView.ResizeHeightDelta += (_, dy) => _layoutController.ResizeVerticalHeight(dy);
         VerticalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
     }
@@ -323,13 +326,13 @@ public partial class MainWindow : Window
     private void ShowClipContextMenu(FrameworkElement placementTarget, ClipItemViewModel vm)
     {
         var menu = ClipContextMenuBuilder.BuildClipItemMenu(
-            vm, _viewModel,
+            vm,
             onCopy: async (item, plain) => await CopyItemToClipboardAsync(item, plain),
-            onToggleFavorite: item => ShowToast(AppLocalization.T(_viewModel.ToggleFavoriteItem(item) ? "Str_ToastFavorited" : "Str_ToastUnfavorited")),
-            onSetPinScope: (item, scope) => { _library.SetPinScope(item.Id, scope); _viewModel.RefreshItems(); },
-            onEdit: OpenEditDialog,
             onReplaceWithClipboard: item => { if (_clipboardCoordinator.ReplaceItemWithCurrentClipboard(item.Id)) { _viewModel.RefreshItems(); ShowToast(AppLocalization.T("Str_ToastUpdatedFromClipboard")); } else ShowToast(AppLocalization.T("Str_ToastClipboardEmpty")); },
-            onCopyToApp: (item, target) => { _library.DuplicateItemToProfile(item.Id, target.AppKey, target.ProfileKey, PinScope.AppPinned); ShowToast(AppLocalization.F("Str_ToastCopiedToApp", target.DisplayName)); },
+            onMoveToTop: item => { _viewModel.MoveItemToTop(item); ShowSoftToast(AppLocalization.T("Str_ToastMovedToTop")); },
+            onMoveToBottom: item => { _viewModel.MoveItemToBottom(item); ShowSoftToast(AppLocalization.T("Str_ToastMovedToBottom")); },
+            onEdit: OpenEditDialog,
+            onToggleGlobal: (item, scope) => { _library.SetPinScope(item.Id, scope); _viewModel.RefreshItems(); },
             onDelete: _viewModel.DeleteItem,
             onOpenStateChanged: open => _isContextMenuOpen = open);
         menu.PlacementTarget = placementTarget; menu.IsOpen = true;

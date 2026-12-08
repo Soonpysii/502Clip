@@ -75,13 +75,12 @@ public static class ClipContextMenuBuilder
 
     public static ContextMenu BuildClipItemMenu(
         ClipItemViewModel vm,
-        MainViewModel viewModel,
         Action<ClipItemViewModel, bool> onCopy,
-        Action<ClipItemViewModel> onToggleFavorite,
-        Action<ClipItemViewModel, PinScope> onSetPinScope,
-        Action<ClipItemViewModel> onEdit,
         Action<ClipItemViewModel> onReplaceWithClipboard,
-        Action<ClipItemViewModel, AppProfile> onCopyToApp,
+        Action<ClipItemViewModel> onMoveToTop,
+        Action<ClipItemViewModel> onMoveToBottom,
+        Action<ClipItemViewModel> onEdit,
+        Action<ClipItemViewModel, PinScope> onToggleGlobal,
         Action<ClipItemViewModel> onDelete,
         Action<bool> onOpenStateChanged)
     {
@@ -89,6 +88,7 @@ public static class ClipContextMenuBuilder
         menu.Opened += (_, _) => onOpenStateChanged(true);
         menu.Closed += (_, _) => onOpenStateChanged(false);
 
+        // 1. Clipboard I/O group
         var copyAll = new MenuItem { Header = AppLocalization.T("Str_MenuCopyFull") };
         copyAll.Click += (_, _) => onCopy(vm, false);
         menu.Items.Add(copyAll);
@@ -100,64 +100,41 @@ public static class ClipContextMenuBuilder
             menu.Items.Add(copyPlain);
         }
 
-        menu.Items.Add(new Separator());
-
-        var favItem = new MenuItem
-        {
-            Header = vm.IsFavorite
-                ? $"★ {AppLocalization.T("Str_FavoriteRemove")}"
-                : $"☆ {AppLocalization.T("Str_FavoriteAdd")}"
-        };
-        favItem.Click += (_, _) => onToggleFavorite(vm);
-        menu.Items.Add(favItem);
-
-        var pinApp = new MenuItem
-        {
-            Header = vm.PinScope == PinScope.AppPinned
-                ? AppLocalization.T("Str_PinAppUnpin")
-                : AppLocalization.T("Str_PinToApp")
-        };
-        pinApp.Click += (_, _) => onSetPinScope(vm, vm.PinScope == PinScope.AppPinned ? PinScope.None : PinScope.AppPinned);
-        menu.Items.Add(pinApp);
-
-        var pinGlobal = new MenuItem
-        {
-            Header = vm.PinScope == PinScope.GlobalPinned
-                ? AppLocalization.T("Str_PinGlobalUnpin")
-                : AppLocalization.T("Str_MenuPinGlobal")
-        };
-        pinGlobal.Click += (_, _) => onSetPinScope(vm, vm.PinScope == PinScope.GlobalPinned ? PinScope.None : PinScope.GlobalPinned);
-        menu.Items.Add(pinGlobal);
-
-        var editItem = new MenuItem { Header = AppLocalization.T("Str_Edit") };
-        editItem.Click += (_, _) => onEdit(vm);
-        menu.Items.Add(editItem);
-
         var updateFromClipboardItem = new MenuItem { Header = AppLocalization.T("Str_MenuUpdateFromClipboard") };
         updateFromClipboardItem.Click += (_, _) => onReplaceWithClipboard(vm);
         menu.Items.Add(updateFromClipboardItem);
 
-        viewModel.RefreshApps();
-        var otherApps = viewModel.KnownApps
-            .Where(a => !string.Equals(a.ProfileKey, vm.ProfileKey, StringComparison.OrdinalIgnoreCase))
-            .Take(12)
-            .ToList();
-        if (otherApps.Count > 0)
-        {
-            var copyToMenu = new MenuItem { Header = AppLocalization.T("Str_MenuCopyTo") };
-            foreach (var app in otherApps)
-            {
-                var target = app;
-                var sub = new MenuItem { Header = target.DisplayName };
-                sub.Click += (_, _) => onCopyToApp(vm, target);
-                copyToMenu.Items.Add(sub);
-            }
-            menu.Items.Add(copyToMenu);
-        }
+        menu.Items.Add(new Separator());
+
+        // 2. Ordering group
+        var moveTopItem = new MenuItem { Header = AppLocalization.T("Str_MenuMoveToTop") };
+        moveTopItem.Click += (_, _) => onMoveToTop(vm);
+        menu.Items.Add(moveTopItem);
+
+        var moveBottomItem = new MenuItem { Header = AppLocalization.T("Str_MenuMoveToBottom") };
+        moveBottomItem.Click += (_, _) => onMoveToBottom(vm);
+        menu.Items.Add(moveBottomItem);
 
         menu.Items.Add(new Separator());
 
-        var delItem = new MenuItem { Header = AppLocalization.T("Str_Delete") };
+        // 3. Item management group
+        var editItem = new MenuItem { Header = AppLocalization.T("Str_MenuEditItem") };
+        editItem.Click += (_, _) => onEdit(vm);
+        menu.Items.Add(editItem);
+
+        var pinGlobal = new MenuItem
+        {
+            Header = vm.PinScope == PinScope.GlobalPinned
+                ? AppLocalization.T("Str_MenuRemoveFromGlobal")
+                : AppLocalization.T("Str_MenuAddToGlobal")
+        };
+        pinGlobal.Click += (_, _) => onToggleGlobal(vm, vm.PinScope == PinScope.GlobalPinned ? PinScope.None : PinScope.GlobalPinned);
+        menu.Items.Add(pinGlobal);
+
+        menu.Items.Add(new Separator());
+
+        // 4. Destructive action
+        var delItem = new MenuItem { Header = AppLocalization.T("Str_MenuDeleteItem") };
         delItem.Click += (_, _) => onDelete(vm);
         menu.Items.Add(delItem);
 

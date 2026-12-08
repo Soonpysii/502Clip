@@ -93,7 +93,7 @@
             <ScrollViewer HorizontalScrollBarVisibility="Hidden"
                           VerticalScrollBarVisibility="Disabled"
                           PreviewMouseWheel="ScrollViewer_PreviewMouseWheel">
-                <ItemsControl ItemsSource="{Binding Items}">
+                <ItemsControl x:Name="ClipItemsControl" ItemsSource="{Binding Items}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" />

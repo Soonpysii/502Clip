@@ -420,7 +420,8 @@
         <!-- Row 4: UI-Virtualized Clean White Cards List (Clipboard OR Screenshot Cache History) -->
         <Grid Grid.Row="4">
             <Grid Visibility="{Binding IsClipboardScope, Converter={StaticResource BoolToVis}}">
-            <ListBox ItemsSource="{Binding Items}"
+            <ListBox x:Name="ClipListBox"
+                     ItemsSource="{Binding Items}"
                      Background="Transparent"
                      BorderThickness="0"
                      Padding="0"

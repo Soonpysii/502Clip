@@ -503,6 +503,24 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         RefreshItems();
     }
 
+    public void ReorderItems(IReadOnlyList<long> orderedItemIds)
+    {
+        _library.ReorderItems(orderedItemIds);
+        RefreshItems();
+    }
+
+    public void MoveItemToTop(ClipItemViewModel vm)
+    {
+        _library.MoveItemToTop(vm.Id);
+        RefreshItems();
+    }
+
+    public void MoveItemToBottom(ClipItemViewModel vm)
+    {
+        _library.MoveItemToBottom(vm.Id);
+        RefreshItems();
+    }
+
     public void SetActiveApp(AppProfile app, bool forceSwitch = false)
     {
         if (!forceSwitch && !_isAutoFollowEnabled)

@@ -30,6 +30,7 @@ public partial class StandardPanelView : UserControl
     public event EventHandler<ClipItemViewModel>? ItemPinClicked;
     public event EventHandler<ClipItemViewModel>? ItemEditClicked;
     public event EventHandler<ClipItemViewModel>? ItemDeleteClicked;
+    public event EventHandler<IReadOnlyList<long>>? ItemsReordered;
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheItemClicked;
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheFavoriteClicked;
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheCopyClicked;
@@ -38,11 +39,14 @@ public partial class StandardPanelView : UserControl
     public event EventHandler<(double DLeft, double DTop, double DWidth, double DHeight)>? ResizeDelta;
     public event EventHandler? ResizeCompleted;
 
+    private readonly ClipItemReorderHelper _reorderHelper;
+
     public bool IsMouseOverSearchBox => SearchTextBox.IsMouseOver;
 
     public StandardPanelView()
     {
         InitializeComponent();
+        _reorderHelper = new ClipItemReorderHelper(ClipListBox, isHorizontal: false, ids => ItemsReordered?.Invoke(this, ids));
     }
 
     public void FocusSearchInput() => SearchTextBox.Focus();

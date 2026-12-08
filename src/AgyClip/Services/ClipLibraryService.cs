@@ -91,6 +91,24 @@ public sealed class ClipLibraryService : IClipLibraryService
         LibraryChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    public void ReorderItems(IReadOnlyList<long> orderedItemIds)
+    {
+        _repository.ReorderItems(orderedItemIds);
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void MoveItemToTop(long id)
+    {
+        _repository.MoveItemToTop(id);
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void MoveItemToBottom(long id)
+    {
+        _repository.MoveItemToBottom(id);
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     public long DuplicateItemToProfile(long sourceItemId, string targetAppKey, string targetProfileKey, PinScope pinScope)
     {
         var id = _repository.DuplicateItemToProfile(sourceItemId, targetAppKey, targetProfileKey, pinScope);

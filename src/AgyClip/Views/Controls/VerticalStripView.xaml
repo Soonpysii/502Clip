@@ -81,7 +81,7 @@
         <Grid Grid.Row="1" Background="Transparent">
             <ScrollViewer VerticalScrollBarVisibility="Hidden"
                           HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl ItemsSource="{Binding Items}" HorizontalAlignment="Center">
+                <ItemsControl x:Name="ClipItemsControl" ItemsSource="{Binding Items}" HorizontalAlignment="Center">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:ClipItemViewModel}">
                             <Border x:Name="VChip"

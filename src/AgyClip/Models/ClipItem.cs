@@ -17,6 +17,7 @@ public sealed class ClipItem
     public string ContentHash { get; set; } = string.Empty;
     public PinScope PinScope { get; set; } = PinScope.None;
     public int PinOrder { get; set; }
+    public long SortOrder { get; set; }
     public bool IsFavorite { get; set; }
     public long TotalBytes { get; set; }
     public long CreatedAtUtc { get; set; }

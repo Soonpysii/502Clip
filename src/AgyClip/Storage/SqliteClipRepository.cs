@@ -76,7 +76,8 @@ public sealed class SqliteClipRepository : IClipRepository
                     created_at    INTEGER NOT NULL,
                     updated_at    INTEGER NOT NULL,
                     use_count     INTEGER NOT NULL DEFAULT 0,
-                    is_favorite   INTEGER NOT NULL DEFAULT 0
+                    is_favorite   INTEGER NOT NULL DEFAULT 0,
+                    sort_order    INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS clip_formats (
@@ -107,8 +108,62 @@ public sealed class SqliteClipRepository : IClipRepository
             // Ensure is_favorite column exists for databases created before v1.2.0
             EnsureFavoriteColumnExists(conn);
 
+            // Ensure sort_order column exists and is populated for databases created before v1.10.0
+            EnsureSortOrderColumnExists(conn);
+
             // Ensure built-in global app record exists
             EnsureGlobalAppExists(conn);
+        }
+    }
+
+    private static void EnsureSortOrderColumnExists(SqliteConnection conn)
+    {
+        if (!TableHasColumn(conn, "clip_items", "sort_order"))
+        {
+            using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE clip_items ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;";
+            alter.ExecuteNonQuery();
+        }
+
+        using (var idx = conn.CreateCommand())
+        {
+            idx.CommandText = "CREATE INDEX IF NOT EXISTS idx_items_sort_order ON clip_items(sort_order ASC, id ASC);";
+            idx.ExecuteNonQuery();
+        }
+
+        // Backfill any uninitialized rows (sort_order = 0) in chronological ascending order
+        var idsToBackfill = new List<long>();
+        long currentMax = 0;
+        using (var maxCmd = conn.CreateCommand())
+        {
+            maxCmd.CommandText = "SELECT COALESCE(MAX(sort_order), 0) FROM clip_items WHERE sort_order != 0;";
+            var scalar = maxCmd.ExecuteScalar();
+            if (scalar is long m) currentMax = m;
+        }
+        using (var readCmd = conn.CreateCommand())
+        {
+            readCmd.CommandText = "SELECT id FROM clip_items WHERE sort_order = 0 ORDER BY created_at ASC, id ASC;";
+            using var r = readCmd.ExecuteReader();
+            while (r.Read())
+                idsToBackfill.Add(r.GetInt64(0));
+        }
+        if (idsToBackfill.Count > 0)
+        {
+            using var tx = conn.BeginTransaction();
+            using var upd = conn.CreateCommand();
+            upd.Transaction = tx;
+            upd.CommandText = "UPDATE clip_items SET sort_order = $order WHERE id = $id;";
+            var pOrder = upd.Parameters.Add("$order", SqliteType.Integer);
+            var pId = upd.Parameters.Add("$id", SqliteType.Integer);
+            long nextOrder = Math.Max(0, currentMax);
+            foreach (var id in idsToBackfill)
+            {
+                nextOrder += 1000;
+                pOrder.Value = nextOrder;
+                pId.Value = id;
+                upd.ExecuteNonQuery();
+            }
+            tx.Commit();
         }
     }
 
@@ -397,18 +452,21 @@ public sealed class SqliteClipRepository : IClipRepository
         ClipItem item,
         IReadOnlyList<ClipFormatData> formats)
     {
+        if (item.SortOrder <= 0)
+            item.SortOrder = GetMaxSortOrder(conn, tx) + 1000;
+
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
             INSERT INTO clip_items (
                 app_key, profile_key, content_type, title, note, preview_text, plain_text,
                 thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
-                created_at, updated_at, use_count, is_favorite
+                created_at, updated_at, use_count, is_favorite, sort_order
             )
             VALUES (
                 $appKey, $profileKey, $contentType, $title, $note, $preview, $plainText,
                 $thumb, $meta, $hash, $pinScope, $pinOrder, $totalBytes,
-                $createdAt, $updatedAt, $useCount, $isFavorite
+                $createdAt, $updatedAt, $useCount, $isFavorite, $sortOrder
             );
             SELECT last_insert_rowid();
             """;
@@ -429,10 +487,27 @@ public sealed class SqliteClipRepository : IClipRepository
         cmd.Parameters.AddWithValue("$updatedAt", item.UpdatedAtUtc);
         cmd.Parameters.AddWithValue("$useCount", item.UseCount);
         cmd.Parameters.AddWithValue("$isFavorite", item.IsFavorite ? 1 : 0);
+        cmd.Parameters.AddWithValue("$sortOrder", item.SortOrder);
 
         var itemId = (long)cmd.ExecuteScalar()!;
         InsertFormats(conn, tx, itemId, formats);
         return itemId;
+    }
+
+    private static long GetMaxSortOrder(SqliteConnection conn, SqliteTransaction tx)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT COALESCE(MAX(sort_order), 0) FROM clip_items;";
+        return cmd.ExecuteScalar() is long val ? val : 0;
+    }
+
+    private static long GetMinSortOrder(SqliteConnection conn, SqliteTransaction tx)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT COALESCE(MIN(sort_order), 0) FROM clip_items;";
+        return cmd.ExecuteScalar() is long val ? val : 0;
     }
 
     private static void InsertFormats(
@@ -573,19 +648,13 @@ public sealed class SqliteClipRepository : IClipRepository
             }
 
             var whereClause = conditions.Count > 0 ? $"WHERE {string.Join(" AND ", conditions)}" : string.Empty;
-            var orderClause = favoritesOnly
-                ? "ORDER BY updated_at DESC"
-                : mode == ViewScopeMode.CurrentApp
-                    ? "ORDER BY CASE WHEN pin_scope > 0 THEN 0 ELSE 1 END, pin_order DESC, updated_at DESC"
-                    : mode == ViewScopeMode.GlobalSnippets
-                        ? "ORDER BY pin_order DESC, updated_at DESC"
-                        : "ORDER BY updated_at DESC";
+            const string orderClause = "ORDER BY sort_order ASC, created_at ASC, id ASC";
 
             cmd.CommandText = $"""
                 SELECT id, app_key, profile_key, content_type, title, note, preview_text,
                        CASE WHEN plain_text IS NOT NULL AND LENGTH(plain_text) > 700 THEN SUBSTR(plain_text, 1, 700) ELSE plain_text END,
                        thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
-                       created_at, updated_at, use_count, is_favorite
+                       created_at, updated_at, use_count, is_favorite, sort_order
                 FROM clip_items
                 {whereClause}
                 {orderClause}
@@ -612,7 +681,7 @@ public sealed class SqliteClipRepository : IClipRepository
             cmd.CommandText = """
                 SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
                        thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
-                       created_at, updated_at, use_count, is_favorite
+                       created_at, updated_at, use_count, is_favorite, sort_order
                 FROM clip_items
                 WHERE id = $id;
                 """;
@@ -845,11 +914,113 @@ public sealed class SqliteClipRepository : IClipRepository
         {
             var conn = GetConnection();
             using var cmd = conn.CreateCommand();
-            // Intentionally preserve updated_at so toggling favorite never shifts item sort order
+            // Intentionally preserve updated_at and sort_order so toggling favorite never shifts item order
             cmd.CommandText = "UPDATE clip_items SET is_favorite = $fav WHERE id = $id;";
             cmd.Parameters.AddWithValue("$fav", isFavorite ? 1 : 0);
             cmd.Parameters.AddWithValue("$id", id);
             cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void ReorderItems(IReadOnlyList<long> orderedItemIds)
+    {
+        if (orderedItemIds.Count < 2)
+            return;
+
+        lock (_lock)
+        {
+            var conn = GetConnection();
+            using var tx = conn.BeginTransaction();
+
+            // Reuse existing sort_order slots for the visible subset so items in other apps/views stay untouched
+            var slots = new List<long>(orderedItemIds.Count);
+            using (var readCmd = conn.CreateCommand())
+            {
+                readCmd.Transaction = tx;
+                readCmd.CommandText = "SELECT sort_order FROM clip_items WHERE id = $id;";
+                var pId = readCmd.Parameters.Add("$id", SqliteType.Integer);
+                foreach (var id in orderedItemIds)
+                {
+                    pId.Value = id;
+                    if (readCmd.ExecuteScalar() is long s)
+                        slots.Add(s);
+                }
+            }
+
+            if (slots.Count != orderedItemIds.Count)
+            {
+                tx.Rollback();
+                return;
+            }
+
+            slots.Sort();
+            for (int i = 1; i < slots.Count; i++)
+            {
+                if (slots[i] <= slots[i - 1])
+                    slots[i] = slots[i - 1] + 1000;
+            }
+
+            using (var updCmd = conn.CreateCommand())
+            {
+                updCmd.Transaction = tx;
+                updCmd.CommandText = "UPDATE clip_items SET sort_order = $order WHERE id = $id;";
+                var pOrder = updCmd.Parameters.Add("$order", SqliteType.Integer);
+                var pId = updCmd.Parameters.Add("$id", SqliteType.Integer);
+                for (int i = 0; i < orderedItemIds.Count; i++)
+                {
+                    pOrder.Value = slots[i];
+                    pId.Value = orderedItemIds[i];
+                    updCmd.ExecuteNonQuery();
+                }
+            }
+
+            tx.Commit();
+        }
+    }
+
+    public void MoveItemToTop(long id)
+    {
+        lock (_lock)
+        {
+            var conn = GetConnection();
+            using var tx = conn.BeginTransaction();
+            var existing = GetItemByIdInTx(conn, tx, id);
+            if (existing is null) return;
+
+            long minOrder = GetMinSortOrder(conn, tx);
+            long newOrder = minOrder - 1000;
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE clip_items SET sort_order = $order WHERE id = $id;";
+                cmd.Parameters.AddWithValue("$order", newOrder);
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    public void MoveItemToBottom(long id)
+    {
+        lock (_lock)
+        {
+            var conn = GetConnection();
+            using var tx = conn.BeginTransaction();
+            var existing = GetItemByIdInTx(conn, tx, id);
+            if (existing is null) return;
+
+            long maxOrder = GetMaxSortOrder(conn, tx);
+            long newOrder = maxOrder + 1000;
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE clip_items SET sort_order = $order WHERE id = $id;";
+                cmd.Parameters.AddWithValue("$order", newOrder);
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
         }
     }
 
@@ -1042,23 +1213,18 @@ public sealed class SqliteClipRepository : IClipRepository
 
             // Merge clip items & formats
             bool srcHasFavorite = TableHasColumn(srcConn, "clip_items", "is_favorite");
+            bool srcHasSortOrder = TableHasColumn(srcConn, "clip_items", "sort_order");
             using (var itemRead = srcConn.CreateCommand())
             {
-                itemRead.CommandText = srcHasFavorite
-                    ? """
-                      SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
-                             thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
-                             created_at, updated_at, use_count, is_favorite
-                      FROM clip_items
-                      ORDER BY created_at ASC;
-                      """
-                    : """
-                      SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
-                             thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
-                             created_at, updated_at, use_count, 0
-                      FROM clip_items
-                      ORDER BY created_at ASC;
-                      """;
+                string favCol = srcHasFavorite ? "is_favorite" : "0";
+                string orderExpr = srcHasSortOrder ? "ORDER BY sort_order ASC, created_at ASC, id ASC" : "ORDER BY created_at ASC, id ASC";
+                itemRead.CommandText = $"""
+                    SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
+                           thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
+                           created_at, updated_at, use_count, {favCol}, 0
+                    FROM clip_items
+                    {orderExpr};
+                    """;
                 using var r = itemRead.ExecuteReader();
                 while (r.Read())
                 {
@@ -1154,7 +1320,7 @@ public sealed class SqliteClipRepository : IClipRepository
         cmd.CommandText = """
             SELECT id, app_key, profile_key, content_type, title, note, preview_text, plain_text,
                    thumbnail_png, meta_json, content_hash, pin_scope, pin_order, total_bytes,
-                   created_at, updated_at, use_count, is_favorite
+                   created_at, updated_at, use_count, is_favorite, sort_order
             FROM clip_items WHERE id = $id;
             """;
         cmd.Parameters.AddWithValue("$id", id);
@@ -1183,7 +1349,8 @@ public sealed class SqliteClipRepository : IClipRepository
             CreatedAtUtc = reader.GetInt64(14),
             UpdatedAtUtc = reader.GetInt64(15),
             UseCount = reader.GetInt32(16),
-            IsFavorite = reader.FieldCount > 17 && !reader.IsDBNull(17) && reader.GetInt32(17) != 0
+            IsFavorite = reader.FieldCount > 17 && !reader.IsDBNull(17) && reader.GetInt32(17) != 0,
+            SortOrder = reader.FieldCount > 18 && !reader.IsDBNull(18) ? reader.GetInt64(18) : 0
         };
     }
 

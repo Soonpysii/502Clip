@@ -235,6 +235,39 @@ public sealed class SqliteClipRepositoryTests : IDisposable
         Assert.Equal(newBytes, storedFormats[0].RawData);
     }
 
+    [Fact]
+    public void Ordering_NewItemsAppendToEnd_AndSupportDragReorderMoveTopAndMoveBottom()
+    {
+        var settingsStore = new AppSettingsStore(_repo);
+        var library = new ClipLibraryService(_repo, settingsStore);
+
+        long otherId = library.CreateManualSnippet("other-app", "Other", null, "notepad.exe", "notepad.exe", PinScope.None);
+        long id1 = library.CreateManualSnippet("first", "A", null, "code.exe", "code.exe", PinScope.None);
+        long id2 = library.CreateManualSnippet("second", "B", null, "code.exe", "code.exe", PinScope.None);
+        long id3 = library.CreateManualSnippet("third", "C", null, "code.exe", "code.exe", PinScope.None);
+
+        // 1. Newly saved clips appear at the end in insertion order
+        var initial = library.QueryItems(ViewScopeMode.CurrentApp, "code.exe").Select(x => x.Id).ToList();
+        Assert.Equal([id1, id2, id3], initial);
+
+        // 2. Drag reorder persists cleanly without disturbing other apps
+        library.ReorderItems([id3, id1, id2]);
+        Assert.Equal([id3, id1, id2], library.QueryItems(ViewScopeMode.CurrentApp, "code.exe").Select(x => x.Id).ToList());
+        Assert.Single(library.QueryItems(ViewScopeMode.CurrentApp, "notepad.exe"), x => x.Id == otherId);
+
+        // 3. Move to Top places item at index 0
+        library.MoveItemToTop(id2);
+        Assert.Equal([id2, id3, id1], library.QueryItems(ViewScopeMode.CurrentApp, "code.exe").Select(x => x.Id).ToList());
+
+        // 4. Move to Bottom places item at the very end
+        library.MoveItemToBottom(id2);
+        Assert.Equal([id3, id1, id2], library.QueryItems(ViewScopeMode.CurrentApp, "code.exe").Select(x => x.Id).ToList());
+
+        // 5. Another newly saved item still appends after the reordered list
+        long id4 = library.CreateManualSnippet("fourth", "D", null, "code.exe", "code.exe", PinScope.None);
+        Assert.Equal([id3, id1, id2, id4], library.QueryItems(ViewScopeMode.CurrentApp, "code.exe").Select(x => x.Id).ToList());
+    }
+
     public void Dispose()
     {
         _repo.Dispose();

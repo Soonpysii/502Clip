@@ -46,7 +46,7 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         long id3 = repo.CreateManualSnippet("Another Favorite Three", "Fav3", null, "code.exe", "code.exe", PinScope.None);
 
         var orderBefore = repo.QueryItems(ViewScopeMode.AllHistory, null).Select(i => i.Id).ToList();
-        Assert.Equal([id3, id2, id1], orderBefore);
+        Assert.Equal([id1, id2, id3], orderBefore);
 
         repo.SetFavorite(id1, true);
         repo.SetFavorite(id3, true);

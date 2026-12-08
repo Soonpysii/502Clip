@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using AgyClip.Models;
 using AgyClip.ViewModels;
+using AgyClip.Views.Controllers;
 using UserControl = System.Windows.Controls.UserControl;
 
 namespace AgyClip.Views.Controls;
@@ -20,12 +21,16 @@ public partial class HorizontalStripView : UserControl
     public event EventHandler? HideClicked;
     public event EventHandler<ClipItemViewModel>? ItemClicked;
     public event EventHandler<(FrameworkElement Target, ClipItemViewModel Item)>? ItemContextMenuRequested;
+    public event EventHandler<IReadOnlyList<long>>? ItemsReordered;
     public event EventHandler<double>? ResizeWidthDelta;
     public event EventHandler? ResizeCompleted;
+
+    private readonly ClipItemReorderHelper _reorderHelper;
 
     public HorizontalStripView()
     {
         InitializeComponent();
+        _reorderHelper = new ClipItemReorderHelper(ClipItemsControl, isHorizontal: true, ids => ItemsReordered?.Invoke(this, ids));
     }
 
     private void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => DragSurfaceMouseDown?.Invoke(this, e);

@@ -328,6 +328,7 @@ public partial class MainWindow : Window
             onToggleFavorite: item => ShowToast(AppLocalization.T(_viewModel.ToggleFavoriteItem(item) ? "Str_ToastFavorited" : "Str_ToastUnfavorited")),
             onSetPinScope: (item, scope) => { _library.SetPinScope(item.Id, scope); _viewModel.RefreshItems(); },
             onEdit: OpenEditDialog,
+            onReplaceWithClipboard: item => { if (_clipboardCoordinator.ReplaceItemWithCurrentClipboard(item.Id)) { _viewModel.RefreshItems(); ShowToast(AppLocalization.T("Str_ToastUpdatedFromClipboard")); } else ShowToast(AppLocalization.T("Str_ToastClipboardEmpty")); },
             onCopyToApp: (item, target) => { _library.DuplicateItemToProfile(item.Id, target.AppKey, target.ProfileKey, PinScope.AppPinned); ShowToast(AppLocalization.F("Str_ToastCopiedToApp", target.DisplayName)); },
             onDelete: _viewModel.DeleteItem,
             onOpenStateChanged: open => _isContextMenuOpen = open);

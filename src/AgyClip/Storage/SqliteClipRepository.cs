@@ -740,6 +740,62 @@ public sealed class SqliteClipRepository : IClipRepository
         }
     }
 
+    public bool ReplaceItemContent(long id, ClipItem newContent, IReadOnlyList<ClipFormatData> formats)
+    {
+        if (formats.Count == 0)
+            return false;
+
+        lock (_lock)
+        {
+            var conn = GetConnection();
+            using var tx = conn.BeginTransaction();
+
+            var existing = GetItemByIdInTx(conn, tx, id);
+            if (existing is null)
+                return false;
+
+            using (var delFmt = conn.CreateCommand())
+            {
+                delFmt.Transaction = tx;
+                delFmt.CommandText = "DELETE FROM clip_formats WHERE item_id = $id;";
+                delFmt.Parameters.AddWithValue("$id", id);
+                delFmt.ExecuteNonQuery();
+            }
+
+            InsertFormats(conn, tx, id, formats);
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    UPDATE clip_items
+                    SET content_type = $contentType,
+                        preview_text = $preview,
+                        plain_text = $plainText,
+                        thumbnail_png = $thumb,
+                        meta_json = $metaJson,
+                        content_hash = $hash,
+                        total_bytes = $totalBytes,
+                        updated_at = $now
+                    WHERE id = $id;
+                    """;
+                cmd.Parameters.AddWithValue("$contentType", (int)newContent.ContentType);
+                cmd.Parameters.AddWithValue("$preview", newContent.PreviewText);
+                cmd.Parameters.AddWithValue("$plainText", (object?)newContent.PlainText ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$thumb", (object?)newContent.ThumbnailPng ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$metaJson", (object?)newContent.MetaJson ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$hash", newContent.ContentHash);
+                cmd.Parameters.AddWithValue("$totalBytes", newContent.TotalBytes);
+                cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+            return true;
+        }
+    }
+
     public long DuplicateItemToProfile(long sourceItemId, string targetAppKey, string targetProfileKey, PinScope pinScope)
     {
         var item = GetItemById(sourceItemId) ?? throw new InvalidOperationException("Item not found.");

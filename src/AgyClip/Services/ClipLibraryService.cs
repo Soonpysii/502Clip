@@ -70,6 +70,15 @@ public sealed class ClipLibraryService : IClipLibraryService
         LibraryChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    public bool ReplaceItemContent(long id, ClipItem newContent, IReadOnlyList<ClipFormatData> formats)
+    {
+        if (!_repository.ReplaceItemContent(id, newContent, formats))
+            return false;
+
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
     public void SetPinScope(long id, PinScope scope)
     {
         _repository.SetPinScope(id, scope);

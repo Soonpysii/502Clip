@@ -97,6 +97,33 @@ public sealed class ClipboardCoordinatorService
         return CaptureAndPersist(appKey, profileKey, appProfile, pinScope, respectPrivacyMarker: false);
     }
 
+    public bool ReplaceItemWithCurrentClipboard(long itemId)
+    {
+        var existing = _library.GetItemById(itemId);
+        if (existing is null)
+            return false;
+
+        var settings = _settingsStore.Current;
+        long maxBytes = settings.MaxItemSizeMb > 0
+            ? (long)settings.MaxItemSizeMb * 1024L * 1024L
+            : 0;
+
+        var captureResult = Win32Clipboard.CaptureCurrentClipboard(_listenerHwnd, maxBytes);
+        if (captureResult is null || captureResult.Formats.Count == 0)
+            return false;
+
+        var replacement = ClipboardCaptureProcessor.BuildClipItem(
+            captureResult.Formats,
+            existing.AppKey,
+            existing.ProfileKey,
+            captureResult.TruncatedOversized);
+
+        if (replacement is null)
+            return false;
+
+        return _library.ReplaceItemContent(itemId, replacement, captureResult.Formats);
+    }
+
     private ClipItem? CaptureAndPersist(
         string appKey,
         string profileKey,

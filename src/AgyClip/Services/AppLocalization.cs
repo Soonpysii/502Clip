@@ -199,6 +199,7 @@ public static class AppLocalization
         ["Str_ToastShotArchived"] = ("已收录到截图记录", "Saved to Captures"),
         ["Str_ToastShotCacheDisabled"] = ("截图缓存已在设置中关闭", "Screenshot cache is disabled"),
         ["Str_ToastShotCacheCleared"] = ("已清空截图缓存", "Screenshot cache cleared"),
+        ["Str_ToastUpdatedFromClipboard"] = ("已用当前剪贴板更新 ✓", "Updated from clipboard ✓"),
 
         // Context Menus & Tray
         ["Str_MenuAutoFollowChecked"] = ("✓ 自动跟随前台软件", "✓ Auto-follow active app"),
@@ -209,6 +210,7 @@ public static class AppLocalization
         ["Str_MenuCopyFull"] = ("复制原格式", "Copy Original"),
         ["Str_MenuCopyPlain"] = ("复制纯文本", "Copy Plain Text"),
         ["Str_MenuPinGlobal"] = ("存入全局通用", "Pin to Global"),
+        ["Str_MenuUpdateFromClipboard"] = ("用当前剪贴板更新", "Update from Clipboard"),
         ["Str_MenuCopyTo"] = ("复制到", "Copy To"),
         ["Str_TrayShowHide"] = ("显示 / 隐藏", "Show / Hide"),
         ["Str_TraySaveClip"] = ("存入剪贴板", "Save Clipboard"),

@@ -183,6 +183,58 @@ public sealed class SqliteClipRepositoryTests : IDisposable
         Assert.False(loaded.AutoCaptureClipboard);
     }
 
+    [Fact]
+    public void ReplaceItemContent_UpdatesPayloadLosslessly_WhilePreservingTagMetadata()
+    {
+        var oldBytes = Encoding.UTF8.GetBytes("LD-V3-OLD-BLOCK-001");
+        var oldFormats = new List<ClipFormatData>
+        {
+            new() { FormatId = 0xC201, FormatName = "LD Clip Format V3", IsCustom = true, RawData = oldBytes }
+        };
+        var initial = ClipboardCaptureProcessor.BuildClipItem(oldFormats, "plc.exe", "plc.exe", false)!;
+        initial.Title = "AXIS";
+        initial.Note = "Servo axis template";
+        initial.PinScope = PinScope.AppPinned;
+        long id = _repo.SaveCapturedItem(initial, oldFormats);
+        _repo.SetFavorite(id, true);
+        _repo.IncrementUseCount(id);
+
+        var settingsStore = new AppSettingsStore(_repo);
+        var library = new ClipLibraryService(_repo, settingsStore);
+        bool libraryChangedFired = false;
+        library.LibraryChanged += (_, _) => libraryChangedFired = true;
+
+        var newBytes = new byte[128];
+        for (int i = 0; i < newBytes.Length; i++) newBytes[i] = (byte)(i ^ 0x5A);
+        var newFormats = new List<ClipFormatData>
+        {
+            new() { FormatId = 0xC201, FormatName = "LD Clip Format V3", IsCustom = true, RawData = newBytes }
+        };
+        var replacement = ClipboardCaptureProcessor.BuildClipItem(newFormats, "plc.exe", "plc.exe", false)!;
+
+        Assert.True(library.ReplaceItemContent(id, replacement, newFormats));
+        Assert.True(libraryChangedFired);
+        Assert.False(library.ReplaceItemContent(999_999, replacement, newFormats));
+
+        var updated = library.GetItemById(id)!;
+        Assert.Equal(id, updated.Id);
+        Assert.Equal("AXIS", updated.Title);
+        Assert.Equal("Servo axis template", updated.Note);
+        Assert.True(updated.IsFavorite);
+        Assert.Equal(PinScope.AppPinned, updated.PinScope);
+        Assert.Equal("plc.exe", updated.AppKey);
+        Assert.Equal("plc.exe", updated.ProfileKey);
+        Assert.Equal(1, updated.UseCount);
+        Assert.Equal(ClipContentType.Custom, updated.ContentType);
+        Assert.Equal(newBytes.Length, updated.TotalBytes);
+        Assert.Equal(replacement.ContentHash, updated.ContentHash);
+
+        var storedFormats = library.GetFormatsForItem(id);
+        Assert.Single(storedFormats);
+        Assert.Equal("LD Clip Format V3", storedFormats[0].FormatName);
+        Assert.Equal(newBytes, storedFormats[0].RawData);
+    }
+
     public void Dispose()
     {
         _repo.Dispose();

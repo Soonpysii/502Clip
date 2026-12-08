@@ -43,6 +43,8 @@ public interface IClipRepository : IDisposable
         PinScope? newPinScope = null,
         string? newProfileKey = null);
 
+    bool ReplaceItemContent(long id, ClipItem newContent, IReadOnlyList<ClipFormatData> formats);
+
     long DuplicateItemToProfile(long sourceItemId, string targetAppKey, string targetProfileKey, PinScope pinScope);
     void SetPinScope(long id, PinScope scope);
     void SetFavorite(long id, bool isFavorite);
@@ -81,6 +83,7 @@ public interface IClipLibraryService
     long SaveCapturedItem(ClipItem item, IReadOnlyList<ClipFormatData> formats);
     long CreateManualSnippet(string text, string? title, string? note, string appKey, string profileKey, PinScope pinScope);
     void UpdateItem(long id, string? title, string? note, string? newPlainText = null, PinScope? newPinScope = null, string? newProfileKey = null);
+    bool ReplaceItemContent(long id, ClipItem newContent, IReadOnlyList<ClipFormatData> formats);
     void SetPinScope(long id, PinScope scope);
     void SetFavorite(long id, bool isFavorite);
     long DuplicateItemToProfile(long sourceItemId, string targetAppKey, string targetProfileKey, PinScope pinScope);

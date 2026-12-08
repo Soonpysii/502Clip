@@ -80,6 +80,7 @@ public static class ClipContextMenuBuilder
         Action<ClipItemViewModel> onToggleFavorite,
         Action<ClipItemViewModel, PinScope> onSetPinScope,
         Action<ClipItemViewModel> onEdit,
+        Action<ClipItemViewModel> onReplaceWithClipboard,
         Action<ClipItemViewModel, AppProfile> onCopyToApp,
         Action<ClipItemViewModel> onDelete,
         Action<bool> onOpenStateChanged)
@@ -131,6 +132,10 @@ public static class ClipContextMenuBuilder
         var editItem = new MenuItem { Header = AppLocalization.T("Str_Edit") };
         editItem.Click += (_, _) => onEdit(vm);
         menu.Items.Add(editItem);
+
+        var updateFromClipboardItem = new MenuItem { Header = AppLocalization.T("Str_MenuUpdateFromClipboard") };
+        updateFromClipboardItem.Click += (_, _) => onReplaceWithClipboard(vm);
+        menu.Items.Add(updateFromClipboardItem);
 
         viewModel.RefreshApps();
         var otherApps = viewModel.KnownApps

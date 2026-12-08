@@ -16,7 +16,7 @@
         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
             <Border Width="28" Height="32"
                     CornerRadius="8"
-                    Margin="0,0,8,0"
+                    Margin="0,0,5,0"
                     MouseRightButtonUp="GripPet_MouseRightButtonUp">
                 <Border.Style>
                     <Style TargetType="Border">

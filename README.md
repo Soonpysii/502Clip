@@ -100,8 +100,8 @@
 
 前往 [**Releases 页面**](https://github.com/Soonpysii/502Clip/releases/latest) 下载最新版本：
 
-- **标准安装包**（推荐，自动创建快捷方式并支持开机自启）：`502Clip-Setup-1.8.3.exe`
-- **绿色便携版**（解压即用，数据与配置全部存在同目录）：`502Clip-Portable-1.8.3-win-x64.zip`
+- **标准安装包**（推荐，自动创建快捷方式并支持开机自启）：`502Clip-Setup-1.8.4.exe`
+- **绿色便携版**（解压即用，数据与配置全部存在同目录）：`502Clip-Portable-1.8.4-win-x64.zip`
 
 ### 常用快捷键
 

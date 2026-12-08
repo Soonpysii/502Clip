@@ -47,7 +47,10 @@
             <Rectangle x:Name="RightGlow" HorizontalAlignment="Right" Width="22" OpacityMask="{StaticResource RightEdgeFadeMask}" />
         </Grid>
 
-        <!-- Crisp luminous 1.6px outer prism rim -->
+        <!-- Unclipped full-window pure-2D sparkle particle canvas (clipped only to rounded outer shell, 0% idle cost) -->
+        <Canvas x:Name="PetFxCanvas" IsHitTestVisible="False" />
+
+        <!-- Crisp luminous outer prism rim -->
         <Border x:Name="RimBorder"
                 CornerRadius="14"
                 BorderThickness="1.6"

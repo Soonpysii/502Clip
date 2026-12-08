@@ -435,11 +435,12 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.Equal(GripPetGlowKind.PetSatisfied, GripPetActivityBus.RecordPetProgress(p + 640));
         Assert.Equal(GripPetGlowKind.PetStep, GripPetActivityBus.RecordPetProgress(p + 780));
 
-        // Verify 10-minute sleep & 1-minute slow fade-out constants + 30-feed Full & 30s-pet Satisfied milestones
+        // Verify 10-minute sleep & 1-minute slow fade-out constants + 30-feed Full & 15s-pet Satisfied milestones
         Assert.Equal(10L * 60L * 1000L, GripPetActivityBus.IdleSleepThresholdMs);
         Assert.Equal(10L * 60L * 1000L, GripPetControl.IdleSleepMs);
         Assert.Equal(60_000L, GripPetControl.MoodHoldDurationMs);
-        Assert.Equal(10_000L, GripPetControl.PetAuraDurationMs);
+        Assert.Equal(15_000L, GripPetActivityBus.PetBlissDurationThresholdMs);
+        Assert.Equal(10_000L, GripPetActivityBus.MilestoneGlowIdleReleaseMs);
 
         GripPetActivityBus.ResetSatisfactionProgress();
         long ft = 5_000_000;
@@ -456,20 +457,20 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         GripPetActivityBus.RecordFeedProgress(ft + 31 * 300L, out bool fullReset);
         Assert.False(fullReset);
 
-        // 30s cumulative wheel petting triggers Satisfied mood + PetBlissMilestone celebration glow
+        // 15s cumulative wheel petting triggers Satisfied mood + PetBlissMilestone celebration glow
         GripPetActivityBus.ResetSatisfactionProgress();
         long pt = 6_000_000;
         bool reachedBliss = false;
         GripPetGlowKind? blissGlow = null;
-        // 120 wheel ticks spaced 250ms apart -> ~30.0s cumulative petting
-        for (int i = 0; i < 120; i++)
+        // 60 wheel ticks spaced 250ms apart -> ~15.0s cumulative petting
+        for (int i = 0; i < 65; i++)
         {
             var g = GripPetActivityBus.RecordPetProgress(pt + i * 250L, out bool blissNow);
             if (blissNow)
             {
                 reachedBliss = true;
                 blissGlow = g;
-                Assert.True(i >= 118); // Must not trigger prematurely before ~30s!
+                Assert.True(i >= 58); // Must not trigger prematurely before ~15s!
                 break;
             }
         }
@@ -510,12 +511,15 @@ public sealed class FavoritesAndGripPetTests : IDisposable
             GripPetActivityBus.MilestoneHoldReleased -= onRel;
         }
 
-        // Standard Panel edge glow must be significantly wider than Compact Strip glow
+        // Standard Panel edge glow must be significantly wider than Compact Strip glow,
+        // and milestone prism rotation must be visibly faster than normal continuous interaction flow
         var stdMetrics = AppleGlowOverlayControl.ComputeSpreadMetrics(360, 540, isMilestone: true);
         var stripMetrics = AppleGlowOverlayControl.ComputeSpreadMetrics(480, 44, isMilestone: true);
         Assert.True(stdMetrics.VSpread >= 34.0 && stdMetrics.HSpread >= 34.0);
         Assert.True(stdMetrics.VSpread > stripMetrics.VSpread * 1.5);
         Assert.True(stdMetrics.RimThickness > stripMetrics.RimThickness);
+        Assert.True(AppleGlowOverlayControl.GetRotationPeriodMs(GripPetGlowKind.FeedFullMilestone) < AppleGlowOverlayControl.GetRotationPeriodMs(GripPetGlowKind.FeedStep) / 2);
+        Assert.True(AppleGlowOverlayControl.GetRotationPeriodMs(GripPetGlowKind.PetBlissMilestone) < AppleGlowOverlayControl.GetRotationPeriodMs(GripPetGlowKind.PetStep) / 2);
     }
 
     [Fact]

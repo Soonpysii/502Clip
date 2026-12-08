@@ -24,6 +24,15 @@
                    Margin="0,-2,0,0"
                    Visibility="Collapsed" />
 
+        <!-- Normal Awake Static Underlay (shown only during slow cross-fade out of Full/Satisfied mood) -->
+        <Image x:Name="StaticAwakeImage"
+               Width="24"
+               Height="24"
+               Stretch="Uniform"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Center"
+               Visibility="Collapsed" />
+
         <!-- Animated / Static Multi-State DIY Pet Image -->
         <Image x:Name="PetImage"
                Width="24"

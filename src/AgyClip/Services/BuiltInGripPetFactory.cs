@@ -1807,6 +1807,37 @@ internal static class BuiltInGripPetFactory
             DrawWoodenFish(0, 0, 4, false, -1, false, 0, false, true)
         };
 
+        // Full (30 knocks -> Merit Overflow radiant golden aura!)
+        var fullFrames = new List<List<string>>(6);
+        for (int i = 0; i < 6; i++)
+        {
+            var baseRows = DrawWoodenFish(i % 2 == 0 ? 1 : 0, i % 3 == 1 ? 1 : 0, 3, true, Math.Max(0, 4 - i), false, 0, false, false);
+            var c = PixelCanvas32.FromRows(baseRows);
+            c.DrawSparkle(4, 4 + (i % 2), 'Y');
+            c.DrawSparkle(26, 4 + ((i + 1) % 2), 'G');
+            c.DrawSparkle(15, 2 + (i % 2), 'Y');
+            if (i % 2 == 0)
+            {
+                c.DrawLine(6, 12, 8, 10, 'G');
+                c.DrawLine(23, 10, 25, 12, 'G');
+            }
+            fullFrames.Add(c.ToRows());
+        }
+
+        // Satisfied (30s polishing -> Serene golden zen glow + floating hearts!)
+        var satisfiedFrames = new List<List<string>>(6);
+        for (int i = 0; i < 6; i++)
+        {
+            var baseRows = DrawWoodenFish(0, i % 2, 4, false, -1, true, i % 3, false, false);
+            var c = PixelCanvas32.FromRows(baseRows);
+            int hY = 5 - (i % 3);
+            c.DrawHeart(3, hY, 'K');
+            c.DrawHeart(23, hY + 1, 'K');
+            c.DrawSparkle(14 + (i % 3), 3, 'Y');
+            c.DrawSparkle(7, 13 - (i % 2), 'G');
+            satisfiedFrames.Add(c.ToRows());
+        }
+
         return new GripPetDefinition
         {
             SchemaVersion = GripPetDefinition.CurrentSchemaVersion,
@@ -1814,7 +1845,7 @@ internal static class BuiltInGripPetFactory
             Name = "功德木鱼",
             NameEn = "Wooden Fish",
             Author = "SoonpySii",
-            Description = "32×32 敲木鱼桌宠：点击敲击冒金色功德 +1、滚轮擦拭抛光、使用功能同步积功德、闲置静心禅休",
+            Description = "32×32 敲木鱼桌宠：点击敲击冒金色功德 +1、滚轮擦拭抛光、满 30 击功德圆满、抚摸 30 秒禅意满足",
             Mode = "pixel",
             Fps = 8.0,
             BouncePx = 0.8,
@@ -1833,7 +1864,9 @@ internal static class BuiltInGripPetFactory
                     [GripPetStateNames.Sleep] = sleepFrames,
                     [GripPetStateNames.Feed] = knockFrames,
                     [GripPetStateNames.Pet] = petFrames,
-                    [GripPetStateNames.Hungry] = hungryFrames
+                    [GripPetStateNames.Hungry] = hungryFrames,
+                    [GripPetStateNames.Full] = fullFrames,
+                    [GripPetStateNames.Satisfied] = satisfiedFrames
                 },
                 StateFps = new Dictionary<string, double>
                 {
@@ -1843,7 +1876,9 @@ internal static class BuiltInGripPetFactory
                     [GripPetStateNames.Sleep] = 1.0,
                     [GripPetStateNames.Feed] = 12.0,
                     [GripPetStateNames.Pet] = 8.0,
-                    [GripPetStateNames.Hungry] = 1.0
+                    [GripPetStateNames.Hungry] = 1.0,
+                    [GripPetStateNames.Full] = 7.5,
+                    [GripPetStateNames.Satisfied] = 6.5
                 }
             }
         };
@@ -1884,6 +1919,8 @@ internal static class BuiltInGripPetFactory
         var feedFrames = BuildFeedFrames(id, idleFrames, reactFrames);
         var petFrames = BuildPettingFrames(idleFrames, reactFrames);
         var hungryFrames = BuildHungryFrames(idleFrames);
+        var fullFrames = BuildFullFrames(id, idleFrames, reactFrames);
+        var satisfiedFrames = BuildSatisfiedFrames(idleFrames, reactFrames);
 
         return new GripPetDefinition
         {
@@ -1911,7 +1948,9 @@ internal static class BuiltInGripPetFactory
                     [GripPetStateNames.Sleep] = sleepFrames,
                     [GripPetStateNames.Feed] = feedFrames,
                     [GripPetStateNames.Pet] = petFrames,
-                    [GripPetStateNames.Hungry] = hungryFrames
+                    [GripPetStateNames.Hungry] = hungryFrames,
+                    [GripPetStateNames.Full] = fullFrames,
+                    [GripPetStateNames.Satisfied] = satisfiedFrames
                 },
                 StateFps = new Dictionary<string, double>
                 {
@@ -1921,7 +1960,9 @@ internal static class BuiltInGripPetFactory
                     [GripPetStateNames.Sleep] = 1.0,
                     [GripPetStateNames.Feed] = 9.5,
                     [GripPetStateNames.Pet] = 8.5,
-                    [GripPetStateNames.Hungry] = 1.0
+                    [GripPetStateNames.Hungry] = 1.0,
+                    [GripPetStateNames.Full] = 6.5,
+                    [GripPetStateNames.Satisfied] = 6.0
                 }
             }
         };
@@ -2091,6 +2132,106 @@ internal static class BuiltInGripPetFactory
         c.Set(26, 24, 'u');
 
         return new List<List<string>> { c.ToRows() };
+    }
+
+    private static List<List<string>> BuildFullFrames(string id, List<List<string>> idleFrames, List<List<string>> reactFrames)
+    {
+        // Triggered after 30 feeds: cozy full belly sway + rosy cheeks + brimming golden food bowl + rising golden stars & soft bubble!
+        var frames = new List<List<string>>(6);
+        for (int i = 0; i < 6; i++)
+        {
+            var baseFrame = i % 2 == 0
+                ? reactFrames[Math.Min(4, reactFrames.Count - 1)]
+                : idleFrames[Math.Min(3, idleFrames.Count - 1)];
+
+            int shiftX = i is 1 or 4 ? 1 : (i is 2 or 5 ? -1 : 0);
+            int shiftY = i % 2 == 0 ? 1 : 0; // relaxed full belly settle
+            var c = PixelCanvas32.FromRows(baseFrame, shiftX, shiftY);
+
+            // Warm rosy full cheeks
+            c.FillRect(7, 16 + shiftY, 2, 1, 'j');
+            c.FillRect(23, 16 + shiftY, 2, 1, 'j');
+
+            // Brimming happy food bowl bottom-right (contrast to empty hungry bowl!)
+            c.DrawLine(22, 26, 29, 26, 'o');
+            c.FillRect(22, 27, 8, 2, 'g');
+            c.FillRect(23, 29, 6, 1, 'e');
+            c.DrawLine(21, 27, 21, 29, 'o');
+            c.DrawLine(30, 27, 30, 29, 'o');
+            c.DrawLine(22, 30, 29, 30, 'o');
+            // Heaping treat mound inside bowl
+            c.FillRect(24, 24, 4, 2, 'f');
+            c.Set(25, 23, 'w');
+            c.Set(27, 24, 'e');
+
+            // Cozy floating golden satisfaction stars & warm burp bubble
+            int starY = 6 - (i % 3) * 2;
+            c.DrawSparkle(5, starY + 2, 'g');
+            c.DrawSparkle(26, starY, 'g');
+            if (i % 2 == 0)
+            {
+                c.DrawHeart(13, 2, 'h');
+                c.Set(14, 3, 'j');
+            }
+            else
+            {
+                // Cute tiny full-belly bubble floating up-left
+                c.FillEllipse(7, 10 - (i % 2), 2, 2, 'w');
+                c.Set(7, 10 - (i % 2), 'j');
+                c.DrawSparkle(16, 3, 'g');
+            }
+
+            frames.Add(c.ToRows());
+        }
+        return frames;
+    }
+
+    private static List<List<string>> BuildSatisfiedFrames(List<List<string>> idleFrames, List<List<string>> reactFrames)
+    {
+        // Triggered after 30s petting: blissful glowing cuddle sway + twin floating hearts + radiant stardust halo (holds 1 min & fades slowly)
+        var frames = new List<List<string>>(6);
+        for (int i = 0; i < 6; i++)
+        {
+            var baseFrame = i switch
+            {
+                0 or 3 => reactFrames[Math.Min(4, reactFrames.Count - 1)],
+                1 or 4 => idleFrames[Math.Min(3, idleFrames.Count - 1)],
+                _ => reactFrames[Math.Min(2, reactFrames.Count - 1)]
+            };
+
+            int shiftX = i is 0 or 1 ? 1 : (i is 3 or 4 ? -1 : 0);
+            int shiftY = i % 2 == 0 ? 1 : 0;
+            var c = PixelCanvas32.FromRows(baseFrame, shiftX, shiftY);
+
+            // Warm blissful blush glow
+            c.FillRect(7, 15 + shiftY, 2, 2, 'j');
+            c.FillRect(23, 15 + shiftY, 2, 2, 'j');
+
+            // Floating cascade of affectionate pink hearts + sparkle crown
+            int hLeftY = 8 - (i % 3) * 2;
+            int hRightY = 10 - ((i + 1) % 3) * 2;
+            c.DrawHeart(2, hLeftY, 'h');
+            c.Set(3, hLeftY + 1, 'j');
+            c.DrawHeart(24, hRightY, 'h');
+            c.Set(25, hRightY + 1, 'j');
+
+            if (i % 2 == 0)
+            {
+                c.DrawHeart(13, 2, 'h');
+                c.Set(14, 3, 'w');
+                c.DrawSparkle(8, 3, 'g');
+                c.DrawSparkle(23, 3, 'g');
+            }
+            else
+            {
+                c.DrawSparkle(15, 2, 'g');
+                c.DrawSparkle(4, 15, 'j');
+                c.DrawSparkle(27, 14, 'j');
+            }
+
+            frames.Add(c.ToRows());
+        }
+        return frames;
     }
 
     private static void DrawThemedTreat(PixelCanvas32 c, string id, int cx, int cy)

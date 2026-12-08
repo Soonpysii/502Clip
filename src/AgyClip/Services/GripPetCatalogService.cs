@@ -63,7 +63,9 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                     {
                         var existingText = File.ReadAllText(refPath, Encoding.UTF8);
                         if (!existingText.Contains("\"schemaVersion\": 2", StringComparison.Ordinal) ||
-                            !existingText.Contains("\"hungry\"", StringComparison.Ordinal))
+                            !existingText.Contains("\"hungry\"", StringComparison.Ordinal) ||
+                            !existingText.Contains("\"full\"", StringComparison.Ordinal) ||
+                            !existingText.Contains("\"satisfied\"", StringComparison.Ordinal))
                             shouldWrite = true;
                     }
                     catch
@@ -96,8 +98,10 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
            - "react"（交互欢呼，4~6 帧）：跳跃、冒爱心/星星/闪电等欢呼动作
            - "drag"（拖拽中，3~4 帧）：悬空蹬腿、加速冲刺、晃动等动作
            - "feed"（投喂，4~6 帧，可选）：点击桌宠时吃美食、咀嚼冒星光
+           - "full"（吃饱，4~6 帧，可选）：累计投喂 30 次后触发的幸福吃饱动图（保持 1 分钟缓慢消退）
            - "pet"（抚摸，4~6 帧，可选）：滚轮抚摸时眯眼撒娇冒粉色爱心
-           - "sleep"（休眠静置，1 帧）：闭眼趴卧/打盹 + zZ（闲置 10 秒后静态显示）
+           - "satisfied"（满足，4~6 帧，可选）：累计抚摸 30 秒后触发的陶醉满足动图（离开鼠标仍保持 1 分钟并缓慢消退）
+           - "sleep"（休眠静置，1 帧）：闭眼趴卧/打盹 + zZ（闲置 10 分钟后静态显示，此前显示正常清醒静态图）
            - "hungry"（饥饿不开心，1 帧，可选）：30 分钟未互动时委屈流泪+空饭碗静态图
         3. 各状态的帧之间必须有明显可见的像素动作差异（严禁复制粘贴完全相同的帧）。
         4. 输出前自检：纯合法 UTF-8 JSON、无 // 注释、无省略号、无重复键、每帧行数 == height、每行字符数 == width。
@@ -217,14 +221,16 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
         ==================================================
 
         本目录已内置 10 套官方 32×32 多状态动画桌宠（elec-mouse、chomp-ball、pixel-cat、arcade-ghost、cyber-bot、happy-slime、pixel-mario、pixel-luigi、iron-hero、princess-zelda）供参考学习。
-        每套桌宠包含 7 种独立状态动画：
-        - idle   ：待机活跃（鼠标移入或操作后 10 秒内）
-        - react  ：交互欢呼（复制、粘贴、存入、截屏、收藏时触发）
-        - drag   ：拖拽中（按住拖动悬浮条时触发）
-        - feed   ：投喂美食（单击桌宠时触发）
-        - pet    ：温柔抚摸（在桌宠上滚动鼠标滚轮时触发）
-        - sleep  ：静置休眠（10 秒无操作后静态显示，0% CPU）
-        - hungry ：饿了不开心（30 分钟无互动后静态显示，单击投喂或滚轮抚摸即可恢复）
+        每套桌宠包含 9 种独立状态动画：
+        - idle      ：待机活跃（操作或移入后短时活跃，随后保持清醒静态图，0% CPU）
+        - react     ：交互欢呼（复制、粘贴、存入、截屏、收藏时触发）
+        - drag      ：拖拽中（按住拖动悬浮条时触发）
+        - feed      ：投喂美食（单击桌宠时触发）
+        - full      ：幸福吃饱（累计投喂 30 次后触发，保持 1 分钟并缓慢消退）
+        - pet       ：温柔抚摸（在桌宠上滚动鼠标滚轮时触发）
+        - satisfied ：陶醉满足（累计抚摸 30 秒后触发，鼠标离开仍保持 1 分钟并缓慢消退）
+        - sleep     ：静置休眠（10 分钟无操作后静态显示，0% CPU）
+        - hungry    ：饿了不开心（30 分钟无互动后静态显示，单击投喂或滚轮抚摸即可恢复）
 
         如何添加自己的桌宠：
         1. 导入图片 / GIF：在 502Clip 右键桌宠 ->「管理桌宠...」-> 点击「导入图片 / GIF」或直接拖入窗口即可；自定义桌宠还可在右侧预览区分别为 4 种状态绑定不同的 GIF/PNG。

@@ -311,6 +311,15 @@ public static class ClipContextMenuBuilder
         xpText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
         stack.Children.Add(xpText);
 
+        var hintText = new TextBlock
+        {
+            Text = AppLocalization.T("Str_PetMenuInteractionHint"),
+            FontSize = 10.5,
+            Margin = new Thickness(0, 5, 0, 0)
+        };
+        hintText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        stack.Children.Add(hintText);
+
         card.Child = stack;
         return card;
     }

@@ -258,7 +258,9 @@ public partial class GripPetManagerWindow : Window
         ApplyStatePillStyle(StateBtnDrag, _selectedPreviewState == GripPetState.Drag);
         ApplyStatePillStyle(StateBtnSleep, _selectedPreviewState == GripPetState.Sleep);
         ApplyStatePillStyle(StateBtnFeed, _selectedPreviewState == GripPetState.Feed);
+        ApplyStatePillStyle(StateBtnFull, _selectedPreviewState == GripPetState.Full);
         ApplyStatePillStyle(StateBtnPet, _selectedPreviewState == GripPetState.Pet);
+        ApplyStatePillStyle(StateBtnSatisfied, _selectedPreviewState == GripPetState.Satisfied);
         ApplyStatePillStyle(StateBtnHungry, _selectedPreviewState == GripPetState.Hungry);
     }
 

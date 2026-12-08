@@ -31,7 +31,7 @@ Most clipboard tools are either bloated with cluttered popups or limited to plai
 | **Zero-Runtime Native** | Built on Windows' built-in `.NET Framework 4.8` — runs out of the box on Windows 10 / 11 (`1.75 MB` portable, `3.29 MB` installer) |
 | **Refined Defaults** | Launches fresh with **Frosted Liquid Glass (Dark)**, **Floating Standard Panel**, and **Pixel Orange Cat** — switch to the signature **Horizontal Strip** in one click |
 | **Local-First Privacy** | 100% offline with everything stored in a single local `502clip.db` (SQLite) file; zero cloud tracking, one-click backup & merge restore |
-| **Lightweight & Smooth** | Pure 2D high-refresh rendering with zero shader overhead; pets enter 0%-CPU static sleep after 10 seconds idle |
+| **Lightweight & Smooth** | Pure 2D high-refresh rendering with zero shader overhead; pets rest in a 0%-CPU awake static pose and sleep after 10 min idle |
 
 ---
 
@@ -100,8 +100,8 @@ Tired of picking save directories, inventing filenames, and cleaning up screensh
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Soonpysii/502Clip/releases/latest):
 
-- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-1.7.4.exe` (`3.29 MB`)
-- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-1.7.4-win-x64.zip` (`1.75 MB`)
+- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-1.8.0.exe`
+- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-1.8.0-win-x64.zip`
 
 ### Keyboard Shortcuts
 

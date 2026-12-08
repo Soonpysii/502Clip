@@ -129,7 +129,7 @@ public sealed class FavoritesAndGripPetTests : IDisposable
             Assert.NotNull(pet.Pixel);
             Assert.Equal(32, pet.Pixel!.Width);
             Assert.Equal(32, pet.Pixel.Height);
-            Assert.Equal(7, pet.GetDefinedStateCount());
+            Assert.Equal(9, pet.GetDefinedStateCount());
             Assert.NotEmpty(pet.Pixel.Frames);
             foreach (var frame in pet.Pixel.Frames)
             {
@@ -143,7 +143,9 @@ public sealed class FavoritesAndGripPetTests : IDisposable
             Assert.True(stateSet.Drag.Count >= 3);
             Assert.Single(stateSet.Sleep);
             Assert.True(stateSet.Feed.Count >= 4);
+            Assert.True(stateSet.Full.Count >= 4);
             Assert.True(stateSet.Pet.Count >= 4);
+            Assert.True(stateSet.Satisfied.Count >= 4);
             Assert.Single(stateSet.Hungry);
 
             var allFrames = stateSet.Idle
@@ -151,7 +153,9 @@ public sealed class FavoritesAndGripPetTests : IDisposable
                 .Concat(stateSet.Drag)
                 .Concat(stateSet.Sleep)
                 .Concat(stateSet.Feed)
+                .Concat(stateSet.Full)
                 .Concat(stateSet.Pet)
+                .Concat(stateSet.Satisfied)
                 .Concat(stateSet.Hungry);
             Assert.All(allFrames, f =>
             {
@@ -430,6 +434,52 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         Assert.Equal(GripPetGlowKind.PetStep, GripPetActivityBus.RecordPetProgress(p + 510));
         Assert.Equal(GripPetGlowKind.PetSatisfied, GripPetActivityBus.RecordPetProgress(p + 640));
         Assert.Equal(GripPetGlowKind.PetStep, GripPetActivityBus.RecordPetProgress(p + 780));
+
+        // Verify 10-minute sleep & 1-minute slow fade-out constants + 30-feed Full & 30s-pet Satisfied milestones
+        Assert.Equal(10L * 60L * 1000L, GripPetActivityBus.IdleSleepThresholdMs);
+        Assert.Equal(10L * 60L * 1000L, GripPetControl.IdleSleepMs);
+        Assert.Equal(60_000L, GripPetControl.MoodHoldDurationMs);
+
+        GripPetActivityBus.ResetSatisfactionProgress();
+        long ft = 5_000_000;
+        for (int i = 1; i <= 29; i++)
+        {
+            GripPetActivityBus.RecordFeedProgress(ft + i * 300L, out bool fullBefore);
+            Assert.False(fullBefore);
+        }
+        var fullGlow = GripPetActivityBus.RecordFeedProgress(ft + 30 * 300L, out bool reachedFull);
+        Assert.True(reachedFull);
+        Assert.Equal(GripPetGlowKind.FeedSatisfied, fullGlow);
+
+        // Next feed starts fresh toward next 30
+        GripPetActivityBus.RecordFeedProgress(ft + 31 * 300L, out bool fullReset);
+        Assert.False(fullReset);
+
+        // 30s cumulative wheel petting triggers Satisfied mood
+        GripPetActivityBus.ResetSatisfactionProgress();
+        long pt = 6_000_000;
+        bool reachedBliss = false;
+        // 120 wheel ticks spaced 250ms apart -> ~30.0s cumulative petting
+        for (int i = 0; i < 120; i++)
+        {
+            GripPetActivityBus.RecordPetProgress(pt + i * 250L, out bool blissNow);
+            if (blissNow)
+            {
+                reachedBliss = true;
+                Assert.True(i >= 118); // Must not trigger prematurely before ~30s!
+                break;
+            }
+        }
+        Assert.True(reachedBliss);
+
+        // Slow 1-minute fade curve: 0 during first 35s, smoothly fades across last 25s, 1.0 at 60s
+        long moodStart = 7_000_000;
+        long moodEnd = moodStart + GripPetControl.MoodHoldDurationMs;
+        Assert.Equal(0.0, GripPetControl.ComputeMoodFadeProgress(moodStart + 10_000, moodEnd), 3);
+        Assert.Equal(0.0, GripPetControl.ComputeMoodFadeProgress(moodStart + 35_000, moodEnd), 3);
+        double midFade = GripPetControl.ComputeMoodFadeProgress(moodEnd - GripPetControl.MoodFadeWindowMs / 2, moodEnd);
+        Assert.InRange(midFade, 0.45, 0.55);
+        Assert.Equal(1.0, GripPetControl.ComputeMoodFadeProgress(moodEnd, moodEnd), 3);
     }
 
     [Fact]

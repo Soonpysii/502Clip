@@ -13,7 +13,9 @@ public enum GripPetState
     Sleep = 3,
     Feed = 4,
     Pet = 5,
-    Hungry = 6
+    Hungry = 6,
+    Full = 7,
+    Satisfied = 8
 }
 
 public static class GripPetStateNames
@@ -25,6 +27,8 @@ public static class GripPetStateNames
     public const string Feed = "feed";
     public const string Pet = "pet";
     public const string Hungry = "hungry";
+    public const string Full = "full";
+    public const string Satisfied = "satisfied";
 
     public static string ToKey(GripPetState state) => state switch
     {
@@ -34,6 +38,8 @@ public static class GripPetStateNames
         GripPetState.Feed => Feed,
         GripPetState.Pet => Pet,
         GripPetState.Hungry => Hungry,
+        GripPetState.Full => Full,
+        GripPetState.Satisfied => Satisfied,
         _ => Idle
     };
 
@@ -72,6 +78,16 @@ public static class GripPetStateNames
             case "sad":
             case "starving":
                 state = GripPetState.Hungry;
+                return true;
+            case Full:
+            case "stuffed":
+            case "satiated":
+                state = GripPetState.Full;
+                return true;
+            case Satisfied:
+            case "bliss":
+            case "content":
+                state = GripPetState.Satisfied;
                 return true;
             default:
                 state = GripPetState.Idle;

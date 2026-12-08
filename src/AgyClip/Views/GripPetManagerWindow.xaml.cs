@@ -44,7 +44,6 @@ public partial class GripPetManagerWindow : Window
     private readonly IGripPetGrowthService? _growth;
     private readonly AppIconCoordinator? _appIconCoordinator;
     private readonly Action<string>? _onPetSelected;
-    private readonly DispatcherTimer _toastTimer;
     private readonly DispatcherTimer _copyBtnResetTimer;
 
     private GripPetDefinition? _activePet;
@@ -82,21 +81,10 @@ public partial class GripPetManagerWindow : Window
         _appIconCoordinator = appIconCoordinator;
         _onPetSelected = onPetSelected;
 
-        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.2) };
-        _toastTimer.Tick += (_, _) =>
-        {
-            _toastTimer.Stop();
-            ToastBanner.Visibility = Visibility.Collapsed;
-        };
-
         _copyBtnResetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.2) };
         _copyBtnResetTimer.Tick += (_, _) => ResetCopyAiPromptButtonVisual();
 
-        Closed += (_, _) =>
-        {
-            _toastTimer.Stop();
-            _copyBtnResetTimer.Stop();
-        };
+        Closed += (_, _) => _copyBtnResetTimer.Stop();
 
         if (_catalog is GripPetCatalogService concrete)
             concrete.EnsureReferenceAssetsExported();
@@ -227,9 +215,6 @@ public partial class GripPetManagerWindow : Window
         _growth.SetCustomName(_activePet.Id, input);
         Changed = true;
         RefreshGallery();
-        ShowToast(string.IsNullOrWhiteSpace(input)
-            ? AppLocalization.T("Str_PetMgrRenameRestoredToast")
-            : AppLocalization.F("Str_PetMgrRenameSavedToast", _growth.GetDisplayName(_activePet)));
     }
 
     private void AppIconAction_Click(object sender, RoutedEventArgs e)
@@ -238,16 +223,10 @@ public partial class GripPetManagerWindow : Window
         bool isCurrentIcon = !string.IsNullOrWhiteSpace(_settingsStore.Current.AppIconPetId) &&
                              string.Equals(_settingsStore.Current.AppIconPetId, _activePet.Id, StringComparison.OrdinalIgnoreCase);
 
-        if (_appIconCoordinator.TrySetAppIconPet(isCurrentIcon ? null : _activePet.Id, out var msg))
+        if (_appIconCoordinator.TrySetAppIconPet(isCurrentIcon ? null : _activePet.Id, out _))
         {
             Changed = true;
             RefreshGallery();
-            if (!string.IsNullOrWhiteSpace(msg))
-                ShowToast(msg!);
-        }
-        else if (!string.IsNullOrWhiteSpace(msg))
-        {
-            ShowToast(msg!);
         }
     }
 
@@ -353,7 +332,6 @@ public partial class GripPetManagerWindow : Window
                         Changed = true;
                         RefreshGallery();
                     }
-                    ShowToast(AppLocalization.T("Str_PetMgrDeletedToast"));
                 }
             };
             Grid.SetRow(delBtn, 0);
@@ -415,9 +393,6 @@ public partial class GripPetManagerWindow : Window
         _growth?.ApplyDecayIfNeeded(petId);
         Changed = true;
         _onPetSelected?.Invoke(petId);
-        var active = _catalog.GetActivePet(petId);
-        var displayName = _growth?.GetDisplayName(active) ?? GripPetCatalogService.GetLocalizedName(active);
-        ShowToast(AppLocalization.F("Str_ToastPetSwitched", displayName));
         RefreshGallery();
     }
 
@@ -448,7 +423,6 @@ public partial class GripPetManagerWindow : Window
         {
             var imported = _catalog.ImportFromFile(filePath);
             ActivatePet(imported.Id);
-            ShowToast(AppLocalization.F("Str_MsgPetImportSuccess", GripPetCatalogService.GetLocalizedName(imported)));
         }
         catch (Exception ex)
         {
@@ -482,8 +456,6 @@ public partial class GripPetManagerWindow : Window
             CopyAiPromptBtn.Foreground = ThemeSuccessFgBrush;
             _copyBtnResetTimer.Stop();
             _copyBtnResetTimer.Start();
-
-            ShowToast(AppLocalization.T("Str_PetMgrAiPromptCopied"));
         }
         else
         {
@@ -520,14 +492,6 @@ public partial class GripPetManagerWindow : Window
         CopyAiPromptBtn.ClearValue(BackgroundProperty);
         CopyAiPromptBtn.ClearValue(BorderBrushProperty);
         CopyAiPromptBtn.ClearValue(ForegroundProperty);
-    }
-
-    private void ShowToast(string message)
-    {
-        ToastText.Text = "✓  " + message;
-        ToastBanner.Visibility = Visibility.Visible;
-        _toastTimer.Stop();
-        _toastTimer.Start();
     }
 
     private void Window_DragOver(object sender, System.Windows.DragEventArgs e)

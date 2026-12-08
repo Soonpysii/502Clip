@@ -299,7 +299,7 @@
             </Border>
         </Grid>
 
-        <!-- Row 2: Clean Footer (.502pet Import + AI Prompt + Toast + Close) -->
+        <!-- Row 2: Clean Footer (.502pet Import + AI Prompt + Close) -->
         <Grid Grid.Row="2" Margin="0,14,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -323,24 +323,6 @@
                         FontSize="12"
                         Click="CopyAiPrompt_Click" />
             </StackPanel>
-
-            <Border x:Name="ToastBanner"
-                    Grid.Column="1"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Background="{DynamicResource SuccessBgBrush}"
-                    BorderBrush="{DynamicResource SuccessBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="10,5"
-                    Margin="10,0"
-                    Visibility="Collapsed">
-                <TextBlock x:Name="ToastText"
-                           FontSize="12"
-                           FontWeight="Medium"
-                           Foreground="{DynamicResource SuccessChipInkBrush}"
-                           TextTrimming="CharacterEllipsis" />
-            </Border>
 
             <Button Grid.Column="2"
                     Content="{DynamicResource Str_Close}"

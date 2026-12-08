@@ -100,8 +100,8 @@ Tired of picking save directories, inventing filenames, and cleaning up screensh
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Soonpysii/502Clip/releases/latest):
 
-- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-1.8.4.exe`
-- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-1.8.4-win-x64.zip`
+- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-1.8.5.exe`
+- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-1.8.5-win-x64.zip`
 
 ### Keyboard Shortcuts
 

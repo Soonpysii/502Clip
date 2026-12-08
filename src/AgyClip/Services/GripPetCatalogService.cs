@@ -89,31 +89,31 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
 
     public static string BuildAiPromptTemplate() =>
         """
-        请帮我为 502Clip 创作一个高清多状态像素动画桌宠，直接输出单个纯 JSON（保存为 .502pet 文件），不要输出多余解释或注释。
+        请帮我为 502Clip 创作一个高清 9 状态像素动画桌宠，直接输出单个纯 JSON（保存为 .502pet 文件），不要输出多余解释或注释。
 
         【必须严格遵守的 4 条格式红线】
-        1. 支持 16×16 或 32×32（推荐 32×32 更细腻，width 与 height 保持一致）。每帧是字符串数组，每行字符数必须严格等于 width；"." 表示透明，不要把 "." 写入 palette。
-        2. 使用 schemaVersion: 2，在 pixel.states 中提供独立状态（每个状态都是二维数组 string[][]，严禁重复同名键、严禁写成一维数组）：
-           - "idle"（待机，4~6 帧）：呼吸、眨眼、轻晃等自然动作
-           - "react"（交互欢呼，4~6 帧）：跳跃、冒爱心/星星/闪电等欢呼动作
-           - "drag"（拖拽中，3~4 帧）：悬空蹬腿、加速冲刺、晃动等动作
-           - "feed"（投喂，4~6 帧，可选）：点击桌宠时吃美食、咀嚼冒星光
-           - "full"（吃饱，4~6 帧，可选）：累计投喂 30 次后触发的幸福吃饱动图（保持 1 分钟缓慢消退）
-           - "pet"（抚摸，4~6 帧，可选）：滚轮抚摸时眯眼撒娇冒粉色爱心
-           - "satisfied"（满足，4~6 帧，可选）：累计抚摸 15 秒后触发的陶醉满足动图（离开鼠标仍保持 1 分钟并缓慢消退）
-           - "sleep"（休眠静置，1 帧）：闭眼趴卧/打盹 + zZ（闲置 10 分钟后静态显示，此前显示正常清醒静态图）
-           - "hungry"（饥饿不开心，1 帧，可选）：30 分钟未互动时委屈流泪+空饭碗静态图
+        1. 支持 32×32（强烈推荐，细节清晰饱满）或 16×16，width 与 height 必须一致。每帧是字符串数组，每行字符数必须严格等于 width；"." 表示透明，严禁把 "." 写入 palette。
+        2. 使用 schemaVersion: 2，在 pixel.states 中提供完整 9 种独立状态（每个状态都是二维数组 string[][]，严禁重复同名键、严禁写成一维数组）：
+           - "idle"（待机，4~6 帧）：呼吸、眨眼、轻晃等自然动作（日常闲置 10 秒后以第 1 帧保持清醒静态图，0% CPU）
+           - "react"（交互欢呼，4~6 帧）：复制/粘贴/存入/截屏/收藏时跳跃、冒爱心/星星/闪电等欢呼动作
+           - "drag"（拖拽中，3~4 帧）：按住拖动窗口时悬空蹬腿、加速冲刺、晃动等动作
+           - "feed"（投喂，4~6 帧）：单击桌宠时吃美食、咀嚼、冒星光
+           - "full"（吃饱，4~6 帧）：累计投喂 30 次后触发的幸福吃饱动图（持续 1 分钟并缓慢消退，配合暖阳高速流光与星光彩粒）
+           - "pet"（抚摸，4~6 帧）：在桌宠上滚动滚轮时眯眼撒娇、冒粉色爱心
+           - "satisfied"（满足，4~6 帧）：累计抚摸 15 秒后触发的陶醉满足动图（离开鼠标仍保持 1 分钟并缓慢消退，配合星云高速流光与星光彩粒）
+           - "sleep"（休眠静置，1 帧）：闲置 10 分钟后静态显示闭眼趴卧/打盹 + zZ（0% CPU）
+           - "hungry"（饥饿不开心，1 帧）：30 分钟未互动后静态显示委屈流泪/空饭碗（投喂或抚摸即恢复）
         3. 各状态的帧之间必须有明显可见的像素动作差异（严禁复制粘贴完全相同的帧）。
         4. 输出前自检：纯合法 UTF-8 JSON、无 // 注释、无省略号、无重复键、每帧行数 == height、每行字符数 == width。
 
-        【严格按以下 JSON 结构输出（示例用 16×16 展示 2 帧结构，正式请输出完整 4 状态）】
+        【严格按以下 JSON 结构输出（下方用 16×16 展示 9 状态单帧骨架，正式输出请按 32×32 与上方帧数要求补齐完整 9 状态）】
         {
           "schemaVersion": 2,
           "id": "my-pet-id",
           "name": "中文名称",
           "nameEn": "English Name",
           "author": "AI",
-          "description": "一句话介绍角色与 4 种状态动画",
+          "description": "一句话介绍角色与 9 种状态动画",
           "mode": "pixel",
           "fps": 8.0,
           "bouncePx": 1.2,
@@ -124,9 +124,22 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
               "O": "#232326",
               "Y": "#FFD426",
               "W": "#FFFFFF",
-              "R": "#FF4D4F"
+              "R": "#FF4D4F",
+              "P": "#FF7EB6",
+              "B": "#38BDF8",
+              "F": "#FB923C"
             },
-            "stateFps": { "idle": 7.0, "react": 10.0, "drag": 10.0, "sleep": 1.0 },
+            "stateFps": {
+              "idle": 7.0,
+              "react": 10.0,
+              "drag": 10.0,
+              "feed": 9.0,
+              "full": 7.5,
+              "pet": 8.0,
+              "satisfied": 6.5,
+              "sleep": 1.0,
+              "hungry": 1.0
+            },
             "states": {
               "idle": [
                 [
@@ -188,11 +201,91 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                   "................"
                 ]
               ],
-              "sleep": [
+              "feed": [
                 [
                   "................",
+                  "....OOOOOOOO....",
+                  "...OYYYYYYYYO...",
+                  "..OYYYYYYYYYYO..",
+                  "..OYYOWYYOWYYO..",
+                  "..OYYOOYYOOYYO..",
+                  "..OYRYYRRYYRYO..",
+                  "..OYYYYRRYYYYO..",
+                  "...OYYYYYYYYO...",
+                  "....OYYYYYYO.FF.",
+                  "....OYYYYYYOFFF.",
+                  ".....OYYYYO..FF.",
+                  ".....OO..OO.....",
                   "................",
                   "................",
+                  "................"
+                ]
+              ],
+              "full": [
+                [
+                  "..W..........W..",
+                  "....OOOOOOOO....",
+                  "...OYYYYYYYYO...",
+                  "..OYYYYYYYYYYO..",
+                  "..OYYOOYYOOYYO..",
+                  "..OYRYYYYYYRYO..",
+                  "..OYYYYRRYYYYO..",
+                  "...OYYYYYYYYO...",
+                  "...OYYYYYYYYO...",
+                  "...OYYYYYYYYO...",
+                  "....OYYYYYYO....",
+                  "....OO....OO....",
+                  "................",
+                  "................",
+                  "................",
+                  "................"
+                ]
+              ],
+              "pet": [
+                [
+                  "......PP.PP.....",
+                  "....OOOOOOOO....",
+                  "...OYYYYYYYYO...",
+                  "..OYYYYYYYYYYO..",
+                  "..OYYOYYYYOYYO..",
+                  "..OYO.OYYO.OYO..",
+                  "..OYPYYYYYYPYO..",
+                  "..OYYYYOOYYYYO..",
+                  "...OYYYYYYYYO...",
+                  "....OYYYYYYO....",
+                  "....OYYYYYYO....",
+                  ".....OYYYYO.....",
+                  ".....OO..OO.....",
+                  "................",
+                  "................",
+                  "................"
+                ]
+              ],
+              "satisfied": [
+                [
+                  ".PP....WW....PP.",
+                  "..P.OOOOOOOO.P..",
+                  "...OYYYYYYYYO...",
+                  "..OYYYYYYYYYYO..",
+                  "..OYYOOYYOOYYO..",
+                  "..OYPYYYYYYPYO..",
+                  "..OYYYYPPYYYYO..",
+                  "...OYYYYYYYYO...",
+                  "....OYYYYYYO....",
+                  "....OYYYYYYO....",
+                  ".....OYYYYO.....",
+                  ".....OO..OO.....",
+                  "................",
+                  "................",
+                  "................",
+                  "................"
+                ]
+              ],
+              "sleep": [
+                [
+                  "...........BB...",
+                  "............B...",
+                  "...........BB...",
                   "................",
                   "................",
                   "....OOOOOOOO....",
@@ -207,6 +300,26 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
                   "................",
                   "................"
                 ]
+              ],
+              "hungry": [
+                [
+                  "................",
+                  "....OOOOOOOO....",
+                  "...OYYYYYYYYO...",
+                  "..OYYYYYYYYYYO..",
+                  "..OYYOOYYOOYYO..",
+                  "..OYYBYYYYBYYO..",
+                  "..OYYYYOOYYYYO..",
+                  "...OYYYYYYYYO...",
+                  "....OYYYYYYO....",
+                  "....OYYYYYYO....",
+                  ".....OO..OO.....",
+                  "................",
+                  "....BBBBBBBB....",
+                  ".....BBBBBB.....",
+                  "................",
+                  "................"
+                ]
               ]
             }
           }
@@ -217,25 +330,25 @@ public sealed class GripPetCatalogService : IGripPetCatalogService
 
     private static string BuildPetsReadmeText() =>
         """
-        502Clip 桌宠素材目录（.502pet v2 · 32×32 多状态）
+        502Clip 桌宠素材目录（.502pet v2 · 32×32 · 9 状态）
         ==================================================
 
-        本目录已内置 10 套官方 32×32 多状态动画桌宠（elec-mouse、chomp-ball、pixel-cat、arcade-ghost、cyber-bot、happy-slime、pixel-mario、pixel-luigi、iron-hero、princess-zelda）供参考学习。
+        本目录已内置 11 套官方 32×32 多状态动画桌宠（elec-mouse、chomp-ball、pixel-cat、arcade-ghost、cyber-bot、happy-slime、pixel-mario、pixel-luigi、iron-hero、princess-zelda、wooden-fish）供参考学习。
         每套桌宠包含 9 种独立状态动画：
         - idle      ：待机活跃（操作或移入后短时活跃，随后保持清醒静态图，0% CPU）
         - react     ：交互欢呼（复制、粘贴、存入、截屏、收藏时触发）
         - drag      ：拖拽中（按住拖动悬浮条时触发）
         - feed      ：投喂美食（单击桌宠时触发）
-        - full      ：幸福吃饱（累计投喂 30 次后触发，保持 1 分钟并缓慢消退）
+        - full      ：幸福吃饱（累计投喂 30 次后触发，保持 1 分钟并缓慢消退，配合暖阳高速流光与星光彩粒）
         - pet       ：温柔抚摸（在桌宠上滚动鼠标滚轮时触发）
-        - satisfied ：陶醉满足（累计抚摸 15 秒后触发，鼠标离开仍保持 1 分钟并缓慢消退）
+        - satisfied ：陶醉满足（累计抚摸 15 秒后触发，鼠标离开仍保持 1 分钟并缓慢消退，配合星云高速流光与星光彩粒）
         - sleep     ：静置休眠（10 分钟无操作后静态显示，0% CPU）
         - hungry    ：饿了不开心（30 分钟无互动后静态显示，单击投喂或滚轮抚摸即可恢复）
 
         如何添加自己的桌宠：
-        1. 导入图片 / GIF：在 502Clip 右键桌宠 ->「管理桌宠...」-> 点击「导入图片 / GIF」或直接拖入窗口即可；自定义桌宠还可在右侧预览区分别为 4 种状态绑定不同的 GIF/PNG。
+        1. 导入 .502pet：在 502Clip 右键桌宠 ->「管理桌宠...」-> 点击「导入 .502pet」或直接将 .502pet 文件拖入窗口即可使用。
         2. 修改参考素材：复制任意 .502pet 文件，修改文件名与 "id" 字段即可创建自己的角色。
-        3. AI 自动创作：在「桌宠管理」中点击「复制 AI 创作提示词」，发给任意 AI 即可直接生成标准 .502pet 文件。
+        3. AI 自动创作：在「桌宠管理」中点击「复制 AI 创作提示词」，发给任意 AI 即可直接生成完整 9 状态的标准 .502pet 文件。
         """;
 
     public IReadOnlyList<GripPetDefinition> GetAllPets()

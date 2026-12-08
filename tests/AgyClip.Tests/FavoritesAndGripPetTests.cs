@@ -296,12 +296,33 @@ public sealed class FavoritesAndGripPetTests : IDisposable
     [Fact]
     public void GripPetCatalog_ToleratesAiFormattedJsonAndProvidesConcreteSkeletonPrompt()
     {
-        // Prompt includes concrete v2 multi-state skeleton and anti-pitfall rules
+        // Prompt includes concrete v2 9-state skeleton, latest 30-feed / 15s-pet rules, and parseable JSON
         var prompt = GripPetCatalogService.BuildAiPromptTemplate();
         Assert.Contains("\"states\":", prompt);
         Assert.Contains("\"react\":", prompt);
+        Assert.Contains("\"feed\":", prompt);
+        Assert.Contains("\"full\":", prompt);
+        Assert.Contains("\"pet\":", prompt);
+        Assert.Contains("\"satisfied\":", prompt);
+        Assert.Contains("\"hungry\":", prompt);
+        Assert.Contains("15 秒", prompt);
+        Assert.Contains("30 次", prompt);
         Assert.Contains("二维数组", prompt);
         Assert.Contains("严禁重复同名键", prompt);
+
+        // Extract and validate the embedded JSON skeleton inside the prompt itself
+        int jsonStart = prompt.IndexOf('{');
+        int jsonEnd = prompt.LastIndexOf('}');
+        Assert.True(jsonStart >= 0 && jsonEnd > jsonStart);
+        var skeletonPet = GripPetCatalogService.TryParsePetJson(prompt.Substring(jsonStart, jsonEnd - jsonStart + 1));
+        Assert.NotNull(skeletonPet);
+        Assert.Equal(9, skeletonPet!.GetDefinedStateCount());
+        var skeletonRendered = GripPetRenderer.RenderStateSet(skeletonPet);
+        Assert.NotEmpty(skeletonRendered.Feed);
+        Assert.NotEmpty(skeletonRendered.Full);
+        Assert.NotEmpty(skeletonRendered.Pet);
+        Assert.NotEmpty(skeletonRendered.Satisfied);
+        Assert.NotEmpty(skeletonRendered.Hungry);
 
         // Even if a third-party AI wraps JSON in markdown fences, duplicates "frames" keys as 1D arrays,
         // puts ".": "transparent" in palette, and writes 17-char rows, TryParsePetJson still recovers cleanly.

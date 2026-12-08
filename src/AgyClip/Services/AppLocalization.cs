@@ -316,6 +316,8 @@ public static class AppLocalization
         ["Str_AppIconLockedHintFmt"] = ("该桌宠升至 Lv.{0} 即可设为软件图标", "Reach Lv.{0} to use this pet as the app icon"),
         ["Str_ToastPetLevelUp"] = ("✨ {0} 升至 Lv.{1}！", "✨ {0} reached Lv.{1}!"),
         ["Str_ToastPetIconUnlocked"] = ("🎉 {0} 升至 Lv.{1}，已解锁设为软件图标！", "🎉 {0} reached Lv.{1} — App Icon unlocked!"),
+        ["Str_ToastPetFullFmt"] = ("✨ {0} 吃饱啦！", "✨ {0} is full and happy!"),
+        ["Str_ToastPetSatisfiedFmt"] = ("✨ {0} 超满足！", "✨ {0} feels blissful!"),
         ["Str_PetMgrCustomNamePlaceholder"] = ("输入自定义昵称（留空恢复默认）", "Custom nickname (blank to reset)"),
         ["Str_PetMgrRenameSave"] = ("改名", "Save"),
         ["Str_PetMgrRenameSavedToast"] = ("已将桌宠改名为「{0}」", "Renamed pet to \"{0}\""),

@@ -449,28 +449,31 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         }
         var fullGlow = GripPetActivityBus.RecordFeedProgress(ft + 30 * 300L, out bool reachedFull);
         Assert.True(reachedFull);
-        Assert.Equal(GripPetGlowKind.FeedSatisfied, fullGlow);
+        Assert.Equal(GripPetGlowKind.FeedFullMilestone, fullGlow);
 
         // Next feed starts fresh toward next 30
         GripPetActivityBus.RecordFeedProgress(ft + 31 * 300L, out bool fullReset);
         Assert.False(fullReset);
 
-        // 30s cumulative wheel petting triggers Satisfied mood
+        // 30s cumulative wheel petting triggers Satisfied mood + PetBlissMilestone celebration glow
         GripPetActivityBus.ResetSatisfactionProgress();
         long pt = 6_000_000;
         bool reachedBliss = false;
+        GripPetGlowKind? blissGlow = null;
         // 120 wheel ticks spaced 250ms apart -> ~30.0s cumulative petting
         for (int i = 0; i < 120; i++)
         {
-            GripPetActivityBus.RecordPetProgress(pt + i * 250L, out bool blissNow);
+            var g = GripPetActivityBus.RecordPetProgress(pt + i * 250L, out bool blissNow);
             if (blissNow)
             {
                 reachedBliss = true;
+                blissGlow = g;
                 Assert.True(i >= 118); // Must not trigger prematurely before ~30s!
                 break;
             }
         }
         Assert.True(reachedBliss);
+        Assert.Equal(GripPetGlowKind.PetBlissMilestone, blissGlow);
 
         // Slow 1-minute fade curve: 0 during first 35s, smoothly fades across last 25s, 1.0 at 60s
         long moodStart = 7_000_000;

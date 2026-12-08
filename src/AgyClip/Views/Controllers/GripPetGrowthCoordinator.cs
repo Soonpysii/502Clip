@@ -64,13 +64,34 @@ public sealed class GripPetGrowthCoordinator : IDisposable
             case GripPetGlowKind.FeedSatisfied:
                 _growth.RecordFeed(active, satisfiedBonus: true);
                 break;
+            case GripPetGlowKind.FeedFullMilestone:
+                _growth.RecordFeed(active, satisfiedBonus: true);
+                NotifyMoodMilestone(active, isFull: true);
+                break;
             case GripPetGlowKind.PetStep:
                 _growth.RecordPet(active, satisfiedBonus: false);
                 break;
             case GripPetGlowKind.PetSatisfied:
                 _growth.RecordPet(active, satisfiedBonus: true);
                 break;
+            case GripPetGlowKind.PetBlissMilestone:
+                _growth.RecordPet(active, satisfiedBonus: true);
+                NotifyMoodMilestone(active, isFull: false);
+                break;
         }
+    }
+
+    private void NotifyMoodMilestone(GripPetDefinition active, bool isFull)
+    {
+        void Notify()
+        {
+            var displayName = _growth.GetDisplayName(active);
+            var key = isFull ? "Str_ToastPetFullFmt" : "Str_ToastPetSatisfiedFmt";
+            _showSoftToast(AppLocalization.F(key, displayName));
+        }
+
+        if (_dispatcher.CheckAccess()) Notify();
+        else _dispatcher.BeginInvoke(Notify);
     }
 
     private void OnProfileChanged(object? sender, EventArgs e)

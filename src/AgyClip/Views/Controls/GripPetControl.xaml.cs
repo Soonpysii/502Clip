@@ -16,7 +16,9 @@ public enum GripPetGlowKind
     FeedSatisfied = 1,
     PetStep = 2,
     PetSatisfied = 3,
-    CopyFlash = 4
+    CopyFlash = 4,
+    FeedFullMilestone = 5,
+    PetBlissMilestone = 6
 }
 
 /// <summary>
@@ -74,7 +76,7 @@ public static class GripPetActivityBus
         MarkInteractionAt(now);
         var glow = RecordFeedProgress(now, out bool reachedFull);
         StateTriggered?.Invoke(reachedFull ? GripPetState.Full : GripPetState.Feed);
-        GlowTriggered?.Invoke(reachedFull ? GripPetGlowKind.FeedSatisfied : glow);
+        GlowTriggered?.Invoke(reachedFull ? GripPetGlowKind.FeedFullMilestone : glow);
     }
 
     public static void PulsePet()
@@ -84,7 +86,7 @@ public static class GripPetActivityBus
         var glow = RecordPetProgress(now, out bool reachedBliss);
         StateTriggered?.Invoke(reachedBliss ? GripPetState.Satisfied : GripPetState.Pet);
         if (reachedBliss)
-            GlowTriggered?.Invoke(GripPetGlowKind.PetSatisfied);
+            GlowTriggered?.Invoke(GripPetGlowKind.PetBlissMilestone);
         else if (glow.HasValue)
             GlowTriggered?.Invoke(glow.Value);
     }
@@ -130,7 +132,7 @@ public static class GripPetActivityBus
                 _feedFullCount = 0;
                 _feedCount = 0;
                 reachedFull = true;
-                return GripPetGlowKind.FeedSatisfied;
+                return GripPetGlowKind.FeedFullMilestone;
             }
 
             reachedFull = false;
@@ -177,7 +179,7 @@ public static class GripPetActivityBus
                 _petAccumulatedMs = 0;
                 _petCount = 0;
                 reachedBliss = true;
-                return GripPetGlowKind.PetSatisfied;
+                return GripPetGlowKind.PetBlissMilestone;
             }
 
             if (_petCount >= PetSatisfiedThreshold)
@@ -405,13 +407,13 @@ public partial class GripPetControl : UserControl
         {
             _fullUntilUtcMs = now + MoodHoldDurationMs;
             _idleAnimateUntilUtcMs = now;
-            PlayPopSpring(1.20);
+            PlayMilestoneDoubleBounce();
         }
         else if (trigger == GripPetState.Satisfied)
         {
             _satisfiedUntilUtcMs = now + MoodHoldDurationMs;
             _idleAnimateUntilUtcMs = now;
-            PlayPopSpring(1.18);
+            PlayMilestoneDoubleBounce();
         }
         else if (trigger == GripPetState.Feed)
         {
@@ -454,6 +456,18 @@ public partial class GripPetControl : UserControl
         if (!IsVisible || PetImage.Visibility != Visibility.Visible) return;
         var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.45 };
         var anim = new DoubleAnimation(peakScale, 1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease };
+        PopScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+        PopScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+    }
+
+    private void PlayMilestoneDoubleBounce()
+    {
+        if (!IsVisible || PetImage.Visibility != Visibility.Visible) return;
+        var anim = new DoubleAnimationUsingKeyFrames();
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.24, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(140)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(270)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.14, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(410)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.00, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(580)), new SineEase { EasingMode = EasingMode.EaseInOut }));
         PopScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
         PopScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
     }

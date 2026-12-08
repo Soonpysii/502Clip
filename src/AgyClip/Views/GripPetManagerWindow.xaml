@@ -4,10 +4,10 @@
         xmlns:controls="clr-namespace:AgyClip.Views.Controls"
         Title="{DynamicResource Str_PetMgrTitle}"
         Icon="pack://application:,,,/Resources/502Clip.ico"
-        Width="820"
-        Height="586"
-        MinWidth="760"
-        MinHeight="540"
+        Width="836"
+        Height="652"
+        MinWidth="780"
+        MinHeight="616"
         WindowStartupLocation="CenterScreen"
         Topmost="True"
         AllowDrop="True"
@@ -50,7 +50,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="14" />
-                <ColumnDefinition Width="298" />
+                <ColumnDefinition Width="312" />
             </Grid.ColumnDefinitions>
 
             <!-- Left Column: Live Animated Pet Gallery -->
@@ -95,18 +95,19 @@
                     BorderBrush="{DynamicResource BorderSubtleBrush}"
                     BorderThickness="1"
                     CornerRadius="12"
-                    Padding="14">
+                    Padding="14,12">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <!-- Stage Header -->
-                    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
                         <TextBlock Text="{DynamicResource Str_PetMgrStageTitle}"
                                    FontSize="13"
                                    FontWeight="SemiBold"
@@ -127,16 +128,16 @@
                         </Border>
                     </DockPanel>
 
-                    <!-- 72x72 Live Stage Canvas -->
+                    <!-- Live Stage Canvas -->
                     <Border Grid.Row="1"
-                            Height="96"
+                            Height="86"
                             Background="{DynamicResource BgStageBrush}"
                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                             BorderThickness="1"
                             CornerRadius="10"
-                            Margin="0,0,0,9">
+                            Margin="0,0,0,8">
                         <controls:GripPetControl x:Name="StagePreview"
-                                                 PetSize="68"
+                                                 PetSize="64"
                                                  IsHorizontalGrip="False"
                                                  AlwaysAnimate="True"
                                                  HorizontalAlignment="Center"
@@ -271,7 +272,7 @@
 
                     <!-- Interaction & Growth Guide (moved cleanly here from hover tooltip) -->
                     <Border Grid.Row="4"
-                            VerticalAlignment="Bottom"
+                            VerticalAlignment="Top"
                             Background="{DynamicResource BgStageBrush}"
                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                             BorderThickness="1"
@@ -284,16 +285,17 @@
                                        FontWeight="Medium"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        TextWrapping="Wrap"
-                                       LineHeight="15" />
+                                       LineHeight="15.5" />
                             <TextBlock Text="{DynamicResource Str_PetMgrGrowthRuleHint}"
                                        FontSize="10"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        TextWrapping="Wrap"
-                                       LineHeight="14.5"
+                                       LineHeight="15"
                                        Margin="0,3,0,0" />
                         </StackPanel>
                     </Border>
                 </Grid>
+                </ScrollViewer>
             </Border>
         </Grid>
 

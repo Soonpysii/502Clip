@@ -92,18 +92,21 @@ public partial class AppleGlowOverlayControl : UserControl
         if (PresentationSource.FromVisual(this) is null)
             return;
 
-        bool isFull = kind is GripPetGlowKind.FeedSatisfied or GripPetGlowKind.PetSatisfied;
+        bool isMilestone = kind is GripPetGlowKind.FeedFullMilestone or GripPetGlowKind.PetBlissMilestone;
+        bool isFull = isMilestone || kind is GripPetGlowKind.FeedSatisfied or GripPetGlowKind.PetSatisfied;
         if (!isFull && _isPlayingFullGlow)
             return;
 
-        var brush = kind is GripPetGlowKind.FeedStep or GripPetGlowKind.FeedSatisfied
+        var brush = kind is GripPetGlowKind.FeedStep or GripPetGlowKind.FeedSatisfied or GripPetGlowKind.FeedFullMilestone
             ? _warmPrismBrush
             : _nebulaPrismBrush;
         ApplyBrush(brush);
         SyncClipAndSpread();
         SyncLayerOpacitiesForTheme();
 
-        if (isFull)
+        if (isMilestone)
+            PlayMilestoneCelebrationGlow();
+        else if (isFull)
             PlayFullSatisfactionGlow();
         else if (kind == GripPetGlowKind.CopyFlash)
             PlayCopySingleFlash();
@@ -193,6 +196,41 @@ public partial class AppleGlowOverlayControl : UserControl
         opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.84, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(960)), new SineEase { EasingMode = EasingMode.EaseInOut }));
         opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1680)), new SineEase { EasingMode = EasingMode.EaseInOut }));
         opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(2400)), new QuinticEase { EasingMode = EasingMode.EaseInOut }));
+        opAnim.Completed += (_, _) =>
+        {
+            if (gen == _animationGeneration)
+            {
+                _isPlayingFullGlow = false;
+                GlowRoot.Visibility = Visibility.Collapsed;
+            }
+        };
+        GlowRoot.BeginAnimation(OpacityProperty, opAnim);
+    }
+
+    private void PlayMilestoneCelebrationGlow()
+    {
+        int gen = ++_animationGeneration;
+        _isPlayingFullGlow = true;
+        GlowRoot.Visibility = Visibility.Visible;
+
+        double startAngle = _currentAngle % 360.0;
+        double endAngle = startAngle + 720.0; // Two full iridescent prism sweeps over 4.2s
+        _currentAngle = endAngle % 360.0;
+
+        var rotAnim = new DoubleAnimation(startAngle, endAngle, TimeSpan.FromMilliseconds(4200))
+        {
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        };
+        _gradientRotate.BeginAnimation(RotateTransform.AngleProperty, rotAnim);
+
+        // Distinct triple-pulse celebration rhythm so 30x Full / 30s Satisfied milestones feel unmistakable
+        var opAnim = new DoubleAnimationUsingKeyFrames();
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.00, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(260)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.28, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(920)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.00, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1480)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.28, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(2180)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.00, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(2760)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        opAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.00, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(4200)), new QuinticEase { EasingMode = EasingMode.EaseInOut }));
         opAnim.Completed += (_, _) =>
         {
             if (gen == _animationGeneration)

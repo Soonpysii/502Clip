@@ -12,9 +12,31 @@ namespace AgyClip.Native;
 public static class Win32WindowHook
 {
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
+    public const int OBJID_WINDOW = 0;
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    private const uint GA_ROOT = 2;
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
 
     private static readonly ConcurrentDictionary<string, byte[]?> IconCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, string> DisplayNameCache = new(StringComparer.OrdinalIgnoreCase);
@@ -49,6 +71,28 @@ public static class Win32WindowHook
 
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsZoomed(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
@@ -92,6 +136,82 @@ public static class Win32WindowHook
         var cls = GetWindowClassName(hwnd);
         return !string.IsNullOrEmpty(cls) && IgnoredShellClasses.Contains(cls);
     }
+
+    public static IntPtr GetRootWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return IntPtr.Zero;
+        var root = GetAncestor(hwnd, GA_ROOT);
+        return root != IntPtr.Zero ? root : hwnd;
+    }
+
+    public static bool IsWindowFullScreenOrMaximized(IntPtr hwnd)
+    {
+        var root = GetRootWindow(hwnd);
+        if (root == IntPtr.Zero || IsIgnoredSystemShellWindow(root))
+            return false;
+
+        if (IsIconic(root))
+            return false;
+
+        if (IsZoomed(root))
+            return true;
+
+        if (!GetWindowRect(root, out var winRect))
+            return false;
+
+        var hMon = MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST);
+        if (hMon == IntPtr.Zero)
+            return false;
+
+        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (!GetMonitorInfo(hMon, ref mi))
+            return false;
+
+        return EvaluateFullScreenOrMaximized(
+            isZoomed: false,
+            isIconic: false,
+            ToRectangle(winRect),
+            ToRectangle(mi.rcMonitor),
+            ToRectangle(mi.rcWork));
+    }
+
+    public static bool EvaluateFullScreenOrMaximized(
+        bool isZoomed,
+        bool isIconic,
+        Rectangle windowRect,
+        Rectangle monitorRect,
+        Rectangle workRect)
+    {
+        if (isIconic) return false;
+        if (isZoomed) return true;
+        if (windowRect.Width <= 0 || windowRect.Height <= 0) return false;
+
+        // True / borderless fullscreen covering full monitor bounds
+        const int fullTol = 4;
+        if (monitorRect.Width > 0 && monitorRect.Height > 0 &&
+            windowRect.Left <= monitorRect.Left + fullTol &&
+            windowRect.Top <= monitorRect.Top + fullTol &&
+            windowRect.Right >= monitorRect.Right - fullTol &&
+            windowRect.Bottom >= monitorRect.Bottom - fullTol)
+        {
+            return true;
+        }
+
+        // Pseudo-maximized custom-chrome apps covering monitor work area
+        const int workTol = 6;
+        if (workRect.Width > 0 && workRect.Height > 0 &&
+            windowRect.Left <= workRect.Left + workTol &&
+            windowRect.Top <= workRect.Top + workTol &&
+            windowRect.Right >= workRect.Right - workTol &&
+            windowRect.Bottom >= workRect.Bottom - workTol)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static Rectangle ToRectangle(RECT r) => Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
 
     public static AppProfile? ResolveAppFromWindow(IntPtr hwnd, int ownProcessId)
     {

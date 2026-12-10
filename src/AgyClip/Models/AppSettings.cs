@@ -51,6 +51,21 @@ public sealed class AppSettings
         "lastpass.exe"
     };
     public Dictionary<string, string> AppGroupMappings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, AppStripPlacement> FullscreenStripPlacements { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public static string? BuildFullscreenPlacementKey(string? appKey, WindowDisplayMode mode)
+    {
+        if (string.IsNullOrWhiteSpace(appKey) ||
+            string.Equals(appKey, AppProfile.GlobalKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (mode is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical))
+            return null;
+
+        return $"{appKey.Trim().ToLowerInvariant()}|{(int)mode}";
+    }
 
     public string ResolveProfileKey(string appKey)
     {
@@ -72,4 +87,11 @@ public sealed class AppSettings
         var normalized = appKey.Trim().ToLowerInvariant();
         return IgnoredProcesses.Any(p => string.Equals(p.Trim(), normalized, StringComparison.OrdinalIgnoreCase));
     }
+}
+
+public sealed class AppStripPlacement
+{
+    public double Left { get; set; }
+    public double Top { get; set; }
+    public double? Length { get; set; }
 }

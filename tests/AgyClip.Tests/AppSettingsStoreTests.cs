@@ -1,5 +1,7 @@
+using System.Drawing;
 using System.IO;
 using AgyClip.Models;
+using AgyClip.Native;
 using AgyClip.Services;
 using AgyClip.Storage;
 using Xunit;
@@ -58,6 +60,58 @@ public sealed class AppSettingsStoreTests : IDisposable
         Assert.False(reloadedStore.Current.UnpinWindowsOnExit);
         Assert.Equal(320.5, reloadedStore.Current.CompactHorizontalLeft);
         Assert.Null(reloadedStore.Current.CompactVerticalLeft);
+    }
+
+    [Fact]
+    public void FullscreenStripPlacements_PersistPerAppAndMode_AndSanitizeInvalidCoords()
+    {
+        var store = new AppSettingsStore(_repo);
+        var hKey = AppSettings.BuildFullscreenPlacementKey("PLC.exe", WindowDisplayMode.CompactHorizontal)!;
+        var vKey = AppSettings.BuildFullscreenPlacementKey("PLC.exe", WindowDisplayMode.CompactVertical)!;
+        var badKey = AppSettings.BuildFullscreenPlacementKey("bad.exe", WindowDisplayMode.CompactHorizontal)!;
+
+        Assert.NotEqual(hKey, vKey);
+        Assert.Null(AppSettings.BuildFullscreenPlacementKey("plc.exe", WindowDisplayMode.Standard));
+        Assert.Null(AppSettings.BuildFullscreenPlacementKey(AppProfile.GlobalKey, WindowDisplayMode.CompactHorizontal));
+
+        store.Update(s =>
+        {
+            s.FullscreenStripPlacements[hKey] = new AppStripPlacement { Left = 640, Top = 10, Length = 520 };
+            s.FullscreenStripPlacements[vKey] = new AppStripPlacement { Left = 1800, Top = 220, Length = 460 };
+            s.FullscreenStripPlacements[badKey] = new AppStripPlacement { Left = double.NaN, Top = 20, Length = 300 };
+        });
+
+        Assert.True(store.Current.FullscreenStripPlacements.ContainsKey(hKey));
+        Assert.True(store.Current.FullscreenStripPlacements.ContainsKey(vKey));
+        Assert.False(store.Current.FullscreenStripPlacements.ContainsKey(badKey));
+
+        var reloaded = new AppSettingsStore(_repo);
+        var rh = reloaded.Current.FullscreenStripPlacements[hKey];
+        var rv = reloaded.Current.FullscreenStripPlacements[vKey];
+        Assert.Equal(640, rh.Left);
+        Assert.Equal(10, rh.Top);
+        Assert.Equal(520, rh.Length);
+        Assert.Equal(1800, rv.Left);
+        Assert.Equal(220, rv.Top);
+        Assert.Equal(460, rv.Length);
+    }
+
+    [Fact]
+    public void EvaluateFullScreenOrMaximized_DetectsMaximizedTrueFullscreenAndWindowedCorrectly()
+    {
+        var monitor = new Rectangle(0, 0, 1920, 1080);
+        var work = new Rectangle(0, 0, 1920, 1040);
+
+        // Maximized window -> true
+        Assert.True(Win32WindowHook.EvaluateFullScreenOrMaximized(true, false, new Rectangle(100, 100, 800, 600), monitor, work));
+        // Minimized window -> false even if zoomed flag set
+        Assert.False(Win32WindowHook.EvaluateFullScreenOrMaximized(true, true, monitor, monitor, work));
+        // True F11 / borderless fullscreen covering monitor -> true
+        Assert.True(Win32WindowHook.EvaluateFullScreenOrMaximized(false, false, new Rectangle(0, 0, 1920, 1080), monitor, work));
+        // Pseudo-maximized custom-chrome covering work area -> true
+        Assert.True(Win32WindowHook.EvaluateFullScreenOrMaximized(false, false, new Rectangle(0, 0, 1920, 1040), monitor, work));
+        // Normal smaller floating window -> false
+        Assert.False(Win32WindowHook.EvaluateFullScreenOrMaximized(false, false, new Rectangle(200, 120, 1100, 720), monitor, work));
     }
 
     public void Dispose()

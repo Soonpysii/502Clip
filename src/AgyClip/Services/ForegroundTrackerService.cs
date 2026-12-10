@@ -4,6 +4,20 @@ using AgyClip.Native;
 
 namespace AgyClip.Services;
 
+public sealed class ForegroundWindowState
+{
+    public AppProfile App { get; }
+    public IntPtr Hwnd { get; }
+    public bool IsFullScreen { get; }
+
+    public ForegroundWindowState(AppProfile app, IntPtr hwnd, bool isFullScreen)
+    {
+        App = app;
+        Hwnd = hwnd;
+        IsFullScreen = isFullScreen;
+    }
+}
+
 public sealed class ForegroundTrackerService : IDisposable
 {
     private readonly IClipLibraryService _library;
@@ -14,9 +28,19 @@ public sealed class ForegroundTrackerService : IDisposable
     private IntPtr _hookHandle;
     private Win32WindowHook.WinEventDelegate? _hookDelegate;
 
+    // Scoped (pid, tid) location-change hook for ONLY the single active foreground window (0% idle CPU)
+    private IntPtr _locationHookHandle;
+    private Win32WindowHook.WinEventDelegate? _locationHookDelegate;
+    private IntPtr _trackedRootHwnd;
+    private uint _trackedPid;
+    private uint _trackedTid;
+
     public AppProfile? CurrentApp { get; private set; }
     public IntPtr LastForegroundHwnd { get; private set; }
+    public bool IsCurrentWindowFullScreen { get; private set; }
+
     public event EventHandler<AppProfile>? ActiveAppChanged;
+    public event EventHandler<ForegroundWindowState>? ForegroundStateChanged;
 
     public ForegroundTrackerService(IClipLibraryService library, IAppSettingsStore settingsStore)
     {
@@ -39,6 +63,7 @@ public sealed class ForegroundTrackerService : IDisposable
         if (_hookHandle != IntPtr.Zero) return;
 
         _hookDelegate = OnWinEvent;
+        _locationHookDelegate = OnLocationWinEvent;
         _hookHandle = Win32WindowHook.SetWinEventHook(
             Win32WindowHook.EVENT_SYSTEM_FOREGROUND,
             Win32WindowHook.EVENT_SYSTEM_FOREGROUND,
@@ -55,6 +80,9 @@ public sealed class ForegroundTrackerService : IDisposable
         }
     }
 
+    public bool IsForegroundWindowCurrentlyFullScreen() =>
+        LastForegroundHwnd != IntPtr.Zero && Win32WindowHook.IsWindowFullScreenOrMaximized(LastForegroundHwnd);
+
     private void OnWinEvent(
         IntPtr hWinEventHook,
         uint eventType,
@@ -68,6 +96,29 @@ public sealed class ForegroundTrackerService : IDisposable
         HandleForegroundWindow(hwnd);
     }
 
+    private void OnLocationWinEvent(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        if (hwnd == IntPtr.Zero || hwnd != _trackedRootHwnd || idObject != Win32WindowHook.OBJID_WINDOW || idChild != 0)
+            return;
+
+        var app = CurrentApp;
+        if (app is null) return;
+
+        bool nowFull = Win32WindowHook.IsWindowFullScreenOrMaximized(hwnd);
+        if (nowFull == IsCurrentWindowFullScreen)
+            return;
+
+        IsCurrentWindowFullScreen = nowFull;
+        ForegroundStateChanged?.Invoke(this, new ForegroundWindowState(app, hwnd, nowFull));
+    }
+
     private void HandleForegroundWindow(IntPtr hwnd)
     {
         if (Win32WindowHook.IsIgnoredSystemShellWindow(hwnd))
@@ -77,17 +128,23 @@ public sealed class ForegroundTrackerService : IDisposable
         if (resolved is null)
             return;
 
+        var rootHwnd = Win32WindowHook.GetRootWindow(hwnd);
+        bool isFull = Win32WindowHook.IsWindowFullScreenOrMaximized(rootHwnd);
+
         LastForegroundHwnd = hwnd;
         resolved.ProfileKey = _settingsStore.Current.ResolveProfileKey(resolved.AppKey);
 
-        bool changed = CurrentApp is null ||
-                       !string.Equals(CurrentApp.AppKey, resolved.AppKey, StringComparison.OrdinalIgnoreCase) ||
-                       !string.Equals(CurrentApp.ProfileKey, resolved.ProfileKey, StringComparison.OrdinalIgnoreCase);
+        bool appChanged = CurrentApp is null ||
+                          !string.Equals(CurrentApp.AppKey, resolved.AppKey, StringComparison.OrdinalIgnoreCase) ||
+                          !string.Equals(CurrentApp.ProfileKey, resolved.ProfileKey, StringComparison.OrdinalIgnoreCase);
+        bool fullChanged = isFull != IsCurrentWindowFullScreen;
 
         CurrentApp = resolved;
+        IsCurrentWindowFullScreen = isFull;
+        UpdateScopedLocationHook(rootHwnd);
 
         // Avoid redundant SQLite disk writes on every focus switch for already-recorded apps
-        if (changed && _persistedApps.Add(resolved.AppKey))
+        if (appChanged && _persistedApps.Add(resolved.AppKey))
         {
             try
             {
@@ -99,20 +156,70 @@ public sealed class ForegroundTrackerService : IDisposable
             }
         }
 
-        if (changed)
+        if (appChanged)
         {
             ActiveAppChanged?.Invoke(this, resolved);
         }
+
+        if (appChanged || fullChanged)
+        {
+            ForegroundStateChanged?.Invoke(this, new ForegroundWindowState(resolved, rootHwnd, isFull));
+        }
+    }
+
+    private void UpdateScopedLocationHook(IntPtr rootHwnd)
+    {
+        _trackedRootHwnd = rootHwnd;
+        if (rootHwnd == IntPtr.Zero || _locationHookDelegate is null)
+        {
+            ReleaseLocationHook();
+            return;
+        }
+
+        uint tid = Win32WindowHook.GetWindowThreadProcessId(rootHwnd, out uint pid);
+        if (pid == 0 || tid == 0)
+        {
+            ReleaseLocationHook();
+            return;
+        }
+
+        if (_locationHookHandle != IntPtr.Zero && pid == _trackedPid && tid == _trackedTid)
+            return;
+
+        ReleaseLocationHook();
+        _trackedPid = pid;
+        _trackedTid = tid;
+        _locationHookHandle = Win32WindowHook.SetWinEventHook(
+            Win32WindowHook.EVENT_OBJECT_LOCATIONCHANGE,
+            Win32WindowHook.EVENT_OBJECT_LOCATIONCHANGE,
+            IntPtr.Zero,
+            _locationHookDelegate,
+            pid,
+            tid,
+            Win32WindowHook.WINEVENT_OUTOFCONTEXT | Win32WindowHook.WINEVENT_SKIPOWNPROCESS);
+    }
+
+    private void ReleaseLocationHook()
+    {
+        if (_locationHookHandle != IntPtr.Zero)
+        {
+            Win32WindowHook.UnhookWinEvent(_locationHookHandle);
+            _locationHookHandle = IntPtr.Zero;
+        }
+        _trackedPid = 0;
+        _trackedTid = 0;
     }
 
     public void Dispose()
     {
         _settingsStore.SettingsChanged -= OnSettingsChanged;
+        ReleaseLocationHook();
         if (_hookHandle != IntPtr.Zero)
         {
             Win32WindowHook.UnhookWinEvent(_hookHandle);
             _hookHandle = IntPtr.Zero;
         }
         _hookDelegate = null;
+        _locationHookDelegate = null;
     }
 }

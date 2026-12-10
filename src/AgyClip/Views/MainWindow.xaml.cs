@@ -59,9 +59,9 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
         Opacity = 1.0;
 
-        _layoutController = new WindowLayoutController(this, _settingsStore);
-        _layoutController.ApplyDimensions(Settings.DisplayMode);
         _dragController = new WindowDragController(this);
+        _layoutController = new WindowLayoutController(this, _settingsStore, _foregroundTracker, () => (_viewModel.DisplayMode, _dragController.IsDragging));
+        _layoutController.ApplyDimensions(Settings.DisplayMode);
         _screenshotController = new ScreenshotController(this, _library, _settingsStore, _foregroundTracker, _clipboardCoordinator, _screenshotCache, _viewModel, ShowToast, RestoreAfterScreenshot, open => _isDialogOpen = open);
         _windowPinController = new WindowPinDropController(this, windowPinService, _settingsStore);
         _windowPinController.DropHoverChanged += (_, e) => _viewModel.SetWindowDropHover(e.IsHovering, e.HintText);
@@ -444,7 +444,7 @@ public partial class MainWindow : Window
     {
         if (!_allowRealClose) { e.Cancel = true; Hide(); return; }
         _toastTimer.Stop(); _petGrowthCoordinator.Dispose(); _viewModel.Dispose(); _edgeDock.Dispose(); _hotkeys.Dispose(); _windowPinController.Dispose();
-        _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
+        _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed); _layoutController.Dispose();
         _clipboardCoordinator.Stop(); _hwndSource?.RemoveHook(WndProc);
     }
 }

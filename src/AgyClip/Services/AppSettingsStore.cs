@@ -77,6 +77,27 @@ public sealed class AppSettingsStore : IAppSettingsStore
         settings.WindowOpacity = Net48Compat.Clamp(double.IsNaN(settings.WindowOpacity) ? 0.80 : settings.WindowOpacity, 0.25, 1.0);
         settings.EdgeStripThickness = Net48Compat.Clamp(settings.EdgeStripThickness, 10, 28);
         settings.ScreenshotCacheMaxMb = Net48Compat.Clamp(settings.ScreenshotCacheMaxMb, 10, 2048);
+
+        var cleanedPlacements = new Dictionary<string, AppStripPlacement>(StringComparer.OrdinalIgnoreCase);
+        if (settings.FullscreenStripPlacements is not null)
+        {
+            foreach (var kv in settings.FullscreenStripPlacements)
+            {
+                if (string.IsNullOrWhiteSpace(kv.Key) || kv.Value is null) continue;
+                var left = SanitizeCoord(kv.Value.Left);
+                var top = SanitizeCoord(kv.Value.Top);
+                if (!left.HasValue || !top.HasValue) continue;
+                var length = SanitizeCoord(kv.Value.Length);
+                if (length.HasValue && length.Value <= 0) length = null;
+                cleanedPlacements[kv.Key.Trim().ToLowerInvariant()] = new AppStripPlacement
+                {
+                    Left = left.Value,
+                    Top = top.Value,
+                    Length = length
+                };
+            }
+        }
+        settings.FullscreenStripPlacements = cleanedPlacements;
         return settings;
     }
 }

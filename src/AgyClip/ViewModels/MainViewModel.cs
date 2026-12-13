@@ -27,6 +27,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool _isAutoPasteEnabled;
     private bool _isCompactAutoHidePetEnabled;
     private bool _isPetCapsuleCollapsed;
+    private bool _isKeepAwakeEnabled;
     private bool _isLockedExpanded;
     private string _activeAppKey = AppProfile.GlobalKey;
     private string _activeProfileKey = AppProfile.GlobalKey;
@@ -163,6 +164,19 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsCompactHorizontalMode));
                 OnPropertyChanged(nameof(IsCompactVerticalMode));
+            }
+        }
+    }
+
+    public bool IsKeepAwakeEnabled
+    {
+        get => _isKeepAwakeEnabled;
+        set
+        {
+            if (_isKeepAwakeEnabled != value)
+            {
+                _isKeepAwakeEnabled = value;
+                OnPropertyChanged();
             }
         }
     }

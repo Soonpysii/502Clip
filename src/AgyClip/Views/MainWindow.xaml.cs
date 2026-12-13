@@ -35,6 +35,7 @@ public partial class MainWindow : Window
     private readonly WindowHotkeyController _hotkeys;
     private readonly ScreenshotController _screenshotController;
     private readonly WindowPinDropController _windowPinController;
+    private readonly KeepAwakeService _keepAwakeService = new();
     private readonly DispatcherTimer _toastTimer;
 
     private HwndSource? _hwndSource;
@@ -299,25 +300,19 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
-    public void OpenGripPetManagerDialog()
+    private void OpenGripPetManagerDialog()
     {
         _isDialogOpen = true;
-        try
-        {
-            var dlg = new GripPetManagerWindow(_gripPetCatalog, _settingsStore, _gripPetGrowth, _appIconCoordinator, _ => _viewModel.RefreshActiveGripPet());
-            dlg.ShowDialog();
-            if (dlg.Changed) _viewModel.RefreshActiveGripPet();
-        }
+        try { var dlg = new GripPetManagerWindow(_gripPetCatalog, _settingsStore, _gripPetGrowth, _appIconCoordinator, _ => _viewModel.RefreshActiveGripPet()); dlg.ShowDialog(); if (dlg.Changed) _viewModel.RefreshActiveGripPet(); }
         finally { _isDialogOpen = false; }
     }
 
     private void ShowGripPetMenu(UIElement placementTarget)
     {
-        var menu = ClipContextMenuBuilder.BuildGripPetMenu(
-            _gripPetCatalog, _gripPetGrowth, Settings.GripPetId, Settings.AppIconPetId,
+        var menu = ClipContextMenuBuilder.BuildGripPetMenu(_gripPetCatalog, _gripPetGrowth, Settings.GripPetId, Settings.AppIconPetId, _keepAwakeService.IsEnabled,
             onToggleAppIcon: petId => { if (_appIconCoordinator.TrySetAppIconPet(petId, out var msg) && !string.IsNullOrEmpty(msg)) ShowSoftToast(msg!); },
-            onManagePets: OpenGripPetManagerDialog,
-            onOpenStateChanged: open => _isContextMenuOpen = open);
+            onToggleKeepAwake: () => { bool on = _keepAwakeService.Toggle(); _viewModel.IsKeepAwakeEnabled = on; ShowToast(AppLocalization.T(on ? "Str_ToastKeepAwakeOn" : "Str_ToastKeepAwakeOff")); },
+            onManagePets: OpenGripPetManagerDialog, onOpenStateChanged: open => _isContextMenuOpen = open);
         menu.PlacementTarget = placementTarget; menu.IsOpen = true;
     }
 
@@ -442,7 +437,7 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (!_allowRealClose) { e.Cancel = true; Hide(); return; }
-        _toastTimer.Stop(); _petGrowthCoordinator.Dispose(); _viewModel.Dispose(); _edgeDock.Dispose(); _hotkeys.Dispose(); _windowPinController.Dispose();
+        _toastTimer.Stop(); _petGrowthCoordinator.Dispose(); _viewModel.Dispose(); _edgeDock.Dispose(); _hotkeys.Dispose(); _windowPinController.Dispose(); _keepAwakeService.Dispose();
         _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed); _layoutController.Dispose();
         _clipboardCoordinator.Stop(); _hwndSource?.RemoveHook(WndProc);
     }

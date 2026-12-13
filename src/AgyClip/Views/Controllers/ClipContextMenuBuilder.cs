@@ -25,6 +25,7 @@ public static class ClipContextMenuBuilder
     {
         viewModel.RefreshApps();
         var menu = new ContextMenu();
+        ContextMenuDismissHelper.AttachOutsideClickDismiss(menu);
         menu.Opened += (_, _) => onOpenStateChanged(true);
         menu.Closed += (_, _) => onOpenStateChanged(false);
 
@@ -85,6 +86,7 @@ public static class ClipContextMenuBuilder
         Action<bool> onOpenStateChanged)
     {
         var menu = new ContextMenu();
+        ContextMenuDismissHelper.AttachOutsideClickDismiss(menu);
         menu.Opened += (_, _) => onOpenStateChanged(true);
         menu.Closed += (_, _) => onOpenStateChanged(false);
 
@@ -146,7 +148,9 @@ public static class ClipContextMenuBuilder
         IGripPetGrowthService growth,
         string activePetId,
         string? appIconPetId,
+        bool isKeepAwakeEnabled,
         Action<string?> onToggleAppIcon,
+        Action onToggleKeepAwake,
         Action onManagePets,
         Action<bool> onOpenStateChanged)
     {
@@ -154,6 +158,7 @@ public static class ClipContextMenuBuilder
         growth.ApplyDecayIfNeeded(activePetId);
 
         var menu = new ContextMenu();
+        ContextMenuDismissHelper.AttachOutsideClickDismiss(menu);
         menu.Opened += (_, _) => onOpenStateChanged(true);
         menu.Closed += (_, _) => onOpenStateChanged(false);
 
@@ -203,6 +208,14 @@ public static class ClipContextMenuBuilder
                 menu.Items.Add(restoreIconItem);
             }
         }
+
+        menu.Items.Add(new Separator());
+        var keepAwakeItem = new MenuItem
+        {
+            Header = AppLocalization.T(isKeepAwakeEnabled ? "Str_PetMenuKeepAwakeActive" : "Str_PetMenuKeepAwake")
+        };
+        keepAwakeItem.Click += (_, _) => onToggleKeepAwake();
+        menu.Items.Add(keepAwakeItem);
 
         menu.Items.Add(new Separator());
         var manage = new MenuItem { Header = AppLocalization.T("Str_PetMenuManage") };

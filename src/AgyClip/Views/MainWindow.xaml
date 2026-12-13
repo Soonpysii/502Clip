@@ -38,6 +38,19 @@
             </Grid>
         </Border>
 
+        <!-- Crisp 2px brand-orange outline when Prevent Sleep (Keep Awake) is active across Standard / Horizontal / Vertical / Pet Capsule -->
+        <Border Width="{Binding ActualWidth, ElementName=ShellBackdrop}"
+                Height="{Binding ActualHeight, ElementName=ShellBackdrop}"
+                HorizontalAlignment="{Binding HorizontalAlignment, ElementName=ShellBackdrop}"
+                VerticalAlignment="{Binding VerticalAlignment, ElementName=ShellBackdrop}"
+                Background="Transparent"
+                BorderBrush="{DynamicResource BrandOrangeBrush}"
+                BorderThickness="2"
+                CornerRadius="15"
+                Panel.ZIndex="45"
+                IsHitTestVisible="False"
+                Visibility="{Binding IsKeepAwakeEnabled, Converter={StaticResource BoolToVis}}" />
+
         <Grid Margin="1">
             <!-- Apple Intelligence-style pure-2D satisfaction edge glow (zero shaders, 0% idle cost) -->
             <controls:AppleGlowOverlayControl Panel.ZIndex="35" />

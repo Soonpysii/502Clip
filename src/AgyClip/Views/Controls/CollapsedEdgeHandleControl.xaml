@@ -2,6 +2,51 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:AgyClip.Views.Controls">
+    <UserControl.Resources>
+        <Style x:Key="LeftEdgeHandleStyle" TargetType="Border">
+            <Setter Property="BorderBrush" Value="#FFFFFF" />
+            <Setter Property="BorderThickness" Value="1,1,0,1" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsKeepAwakeEnabled}" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource BrandOrangeBrush}" />
+                    <Setter Property="BorderThickness" Value="2,2,0,2" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="RightEdgeHandleStyle" TargetType="Border">
+            <Setter Property="BorderBrush" Value="#FFFFFF" />
+            <Setter Property="BorderThickness" Value="0,1,1,1" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsKeepAwakeEnabled}" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource BrandOrangeBrush}" />
+                    <Setter Property="BorderThickness" Value="0,2,2,2" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="TopEdgeHandleStyle" TargetType="Border">
+            <Setter Property="BorderBrush" Value="#FFFFFF" />
+            <Setter Property="BorderThickness" Value="1,0,1,1" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsKeepAwakeEnabled}" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource BrandOrangeBrush}" />
+                    <Setter Property="BorderThickness" Value="2,0,2,2" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="EdgeHandleDotStyle" TargetType="Ellipse">
+            <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
+            <Setter Property="Width" Value="4" />
+            <Setter Property="Height" Value="4" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsKeepAwakeEnabled}" Value="True">
+                    <Setter Property="Fill" Value="{DynamicResource BrandOrangeBrush}" />
+                    <Setter Property="Width" Value="5.5" />
+                    <Setter Property="Height" Value="5.5" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
     <Grid>
         <!-- Compact Strip Single-Pet Collapsed Edge Capsule (inherits unified RootShell backdrop & 1px border) -->
         <Border x:Name="PetCollapsedCapsule"
@@ -26,14 +71,13 @@
                 HorizontalAlignment="Left"
                 VerticalAlignment="Stretch"
                 Background="{DynamicResource AccentBrush}"
-                BorderBrush="#FFFFFF"
-                BorderThickness="1,1,0,1"
+                Style="{StaticResource LeftEdgeHandleStyle}"
                 CornerRadius="9,0,0,9"
                 Cursor="Hand"
                 Visibility="Collapsed"
                 ToolTip="{DynamicResource Str_CollapseHandleTooltip}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Ellipse Width="4" Height="4" Fill="{DynamicResource SuccessBrush}" Margin="0,0,0,8" />
+                <Ellipse Style="{StaticResource EdgeHandleDotStyle}" Margin="0,0,0,8" />
                 <TextBlock Text="‹" Foreground="#FFFFFF" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,-2,0,8" />
                 <Border Width="2" Height="22" CornerRadius="1" Background="{DynamicResource TextMutedBrush}" />
             </StackPanel>
@@ -44,14 +88,13 @@
                 HorizontalAlignment="Right"
                 VerticalAlignment="Stretch"
                 Background="{DynamicResource AccentBrush}"
-                BorderBrush="#FFFFFF"
-                BorderThickness="0,1,1,1"
+                Style="{StaticResource RightEdgeHandleStyle}"
                 CornerRadius="0,9,9,0"
                 Cursor="Hand"
                 Visibility="Collapsed"
                 ToolTip="{DynamicResource Str_CollapseHandleTooltip}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Ellipse Width="4" Height="4" Fill="{DynamicResource SuccessBrush}" Margin="0,0,0,8" />
+                <Ellipse Style="{StaticResource EdgeHandleDotStyle}" Margin="0,0,0,8" />
                 <TextBlock Text="›" Foreground="#FFFFFF" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,-2,0,8" />
                 <Border Width="2" Height="22" CornerRadius="1" Background="{DynamicResource TextMutedBrush}" />
             </StackPanel>
@@ -62,14 +105,13 @@
                 VerticalAlignment="Bottom"
                 HorizontalAlignment="Stretch"
                 Background="{DynamicResource AccentBrush}"
-                BorderBrush="#FFFFFF"
-                BorderThickness="1,0,1,1"
+                Style="{StaticResource TopEdgeHandleStyle}"
                 CornerRadius="0,0,9,9"
                 Cursor="Hand"
                 Visibility="Collapsed"
                 ToolTip="{DynamicResource Str_CollapseHandleTooltip}">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Ellipse Width="4" Height="4" Fill="{DynamicResource SuccessBrush}" Margin="0,0,8,0" />
+                <Ellipse Style="{StaticResource EdgeHandleDotStyle}" Margin="0,0,8,0" />
                 <Border Width="26" Height="2.5" CornerRadius="1.5" Background="#FFFFFF" />
             </StackPanel>
         </Border>

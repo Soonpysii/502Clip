@@ -34,6 +34,13 @@ public static class WindowsOcrService
         if (bgraPixels.Length == 0 || width < 4 || height < 4)
             return new OcrRecognitionResult(IsAvailable: true, ErrorKey: "Str_ShotOcrEmpty", Lines: Array.Empty<OcrLineBox>());
 
+        // Prefer optional high-precision offline RapidOCR (PP-OCRv4) when installed; fallback transparently to WinRT OCR
+        var rapidResult = await RapidOcrProcessService
+            .TryRecognizeBgraAsync(bgraPixels, width, height, stride, scaleX, scaleY)
+            .ConfigureAwait(false);
+        if (rapidResult is not null)
+            return rapidResult;
+
         double sx = scaleX > 0 ? scaleX : 1.0;
         double sy = scaleY > 0 ? scaleY : 1.0;
 

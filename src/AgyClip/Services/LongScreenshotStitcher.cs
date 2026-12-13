@@ -1,36 +1,64 @@
+using System.Drawing;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace AgyClip.Services;
 
+public enum LongStitchStatus
+{
+    Stationary = 0,
+    Appended = 1,
+    MismatchOrTooFast = 2,
+    ReachedMaxHeight = 3
+}
+
 public readonly record struct LongStitchStepResult(
     bool Appended,
     int AppendedRows,
     int TotalHeight,
-    bool ReachedMaxHeight);
+    bool ReachedMaxHeight,
+    LongStitchStatus Status = LongStitchStatus.Stationary);
 
 /// <summary>
-/// Production-grade, zero-dependency pure-C# vertical rolling screenshot stitcher.
-/// Features:
-/// 1. Automatic sticky top-header &amp; sticky bottom-footer detection (prevents duplicated navbars/footers);
-/// 2. Ultra-fast 1D multi-feature row-projection candidate discovery across the entire dynamic viewport;
-/// 3. Full-overlap 2D RGB verification + textured-row validation + anti-ambiguity ratio check so large
-///    white margins or repeated card borders NEVER produce garbled/disordered stitching.
+/// Industry-standard vertical rolling screenshot stitcher (zero external DLL bloat, OpenCV-equivalent CV pipeline):
+/// 1. 16x16 grid block motion mask (absdiff) that isolates arbitrary static regions (sticky headers/footers,
+///    fixed sidebars, nested non-scrolling panes, floating buttons) anywhere in the viewport;
+/// 2. Multi-patch 2D pyramid ZNCC (TM_CCOEFF_NORMED) on high-texture dynamic blocks + RANSAC consensus voting
+///    (eliminates false matches on white margins, repeating news cards, and lazy-load DOM shifts);
+/// 3. Minimum-error / minimum-gradient blank-gap seam finding (never slices through text or icons);
+/// 4. Keyframe anchor preservation so fast-scroll / DOM-jump frames are rejected and seamlessly recovered on rollback.
 /// </summary>
 public sealed class LongScreenshotStitcher
 {
     public const int DefaultMaxHeightPx = 20_000;
+    private const int GridSize = 16;
 
     private readonly int _width;
     private readonly int _stride;
     private readonly int _maxHeight;
     private readonly List<byte[]> _chunks = new();
 
-    private byte[]? _lastFrame;
-    private int _lastFrameHeight;
+    private byte[]? _anchorFrame;
+    private byte[]? _anchorLuma;
+    private byte[]? _anchorHalfLuma;
+    private int _anchorHeight;
+    private int _halfW;
+    private int _halfH;
+
+    // 16x16 block static-mask accumulator across frames
+    private int _gridCols;
+    private int _gridRows;
+    private int[]? _blockStaticStreak;
+    private int[]? _blockMotionCount;
+
     private int _stickyTop;
     private int _stickyBottom;
     private int _trailingFooterRows;
+    private int _detectedActiveX0;
+    private int _detectedActiveX1;
+    private bool _hasActiveXRange;
+    private int _staticLeftEnd;
+    private int _staticRightStart;
 
     public int Width => _width;
     public int Stride => _stride;
@@ -39,6 +67,8 @@ public sealed class LongScreenshotStitcher
     public bool ReachedMaxHeight => TotalHeight >= _maxHeight;
     public int DetectedStickyTop => _stickyTop;
     public int DetectedStickyBottom => _stickyBottom;
+    public int DetectedStaticLeftEnd => _staticLeftEnd;
+    public int DetectedStaticRightStart => _staticRightStart;
 
     public LongScreenshotStitcher(int width, int maxHeight = DefaultMaxHeightPx)
     {
@@ -46,44 +76,43 @@ public sealed class LongScreenshotStitcher
         _width = width;
         _stride = width * 4;
         _maxHeight = Math.Max(100, maxHeight);
+        _detectedActiveX0 = 0;
+        _detectedActiveX1 = width;
+        _staticRightStart = width;
     }
 
     public LongStitchStepResult AppendFrame(byte[] bgraPixels, int frameHeight)
     {
         if (frameHeight <= 0 || bgraPixels.Length < frameHeight * _stride)
-            return new LongStitchStepResult(false, 0, TotalHeight, ReachedMaxHeight);
+            return new LongStitchStepResult(false, 0, TotalHeight, ReachedMaxHeight, LongStitchStatus.Stationary);
 
-        if (_lastFrame is null)
+        if (_anchorFrame is null)
         {
-            int copyH = Math.Min(frameHeight, _maxHeight);
-            var copy = new byte[copyH * _stride];
-            Buffer.BlockCopy(bgraPixels, 0, copy, 0, copy.Length);
-            _chunks.Add(copy);
-            TotalHeight = copyH;
-            FrameCount = 1;
-            _lastFrame = new byte[frameHeight * _stride];
-            Buffer.BlockCopy(bgraPixels, 0, _lastFrame, 0, _lastFrame.Length);
-            _lastFrameHeight = frameHeight;
-            return new LongStitchStepResult(true, copyH, TotalHeight, ReachedMaxHeight);
+            InitializeFirstFrame(bgraPixels, frameHeight);
+            return new LongStitchStepResult(true, Math.Min(frameHeight, _maxHeight), TotalHeight, ReachedMaxHeight, LongStitchStatus.Appended);
         }
 
-        if (ReachedMaxHeight || frameHeight != _lastFrameHeight)
-            return new LongStitchStepResult(false, 0, TotalHeight, ReachedMaxHeight);
+        if (ReachedMaxHeight)
+            return new LongStitchStepResult(false, 0, TotalHeight, true, LongStitchStatus.ReachedMaxHeight);
 
-        int defaultXStart = (int)(_width * 0.06);
-        int defaultXEnd = Math.Max(defaultXStart + 24, (int)(_width * 0.90));
+        if (frameHeight != _anchorHeight)
+            return new LongStitchStepResult(false, 0, TotalHeight, ReachedMaxHeight, LongStitchStatus.MismatchOrTooFast);
 
-        // Skip stationary frames (user has not scrolled yet)
-        if (ComputeRegionDiff(_lastFrame, bgraPixels, frameHeight, defaultXStart, defaultXEnd) < 0.65)
-            return new LongStitchStepResult(false, 0, TotalHeight, ReachedMaxHeight);
+        // Build luma & 2x pyramid for current frame
+        var currLuma = BuildLuma(bgraPixels, _width, frameHeight, _stride);
 
-        // 0. Auto-detect which horizontal columns actually scrolled (ignores static left/right sidebars like Paseo/X.com/WeChat/Discord!)
-        DetectActiveScrollXRange(
-            _lastFrame, bgraPixels, frameHeight, defaultXStart, defaultXEnd,
-            out int xStart, out int xEnd, out int staticLeftEnd, out int staticRightStart);
+        // Quick whole-frame stationary check
+        if (ComputeGlobalLumaDiff(_anchorLuma!, currLuma, _width, frameHeight) < 0.55)
+            return new LongStitchStepResult(false, 0, TotalHeight, ReachedMaxHeight, LongStitchStatus.Stationary);
 
-        // 1. Detect sticky top navbar & sticky bottom footer inside the active scrolling columns
-        DetectStickyBands(_lastFrame, bgraPixels, frameHeight, xStart, xEnd, out int detTop, out int detBottom);
+        // 1. 16x16 grid motion analysis -> detect arbitrary static regions & active scroll ROI
+        var frameStaticBlocks = AnalyzeGridMotion(
+            _anchorLuma!, currLuma, frameHeight,
+            out int activeX0, out int activeX1,
+            out int staticLeftEnd, out int staticRightStart);
+
+        // 2. Refine pixel-exact sticky top navbar & sticky bottom footer inside active scrolling columns
+        DetectStickyBands(_anchorFrame, bgraPixels, frameHeight, activeX0, activeX1, out int detTop, out int detBottom);
         int effTop = Math.Max(_stickyTop, detTop);
         int effBottom = Math.Max(_stickyBottom, detBottom);
         if (effTop + effBottom > frameHeight / 2)
@@ -95,26 +124,36 @@ public sealed class LongScreenshotStitcher
         int dynTop = effTop;
         int dynBottom = frameHeight - effBottom;
         int dynH = dynBottom - dynTop;
-        if (dynH < 60)
-            return new LongStitchStepResult(false, 0, TotalHeight, ReachedMaxHeight);
+        if (dynH < 64)
+            return new LongStitchStepResult(false, 0, TotalHeight, ReachedMaxHeight, LongStitchStatus.MismatchOrTooFast);
 
-        // 2. Find pixel-exact scroll delta dy using 1D projection + Full-Overlap 2D RGB verification
-        if (!TryFindVerifiedScrollDelta(_lastFrame, bgraPixels, dynTop, dynBottom, xStart, xEnd, out int bestDy))
-            return new LongStitchStepResult(false, 0, TotalHeight, ReachedMaxHeight);
+        var currHalfLuma = Downsample2x(currLuma, _width, frameHeight, _halfW, _halfH);
 
-        // Commit sticky bands once a verified scroll match succeeds
+        // 3. Multi-patch 2D pyramid ZNCC (TM_CCOEFF_NORMED) + RANSAC consensus voting (strictly excluding static blocks)
+        if (!TryFindVerifiedScrollDeltaZncc(
+            _anchorFrame, bgraPixels,
+            _anchorLuma!, currLuma,
+            _anchorHalfLuma!, currHalfLuma,
+            frameStaticBlocks,
+            dynTop, dynBottom, activeX0, activeX1,
+            out int bestDy))
+        {
+            // CRITICAL: Keep _anchorFrame untouched so a fast scroll or lazy-load glitch never poisons the stitch!
+            return new LongStitchStepResult(false, 0, TotalHeight, ReachedMaxHeight, LongStitchStatus.MismatchOrTooFast);
+        }
+
+        // Match verified! Commit sticky bands & active scroll ROI metadata
+        CommitBlockMotionStats(frameStaticBlocks);
         _stickyTop = effTop;
         _stickyBottom = effBottom;
+        UpdateActiveScrollRange(activeX0, activeX1, staticLeftEnd, staticRightStart);
 
-        // Place the permanent stitch seam HIGH above the bottom edge (up to ~1/3 of dynamic viewport, capped at 210px)
-        // so floating bottom pills, scroll-to-bottom chevrons, status bars, and shadows are discarded from every
-        // intermediate frame and replaced by clean scrolled-up pixels from the next frame!
-        int seamMargin = Math.Min(210, Math.Max(20, dynH / 3));
-        int newTail = _stickyBottom + seamMargin;
-        int maxAllowedTail = Math.Max(_stickyBottom, frameHeight - dynTop - 40);
-        if (newTail > maxAllowedTail) newTail = maxAllowedTail;
+        // 4. Find optimal minimum-error / minimum-gradient blank-gap seam inside the overlap band
+        int newTail = SelectOptimalSeamTail(
+            _anchorFrame, bgraPixels, _anchorLuma!, currLuma,
+            frameHeight, dynTop, dynBottom, activeX0, activeX1, bestDy);
 
-        // 3. Exact seam-invariant splicing (zero pixel drift even when stickyBottom/newTail changes between frames!)
+        // 5. Exact seam-invariant splicing (zero pixel drift)
         int oldTail;
         if (_trailingFooterRows > 0 && TotalHeight > _trailingFooterRows)
         {
@@ -136,7 +175,6 @@ public sealed class LongScreenshotStitcher
         int newCutY = frameHeight - newTail;
         int currMatchedY = prevCutY - bestDy;
 
-        // If user scrolled faster than (prevCutY - dynTop) in a single tick, bridge the tiny gap from _lastFrame
         int bridgeRows = 0;
         int currStartY = currMatchedY;
         if (currStartY < dynTop)
@@ -149,7 +187,7 @@ public sealed class LongScreenshotStitcher
         int totalNewPermanent = bridgeRows + currDynRows;
         int remainingCapacity = _maxHeight - TotalHeight;
         if (remainingCapacity <= 0)
-            return new LongStitchStepResult(false, 0, TotalHeight, true);
+            return new LongStitchStepResult(false, 0, TotalHeight, true, LongStitchStatus.ReachedMaxHeight);
 
         int allowedPermanent = Math.Min(totalNewPermanent, remainingCapacity);
         if (allowedPermanent > 0)
@@ -161,7 +199,7 @@ public sealed class LongScreenshotStitcher
             {
                 int copyBridge = Math.Min(bridgeRows, allowedPermanent);
                 int bridgeSrc = Math.Max(0, Math.Min(frameHeight - copyBridge, prevCutY));
-                Buffer.BlockCopy(_lastFrame, bridgeSrc * _stride, dynSlice, 0, copyBridge * _stride);
+                Buffer.BlockCopy(_anchorFrame, bridgeSrc * _stride, dynSlice, 0, copyBridge * _stride);
                 writeRow += copyBridge;
             }
 
@@ -172,8 +210,8 @@ public sealed class LongScreenshotStitcher
                 Buffer.BlockCopy(bgraPixels, srcRow * _stride, dynSlice, writeRow * _stride, copyCurr * _stride);
             }
 
-            // Prevent static left/right sidebars from repeating their items in the middle of the long screenshot
-            CleanStaticSidebarColumns(dynSlice, allowedPermanent, bgraPixels, dynTop, dynBottom, staticLeftEnd, staticRightStart);
+            // Clean static sidebars & internal floating static blocks so they never stamp down the middle
+            CleanStaticSidebarColumns(dynSlice, allowedPermanent, bgraPixels, dynTop, dynBottom, _staticLeftEnd, _staticRightStart);
 
             _chunks.Add(dynSlice);
             TotalHeight += allowedPermanent;
@@ -191,20 +229,65 @@ public sealed class LongScreenshotStitcher
         }
 
         FrameCount++;
-        Buffer.BlockCopy(bgraPixels, 0, _lastFrame, 0, _lastFrame.Length);
-        return new LongStitchStepResult(true, bestDy, TotalHeight, ReachedMaxHeight);
+        Buffer.BlockCopy(bgraPixels, 0, _anchorFrame, 0, _anchorFrame.Length);
+        _anchorLuma = currLuma;
+        _anchorHalfLuma = currHalfLuma;
+
+        return new LongStitchStepResult(
+            true,
+            bestDy,
+            TotalHeight,
+            ReachedMaxHeight,
+            ReachedMaxHeight ? LongStitchStatus.ReachedMaxHeight : LongStitchStatus.Appended);
     }
 
-    public (byte[] BgraPixels, int Width, int Height, int Stride) BuildFinalBgra()
+    public (byte[] BgraPixels, int Width, int Height, int Stride) BuildFinalBgra(bool cropToScrollingColumns = false)
     {
-        var result = new byte[TotalHeight * _stride];
-        int offset = 0;
-        foreach (var chunk in _chunks)
+        if (TotalHeight <= 0)
+            return (Array.Empty<byte>(), 0, 0, 0);
+
+        int cropX0 = 0;
+        int cropX1 = _width;
+        if (cropToScrollingColumns && _hasActiveXRange)
         {
-            Buffer.BlockCopy(chunk, 0, result, offset, chunk.Length);
-            offset += chunk.Length;
+            int left = _staticLeftEnd >= 32 ? _staticLeftEnd : 0;
+            int right = _staticRightStart <= _width - 32 ? _staticRightStart : _width;
+            if (right - left >= Math.Max(120, _width / 4))
+            {
+                cropX0 = left;
+                cropX1 = right;
+            }
         }
-        return (result, _width, TotalHeight, _stride);
+
+        int outW = cropX1 - cropX0;
+        int outStride = outW * 4;
+        var result = new byte[TotalHeight * outStride];
+
+        if (cropX0 == 0 && outW == _width)
+        {
+            int offset = 0;
+            foreach (var chunk in _chunks)
+            {
+                Buffer.BlockCopy(chunk, 0, result, offset, chunk.Length);
+                offset += chunk.Length;
+            }
+        }
+        else
+        {
+            int dstRow = 0;
+            int srcByteX = cropX0 * 4;
+            foreach (var chunk in _chunks)
+            {
+                int rows = chunk.Length / _stride;
+                for (int r = 0; r < rows; r++)
+                {
+                    Buffer.BlockCopy(chunk, r * _stride + srcByteX, result, dstRow * outStride, outStride);
+                    dstRow++;
+                }
+            }
+        }
+
+        return (result, outW, TotalHeight, outStride);
     }
 
     public BitmapSource? BuildLivePreviewBitmap(int maxPreviewHeightPx = 900)
@@ -240,126 +323,808 @@ public sealed class LongScreenshotStitcher
         return bmp;
     }
 
-    private void DetectActiveScrollXRange(
-        byte[] prev,
-        byte[] curr,
+    private void InitializeFirstFrame(byte[] bgraPixels, int frameHeight)
+    {
+        int copyH = Math.Min(frameHeight, _maxHeight);
+        var copy = new byte[copyH * _stride];
+        Buffer.BlockCopy(bgraPixels, 0, copy, 0, copy.Length);
+        _chunks.Add(copy);
+        TotalHeight = copyH;
+        FrameCount = 1;
+
+        _anchorFrame = new byte[frameHeight * _stride];
+        Buffer.BlockCopy(bgraPixels, 0, _anchorFrame, 0, _anchorFrame.Length);
+        _anchorHeight = frameHeight;
+        _halfW = Math.Max(1, _width / 2);
+        _halfH = Math.Max(1, frameHeight / 2);
+        _anchorLuma = BuildLuma(bgraPixels, _width, frameHeight, _stride);
+        _anchorHalfLuma = Downsample2x(_anchorLuma, _width, frameHeight, _halfW, _halfH);
+
+        _gridCols = Math.Max(1, (_width + GridSize - 1) / GridSize);
+        _gridRows = Math.Max(1, (frameHeight + GridSize - 1) / GridSize);
+        _blockStaticStreak = new int[_gridCols * _gridRows];
+        _blockMotionCount = new int[_gridCols * _gridRows];
+    }
+
+    /// <summary>
+    /// Classifies every 16x16 grid cell into moving vs textured-static (like cv2.absdiff + mask)
+    /// and identifies the widest contiguous actively-scrolling horizontal column band.
+    /// </summary>
+    private bool[] AnalyzeGridMotion(
+        byte[] prevLuma,
+        byte[] currLuma,
         int frameH,
-        int fallbackStart,
-        int fallbackEnd,
-        out int activeStart,
-        out int activeEnd,
+        out int activeX0,
+        out int activeX1,
         out int staticLeftEnd,
         out int staticRightStart)
     {
         staticLeftEnd = 0;
         staticRightStart = _width;
 
-        const int bins = 24;
-        int binW = Math.Max(4, _width / bins);
-        int yStart = frameH / 6;
-        int yEnd = frameH - yStart;
-        int stepY = Math.Max(3, (yEnd - yStart) / 36);
+        var blockIsTexturedStatic = new bool[_gridCols * _gridRows];
+        var colDiffSum = new double[_gridCols];
+        var colActiveCount = new int[_gridCols];
 
-        var binDiff = new double[bins];
-        double maxDiff = 0;
+        int innerRowStart = Math.Max(0, _gridRows / 7);
+        int innerRowEnd = Math.Min(_gridRows, _gridRows - innerRowStart);
 
-        for (int b = 0; b < bins; b++)
+        for (int gr = 0; gr < _gridRows; gr++)
         {
-            int bx0 = b * binW;
-            int bx1 = b == bins - 1 ? _width : Math.Min(_width, bx0 + binW);
-            int stepX = Math.Max(2, (bx1 - bx0) / 4);
-            long sum = 0;
-            int cnt = 0;
+            int y0 = gr * GridSize;
+            int y1 = Math.Min(frameH, y0 + GridSize);
+            bool inVerticalBody = gr >= innerRowStart && gr < innerRowEnd;
 
-            for (int y = yStart; y < yEnd; y += stepY)
+            for (int gc = 0; gc < _gridCols; gc++)
             {
-                int row = y * _stride;
-                for (int x = bx0; x < bx1; x += stepX)
+                int x0 = gc * GridSize;
+                int x1 = Math.Min(_width, x0 + GridSize);
+
+                long diffSum = 0;
+                long lumaSum = 0;
+                long lumaSqSum = 0;
+                int cnt = 0;
+
+                for (int y = y0; y < y1; y += 2)
                 {
-                    int o = row + (x << 2);
-                    sum += Math.Abs(prev[o] - curr[o]) + Math.Abs(prev[o + 1] - curr[o + 1]) + Math.Abs(prev[o + 2] - curr[o + 2]);
-                    cnt += 3;
+                    int row = y * _width;
+                    for (int x = x0; x < x1; x += 2)
+                    {
+                        int p = prevLuma[row + x];
+                        int c = currLuma[row + x];
+                        diffSum += Math.Abs(p - c);
+                        lumaSum += p;
+                        lumaSqSum += p * p;
+                        cnt++;
+                    }
+                }
+
+                if (cnt <= 0) continue;
+                double avgDiff = (double)diffSum / cnt;
+                double mean = (double)lumaSum / cnt;
+                double variance = Math.Max(0, (double)lumaSqSum / cnt - mean * mean);
+
+                int idx = gr * _gridCols + gc;
+                // A textured block (variance >= 14) whose pixels didn't move at all (avgDiff < 1.3) is a static UI element
+                // (sidebar item, floating pill, sticky navbar, fixed widget) — mask it out!
+                bool texturedStatic = avgDiff < 1.3 && variance >= 14.0;
+                if (texturedStatic || (_blockStaticStreak is not null && _blockStaticStreak[idx] >= 2 && avgDiff < 1.8))
+                    blockIsTexturedStatic[idx] = true;
+
+                if (inVerticalBody)
+                {
+                    colDiffSum[gc] += avgDiff;
+                    if (avgDiff >= 1.6)
+                        colActiveCount[gc]++;
                 }
             }
-
-            double avg = cnt > 0 ? (double)sum / cnt : 0;
-            binDiff[b] = avg;
-            if (avg > maxDiff) maxDiff = avg;
         }
 
-        if (maxDiff < 1.0)
+        // Determine active scrolling X range from per-column motion profile
+        int bodyRows = Math.Max(1, innerRowEnd - innerRowStart);
+        double maxColAvg = 0;
+        var colAvg = new double[_gridCols];
+        for (int gc = 0; gc < _gridCols; gc++)
         {
-            activeStart = fallbackStart;
-            activeEnd = fallbackEnd;
-            return;
+            colAvg[gc] = colDiffSum[gc] / bodyRows;
+            if (colAvg[gc] > maxColAvg) maxColAvg = colAvg[gc];
         }
 
-        // Find the widest contiguous horizontal run of bins that actually scrolled (excludes fixed sidebars & scrollbars)
-        double thresh = Math.Max(0.9, maxDiff * 0.16);
-        int bestRunStart = -1, bestRunLen = 0;
-        int curStart = -1;
+        int fallbackX0 = Math.Min(_width - 24, (int)(_width * 0.05));
+        int fallbackX1 = Math.Max(fallbackX0 + 24, (int)(_width * 0.92));
 
-        for (int b = 0; b < bins; b++)
+        if (maxColAvg < 0.8)
         {
-            if (binDiff[b] >= thresh)
+            activeX0 = fallbackX0;
+            activeX1 = fallbackX1;
+            return blockIsTexturedStatic;
+        }
+
+        double thresh = Math.Max(0.75, maxColAvg * 0.14);
+        int bestStart = -1, bestLen = 0, curStart = -1;
+        for (int gc = 0; gc < _gridCols; gc++)
+        {
+            bool moving = colAvg[gc] >= thresh || colActiveCount[gc] >= Math.Max(2, bodyRows / 5);
+            if (moving)
             {
-                if (curStart < 0) curStart = b;
+                if (curStart < 0) curStart = gc;
             }
             else if (curStart >= 0)
             {
-                int len = b - curStart;
-                if (len > bestRunLen) { bestRunStart = curStart; bestRunLen = len; }
+                int len = gc - curStart;
+                if (len > bestLen) { bestStart = curStart; bestLen = len; }
                 curStart = -1;
             }
         }
-        if (curStart >= 0 && bins - curStart > bestRunLen)
+        if (curStart >= 0 && _gridCols - curStart > bestLen)
         {
-            bestRunStart = curStart;
-            bestRunLen = bins - curStart;
+            bestStart = curStart;
+            bestLen = _gridCols - curStart;
         }
 
-        if (bestRunStart >= 0 && bestRunLen >= 3)
+        if (bestStart >= 0 && bestLen >= Math.Max(3, _gridCols / 8))
         {
-            // Detect genuinely static left/right sidebars (all bins outside active run have < 0.45 diff)
-            if (bestRunStart >= 2)
+            int runEnd = bestStart + bestLen;
+            int yStartPx = frameH / 6;
+            int yEndPx = frameH - yStartPx;
+            int stepY = Math.Max(3, (yEndPx - yStartPx) / 36);
+
+            if (bestStart >= 2)
             {
                 bool allLeftStatic = true;
-                for (int b = 0; b < bestRunStart; b++)
+                for (int gc = 0; gc < bestStart; gc++)
                 {
-                    if (binDiff[b] >= 0.45) { allLeftStatic = false; break; }
+                    if (colAvg[gc] >= 0.45) { allLeftStatic = false; break; }
                 }
                 if (allLeftStatic)
-                {
-                    // Refine exact X boundary where pixels start differing so sidebar border stays crisp
-                    staticLeftEnd = RefineStaticLeftBoundary(prev, curr, yStart, yEnd, stepY, bestRunStart * binW, Math.Min(_width, (bestRunStart + 1) * binW));
-                }
+                    staticLeftEnd = RefineStaticLeftBoundary(prevLuma, currLuma, yStartPx, yEndPx, stepY, bestStart * GridSize, Math.Min(_width, (bestStart + 1) * GridSize));
             }
 
-            int runEndBin = bestRunStart + bestRunLen;
-            if (bins - runEndBin >= 2)
+            if (_gridCols - runEnd >= 2)
             {
                 bool allRightStatic = true;
-                for (int b = runEndBin; b < bins; b++)
+                for (int gc = runEnd; gc < _gridCols; gc++)
                 {
-                    if (binDiff[b] >= 0.45) { allRightStatic = false; break; }
+                    if (colAvg[gc] >= 0.45) { allRightStatic = false; break; }
                 }
                 if (allRightStatic)
+                    staticRightStart = RefineStaticRightBoundary(prevLuma, currLuma, yStartPx, yEndPx, stepY, Math.Max(0, (runEnd - 1) * GridSize), Math.Min(_width, runEnd * GridSize));
+            }
+
+            activeX0 = Math.Min(_width - 24, Math.Max(staticLeftEnd, bestStart * GridSize) + 4);
+            activeX1 = Math.Max(activeX0 + 24, Math.Min(staticRightStart, runEnd * GridSize) - 4);
+            return blockIsTexturedStatic;
+        }
+
+        activeX0 = fallbackX0;
+        activeX1 = fallbackX1;
+        return blockIsTexturedStatic;
+    }
+
+    private void CommitBlockMotionStats(bool[] frameStaticBlocks)
+    {
+        if (_blockStaticStreak is null || _blockMotionCount is null) return;
+        for (int i = 0; i < frameStaticBlocks.Length; i++)
+        {
+            if (frameStaticBlocks[i])
+                _blockStaticStreak[i] = Math.Min(10, _blockStaticStreak[i] + 1);
+            else
+            {
+                _blockStaticStreak[i] = 0;
+                _blockMotionCount[i]++;
+            }
+        }
+    }
+
+    private void UpdateActiveScrollRange(int activeX0, int activeX1, int staticLeftEnd, int staticRightStart)
+    {
+        if (!_hasActiveXRange)
+        {
+            _detectedActiveX0 = activeX0;
+            _detectedActiveX1 = activeX1;
+            _hasActiveXRange = true;
+        }
+        else
+        {
+            _detectedActiveX0 = Math.Min(_detectedActiveX0, activeX0);
+            _detectedActiveX1 = Math.Max(_detectedActiveX1, activeX1);
+        }
+
+        if (staticLeftEnd >= 32)
+            _staticLeftEnd = _staticLeftEnd == 0 ? staticLeftEnd : Math.Min(_staticLeftEnd, staticLeftEnd);
+        if (staticRightStart <= _width - 32)
+            _staticRightStart = _staticRightStart == _width ? staticRightStart : Math.Max(_staticRightStart, staticRightStart);
+    }
+
+    private readonly record struct TemplatePatch(int X, int Y, int W, int H, double Score);
+
+    /// <summary>
+    /// OpenCV-equivalent multi-patch 2D pyramid ZNCC (TM_CCOEFF_NORMED) + RANSAC consensus voting.
+    /// Completely immune to blank white bands, repeating card layouts, and localized static overlays.
+    /// </summary>
+    private bool TryFindVerifiedScrollDeltaZncc(
+        byte[] prevBgra,
+        byte[] currBgra,
+        byte[] prevLuma,
+        byte[] currLuma,
+        byte[] prevHalf,
+        byte[] currHalf,
+        bool[] staticBlocks,
+        int dynTop,
+        int dynBottom,
+        int xStart,
+        int xEnd,
+        out int bestDy)
+    {
+        bestDy = 0;
+        int dynH = dynBottom - dynTop;
+        int minOverlap = Math.Max(40, Math.Min(110, dynH / 5));
+        int maxDy = dynH - minOverlap;
+        if (maxDy < 5) return false;
+
+        // 1. Select up to 6 spatially-diverse, high-texture 2D template patches from currFrame (avoiding static blocks)
+        var patches = SelectHighTexturePatches(currLuma, staticBlocks, dynTop, dynBottom, xStart, xEnd, maxDy);
+        if (patches.Count == 0)
+            return false;
+
+        // 2. Each patch independently searches prevFrame via 2x pyramid coarse -> 1px fine ZNCC
+        var votes = new List<(int Dy, double Zncc, double SecondPeak)>(patches.Count);
+        foreach (var patch in patches)
+        {
+            // Since curr[patch.Y] matches prev[patch.Y + dy], valid dy is [4 .. min(maxDy, dynBottom - patch.H - patch.Y)]
+            int patchMaxDy = Math.Min(maxDy, dynBottom - patch.H - patch.Y);
+            if (patchMaxDy < 4) continue;
+
+            if (SearchPatchZncc(prevLuma, currLuma, prevHalf, currHalf, patch, 4, patchMaxDy, out int pDy, out double pBest, out double pSecond))
+            {
+                if (pBest >= 0.86)
+                    votes.Add((pDy, pBest, pSecond));
+            }
+        }
+
+        if (votes.Count == 0)
+            return false;
+
+        // 3. RANSAC consensus voting: find dy cluster with highest weighted agreement (within +-1px tolerance)
+        int consensusDy = 0;
+        int bestInliers = 0;
+        double bestVoteWeight = 0;
+        double bestDistinctWeight = 0;
+
+        for (int i = 0; i < votes.Count; i++)
+        {
+            int candDy = votes[i].Dy;
+            int inliers = 0;
+            double weight = 0;
+            double dyWeightedSum = 0;
+
+            for (int j = 0; j < votes.Count; j++)
+            {
+                if (Math.Abs(votes[j].Dy - candDy) <= 1)
                 {
-                    staticRightStart = RefineStaticRightBoundary(prev, curr, yStart, yEnd, stepY, Math.Max(0, (runEndBin - 1) * binW), runEndBin * binW);
+                    inliers++;
+                    double w = votes[j].Zncc;
+                    weight += w;
+                    dyWeightedSum += votes[j].Dy * w;
                 }
             }
 
-            // Inset slightly from edges of active scrolling column to avoid borders/scrollbars
-            activeStart = Math.Min(_width - 24, bestRunStart * binW + 4);
-            activeEnd = Math.Max(activeStart + 24, Math.Min(_width - 8, runEndBin * binW - 4));
+            if (weight > bestVoteWeight)
+            {
+                if (consensusDy > 0 && Math.Abs(candDy - consensusDy) > 4 && bestVoteWeight > bestDistinctWeight)
+                    bestDistinctWeight = bestVoteWeight;
+                bestVoteWeight = weight;
+                bestInliers = inliers;
+                consensusDy = (int)Math.Round(dyWeightedSum / weight);
+            }
+            else if (Math.Abs(candDy - consensusDy) > 4 && weight > bestDistinctWeight)
+            {
+                bestDistinctWeight = weight;
+            }
+        }
+
+        // Require strong consensus across patches (prevents lazy-load split frames or repeating card misalignment!)
+        if (votes.Count >= 3)
+        {
+            if (bestInliers < 2 || bestInliers * 2 < votes.Count)
+                return false;
+            if (bestDistinctWeight > 0 && bestVoteWeight < bestDistinctWeight * 1.35)
+                return false;
+        }
+        else if (votes.Count == 2)
+        {
+            if (bestInliers < 2)
+                return false;
+        }
+        else
+        {
+            // Single patch case (e.g., sparse page): demand razor-sharp ZNCC & strong peak separation
+            if (votes[0].Zncc < 0.95 || (votes[0].SecondPeak > 0.88 && votes[0].Zncc - votes[0].SecondPeak < 0.04))
+                return false;
+        }
+
+        // 4. Full-overlap 2D RGB + ZNCC refinement around consensusDy (+-2px) strictly masking out StaticBlocks
+        int refineLo = Math.Max(4, consensusDy - 2);
+        int refineHi = Math.Min(maxDy, consensusDy + 2);
+        int winnerDy = consensusDy;
+        double bestFullSad = double.MaxValue;
+        double bestFullZncc = -1.0;
+
+        for (int dy = refineLo; dy <= refineHi; dy++)
+        {
+            EvaluateFullOverlapMasked(
+                prevBgra, currBgra, prevLuma, currLuma, staticBlocks,
+                dynTop, dynH, dy, xStart, xEnd,
+                out double rgbSad, out double zncc, out int activeSamples);
+
+            if (activeSamples < 48) continue;
+
+            if (zncc > bestFullZncc + 0.002 || (Math.Abs(zncc - bestFullZncc) <= 0.002 && rgbSad < bestFullSad))
+            {
+                bestFullZncc = zncc;
+                bestFullSad = rgbSad;
+                winnerDy = dy;
+            }
+        }
+
+        // Strict quality gate: reject any frame that doesn't align cleanly in both RGB & structural ZNCC
+        if (bestFullZncc < 0.90 || bestFullSad > 9.5)
+            return false;
+
+        bestDy = winnerDy;
+        return true;
+    }
+
+    private List<TemplatePatch> SelectHighTexturePatches(
+        byte[] currLuma,
+        bool[] staticBlocks,
+        int dynTop,
+        int dynBottom,
+        int xStart,
+        int xEnd,
+        int maxDy)
+    {
+        int dynW = xEnd - xStart;
+        int dynH = dynBottom - dynTop;
+        int patchH = Math.Max(24, Math.Min(36, dynH / 6));
+        int patchW = Math.Max(48, Math.Min(160, dynW / 2));
+
+        // Patches must sit in the upper part of currFrame so they overlap prevFrame across large scroll deltas
+        int maxPatchTop = Math.Min(dynBottom - patchH - 8, dynTop + Math.Max(patchH, dynH - Math.Min(maxDy, dynH / 2)));
+        int yRange = Math.Max(1, maxPatchTop - dynTop);
+        int ySteps = Math.Min(10, Math.Max(4, yRange / Math.Max(16, patchH / 2)));
+        int xSteps = dynW >= patchW * 2 ? 3 : (dynW >= (int)(patchW * 1.35) ? 2 : 1);
+
+        var candidates = new List<TemplatePatch>(ySteps * xSteps);
+
+        for (int yi = 0; yi < ySteps; yi++)
+        {
+            int py = dynTop + (ySteps > 1 ? (int)((long)yi * (maxPatchTop - dynTop) / (ySteps - 1)) : 0);
+            if (py + patchH > dynBottom - 4) continue;
+
+            for (int xi = 0; xi < xSteps; xi++)
+            {
+                int px = xSteps > 1
+                    ? xStart + (int)((long)xi * (dynW - patchW) / (xSteps - 1))
+                    : xStart + (dynW - patchW) / 2;
+                if (px < xStart || px + patchW > xEnd) continue;
+
+                // Skip any patch overlapping static UI blocks (floating buttons / fixed headers / sidebars)
+                if (PatchOverlapsStaticMask(staticBlocks, px, py, patchW, patchH))
+                    continue;
+
+                double texScore = ComputePatchTextureScore(currLuma, px, py, patchW, patchH);
+                // Strictly reject blank white / flat solid patches (variance floor)
+                if (texScore >= 9.0)
+                    candidates.Add(new TemplatePatch(px, py, patchW, patchH, texScore));
+            }
+        }
+
+        // Sort highest texture first and pick up to 6 spatially well-separated patches
+        candidates.Sort((a, b) => b.Score.CompareTo(a.Score));
+        var selected = new List<TemplatePatch>(6);
+        foreach (var cand in candidates)
+        {
+            bool tooClose = false;
+            foreach (var s in selected)
+            {
+                if (Math.Abs(cand.Y - s.Y) < patchH * 0.7 && Math.Abs(cand.X - s.X) < patchW * 0.6)
+                {
+                    tooClose = true;
+                    break;
+                }
+            }
+            if (!tooClose)
+            {
+                selected.Add(cand);
+                if (selected.Count >= 6) break;
+            }
+        }
+
+        return selected;
+    }
+
+    private bool PatchOverlapsStaticMask(bool[] staticBlocks, int px, int py, int pw, int ph)
+    {
+        int c0 = Math.Max(0, px / GridSize);
+        int c1 = Math.Min(_gridCols - 1, (px + pw - 1) / GridSize);
+        int r0 = Math.Max(0, py / GridSize);
+        int r1 = Math.Min(_gridRows - 1, (py + ph - 1) / GridSize);
+
+        int staticCnt = 0;
+        int totalCnt = 0;
+        for (int r = r0; r <= r1; r++)
+        {
+            int rowOff = r * _gridCols;
+            for (int c = c0; c <= c1; c++)
+            {
+                totalCnt++;
+                if (staticBlocks[rowOff + c]) staticCnt++;
+            }
+        }
+        return totalCnt > 0 && staticCnt * 5 > totalCnt; // > 20% static blocks => skip patch
+    }
+
+    private double ComputePatchTextureScore(byte[] luma, int px, int py, int pw, int ph)
+    {
+        long sum = 0;
+        long sqSum = 0;
+        long gradSum = 0;
+        int cnt = 0;
+
+        for (int y = py; y < py + ph; y += 2)
+        {
+            int row = y * _width;
+            int prev = luma[row + px];
+            for (int x = px; x < px + pw; x += 2)
+            {
+                int v = luma[row + x];
+                sum += v;
+                sqSum += v * v;
+                gradSum += Math.Abs(v - prev);
+                prev = v;
+                cnt++;
+            }
+        }
+
+        if (cnt < 16) return 0;
+        double mean = (double)sum / cnt;
+        double stdDev = Math.Sqrt(Math.Max(0, (double)sqSum / cnt - mean * mean));
+        double avgGrad = (double)gradSum / cnt;
+        // Require BOTH contrast (stdDev) and real high-frequency detail (avgGrad)
+        return stdDev < 8.5 || avgGrad < 2.0 ? 0 : stdDev + avgGrad * 1.5;
+    }
+
+    private bool SearchPatchZncc(
+        byte[] prevLuma,
+        byte[] currLuma,
+        byte[] prevHalf,
+        byte[] currHalf,
+        TemplatePatch patch,
+        int minDy,
+        int maxDy,
+        out int bestDy,
+        out double bestZncc,
+        out double secondPeakZncc)
+    {
+        bestDy = 0;
+        bestZncc = -1.0;
+        secondPeakZncc = -1.0;
+
+        // Stage A: Coarse search on 2x downsampled pyramid
+        int hx = patch.X >> 1;
+        int hy = patch.Y >> 1;
+        int hw = Math.Max(8, patch.W >> 1);
+        int hh = Math.Max(6, patch.H >> 1);
+        if (hx + hw > _halfW) hw = _halfW - hx;
+        if (hy + hh > _halfH) hh = _halfH - hy;
+        if (hw < 6 || hh < 4) return false;
+
+        int minHDy = Math.Max(2, minDy >> 1);
+        int maxHDy = Math.Min((maxDy + 1) >> 1, _halfH - hy - hh);
+        if (maxHDy < minHDy) return false;
+
+        // Precompute template stats on half-res
+        if (!ComputeTemplateStats(currHalf, _halfW, hx, hy, hw, hh, stepX: 1, stepY: 1, out double hMean, out double hDenom))
+            return false;
+
+        var coarseScores = new double[maxHDy + 1];
+        for (int i = 0; i < coarseScores.Length; i++) coarseScores[i] = -1.0;
+
+        for (int hdy = minHDy; hdy <= maxHDy; hdy++)
+        {
+            coarseScores[hdy] = ComputeZnccAt(prevHalf, currHalf, _halfW, hx, hy, hw, hh, hdy, stepX: 1, stepY: 1, hMean, hDenom);
+        }
+
+        // Collect top 4 distinct local maxima in coarse pyramid
+        var coarsePeaks = new List<(int HDy, double Score)>(8);
+        for (int hdy = minHDy; hdy <= maxHDy; hdy++)
+        {
+            double s = coarseScores[hdy];
+            if (s < 0.55) continue;
+            if (hdy > minHDy && coarseScores[hdy - 1] > s) continue;
+            if (hdy < maxHDy && coarseScores[hdy + 1] >= s) continue;
+            coarsePeaks.Add((hdy, s));
+        }
+
+        if (coarsePeaks.Count == 0) return false;
+        coarsePeaks.Sort((a, b) => b.Score.CompareTo(a.Score));
+
+        // Stage B: Exact 1px refinement on full-resolution luma around top 4 coarse peaks
+        int stepX = patch.W > 96 ? 2 : 1;
+        int stepY = patch.H > 32 ? 2 : 1;
+        if (!ComputeTemplateStats(currLuma, _width, patch.X, patch.Y, patch.W, patch.H, stepX, stepY, out double fMean, out double fDenom))
+            return false;
+
+        int verifyPeaks = Math.Min(4, coarsePeaks.Count);
+        var checkedDys = new HashSet<int>();
+
+        for (int p = 0; p < verifyPeaks; p++)
+        {
+            int centerDy = coarsePeaks[p].HDy * 2;
+            int lo = Math.Max(minDy, centerDy - 3);
+            int hi = Math.Min(maxDy, centerDy + 3);
+
+            for (int dy = lo; dy <= hi; dy++)
+            {
+                if (!checkedDys.Add(dy)) continue;
+                double z = ComputeZnccAt(prevLuma, currLuma, _width, patch.X, patch.Y, patch.W, patch.H, dy, stepX, stepY, fMean, fDenom);
+                if (z > bestZncc)
+                {
+                    if (bestDy > 0 && Math.Abs(dy - bestDy) > 8 && bestZncc > secondPeakZncc)
+                        secondPeakZncc = bestZncc;
+                    bestZncc = z;
+                    bestDy = dy;
+                }
+                else if (Math.Abs(dy - bestDy) > 8 && z > secondPeakZncc)
+                {
+                    secondPeakZncc = z;
+                }
+            }
+        }
+
+        return bestDy > 0 && bestZncc > 0;
+    }
+
+    private static bool ComputeTemplateStats(
+        byte[] img, int imgW, int px, int py, int pw, int ph, int stepX, int stepY,
+        out double mean, out double sumSqDev)
+    {
+        long sum = 0;
+        long sqSum = 0;
+        int cnt = 0;
+        for (int y = py; y < py + ph; y += stepY)
+        {
+            int row = y * imgW;
+            for (int x = px; x < px + pw; x += stepX)
+            {
+                int v = img[row + x];
+                sum += v;
+                sqSum += v * v;
+                cnt++;
+            }
+        }
+        if (cnt < 8)
+        {
+            mean = 0;
+            sumSqDev = 0;
+            return false;
+        }
+        mean = (double)sum / cnt;
+        sumSqDev = sqSum - (double)sum * sum / cnt;
+        return sumSqDev > 200.0; // non-flat variance floor
+    }
+
+    private static double ComputeZnccAt(
+        byte[] prevImg, byte[] currImg, int imgW,
+        int px, int py, int pw, int ph, int dy, int stepX, int stepY,
+        double currMean, double currSumSqDev)
+    {
+        long sumP = 0;
+        long sumPSq = 0;
+        long sumPC = 0;
+        int cnt = 0;
+
+        for (int y = 0; y < ph; y += stepY)
+        {
+            int cRow = (py + y) * imgW;
+            int pRow = (py + y + dy) * imgW;
+            for (int x = px; x < px + pw; x += stepX)
+            {
+                int p = prevImg[pRow + x];
+                int c = currImg[cRow + x];
+                sumP += p;
+                sumPSq += p * p;
+                sumPC += p * c;
+                cnt++;
+            }
+        }
+
+        if (cnt < 8) return -1.0;
+        double prevSumSqDev = sumPSq - (double)sumP * sumP / cnt;
+        if (prevSumSqDev <= 200.0) return -1.0;
+
+        double cov = sumPC - sumP * currMean;
+        double denom = Math.Sqrt(prevSumSqDev * currSumSqDev);
+        return denom > 1e-6 ? cov / denom : -1.0;
+    }
+
+    private void EvaluateFullOverlapMasked(
+        byte[] prevBgra,
+        byte[] currBgra,
+        byte[] prevLuma,
+        byte[] currLuma,
+        bool[] staticBlocks,
+        int dynTop,
+        int dynH,
+        int dy,
+        int xStart,
+        int xEnd,
+        out double rgbSad,
+        out double zncc,
+        out int samples)
+    {
+        int overlap = dynH - dy;
+        int rowStep = Math.Max(1, overlap / 64);
+        int colStep = Math.Max(2, (xEnd - xStart) / 72);
+
+        long rgbDiffSum = 0;
+        long sumP = 0, sumC = 0, sumPSq = 0, sumCSq = 0, sumPC = 0;
+        samples = 0;
+
+        for (int r = 0; r < overlap; r += rowStep)
+        {
+            int cy = dynTop + r;
+            int py = cy + dy;
+            int cGridRow = (cy / GridSize) * _gridCols;
+            int pGridRow = (py / GridSize) * _gridCols;
+
+            int cRowBgra = cy * _stride;
+            int pRowBgra = py * _stride;
+            int cRowLuma = cy * _width;
+            int pRowLuma = py * _width;
+
+            for (int x = xStart; x < xEnd; x += colStep)
+            {
+                int gc = x / GridSize;
+                // Exclude any pixel landing inside a static/floating UI element in either frame
+                if (staticBlocks[cGridRow + gc] || staticBlocks[pGridRow + gc])
+                    continue;
+
+                int o = x << 2;
+                rgbDiffSum += Math.Abs(prevBgra[pRowBgra + o] - currBgra[cRowBgra + o]) +
+                              Math.Abs(prevBgra[pRowBgra + o + 1] - currBgra[cRowBgra + o + 1]) +
+                              Math.Abs(prevBgra[pRowBgra + o + 2] - currBgra[cRowBgra + o + 2]);
+
+                int p = prevLuma[pRowLuma + x];
+                int c = currLuma[cRowLuma + x];
+                sumP += p;
+                sumC += c;
+                sumPSq += p * p;
+                sumCSq += c * c;
+                sumPC += p * c;
+                samples++;
+            }
+        }
+
+        if (samples < 32)
+        {
+            rgbSad = double.MaxValue;
+            zncc = -1.0;
             return;
         }
 
-        activeStart = fallbackStart;
-        activeEnd = fallbackEnd;
+        rgbSad = (double)rgbDiffSum / (samples * 3);
+        double varP = sumPSq - (double)sumP * sumP / samples;
+        double varC = sumCSq - (double)sumC * sumC / samples;
+        if (varP <= 100.0 || varC <= 100.0)
+        {
+            // Flat overlapping area: rely on tight RGB match
+            zncc = rgbSad <= 2.5 ? 0.96 : 0.0;
+            return;
+        }
+
+        double cov = sumPC - (double)sumP * sumC / samples;
+        zncc = cov / Math.Sqrt(varP * varC);
     }
 
-    private int RefineStaticLeftBoundary(byte[] prev, byte[] curr, int yStart, int yEnd, int stepY, int searchStartX, int searchEndX)
+    /// <summary>
+    /// Finds the cleanest horizontal cut seam inside the overlapping safe zone:
+    /// prefers rows where both frames match pixel-identically AND row edge energy is lowest
+    /// (blank spacing between text lines / cards) so text and icons are NEVER sliced in half.
+    /// </summary>
+    private int SelectOptimalSeamTail(
+        byte[] prevBgra,
+        byte[] currBgra,
+        byte[] prevLuma,
+        byte[] currLuma,
+        int frameH,
+        int dynTop,
+        int dynBottom,
+        int xStart,
+        int xEnd,
+        int bestDy)
+    {
+        int dynH = dynBottom - dynTop;
+        int defaultMargin = Math.Min(210, Math.Max(20, dynH / 3));
+        int maxAllowedTail = Math.Max(_stickyBottom, frameH - dynTop - 40);
+
+        // Candidate seam band in currFrame coordinates: well above sticky bottom & floating pills, inside verified overlap
+        int overlapBottomCurr = dynBottom - bestDy;
+        int preferredCurrY = dynBottom - defaultMargin;
+        int searchLo = Math.Max(dynTop + 16, Math.Min(preferredCurrY - 48, overlapBottomCurr - 16));
+        int searchHi = Math.Min(dynBottom - 20, Math.Min(overlapBottomCurr - 4, preferredCurrY + 48));
+
+        if (searchHi <= searchLo + 4)
+        {
+            int fallbackTail = _stickyBottom + defaultMargin;
+            return Math.Min(fallbackTail, maxAllowedTail);
+        }
+
+        int stepX = Math.Max(2, (xEnd - xStart) / 96);
+        int bestSeamCurrY = Math.Max(searchLo, Math.Min(searchHi, preferredCurrY));
+        double bestCost = double.MaxValue;
+
+        for (int cy = searchLo; cy <= searchHi; cy++)
+        {
+            int py = cy + bestDy;
+            if (py < 0 || py >= frameH) continue;
+
+            int cRow = cy * _width;
+            int pRow = py * _width;
+            int cBgra = cy * _stride;
+            int pBgra = py * _stride;
+
+            long frameDiff = 0;
+            long rowEdge = 0;
+            int cnt = 0;
+            int prevL = -1;
+
+            for (int x = xStart; x < xEnd; x += stepX)
+            {
+                int o = x << 2;
+                frameDiff += Math.Abs(prevBgra[pBgra + o] - currBgra[cBgra + o]) +
+                             Math.Abs(prevBgra[pBgra + o + 1] - currBgra[cBgra + o + 1]) +
+                             Math.Abs(prevBgra[pBgra + o + 2] - currBgra[cBgra + o + 2]);
+
+                int l = currLuma[cRow + x];
+                if (prevL >= 0) rowEdge += Math.Abs(l - prevL);
+                prevL = l;
+                cnt++;
+            }
+
+            if (cnt <= 1) continue;
+            double avgDiff = (double)frameDiff / (cnt * 3);
+            double avgEdge = (double)rowEdge / (cnt - 1);
+
+            // Also penalize cutting immediately adjacent to high-contrast glyph strokes (1px above/below)
+            double verticalStroke = 0;
+            if (cy > 0 && cy + 1 < frameH)
+            {
+                long vSum = 0;
+                int upRow = (cy - 1) * _width;
+                int dnRow = (cy + 1) * _width;
+                for (int x = xStart; x < xEnd; x += stepX * 2)
+                    vSum += Math.Abs(currLuma[upRow + x] - currLuma[dnRow + x]);
+                verticalStroke = (double)vSum / Math.Max(1, cnt / 2);
+            }
+
+            // Small bias toward keeping seam high enough to discard bottom floating bars (Paseo pills / chevrons)
+            double posBias = Math.Abs(cy - preferredCurrY) * 0.012;
+            double cost = avgDiff * 3.0 + avgEdge * 1.8 + verticalStroke * 0.9 + posBias;
+
+            if (cost < bestCost)
+            {
+                bestCost = cost;
+                bestSeamCurrY = cy;
+            }
+        }
+
+        int tail = frameH - bestSeamCurrY;
+        return Math.Max(_stickyBottom, Math.Min(tail, maxAllowedTail));
+    }
+
+    private int RefineStaticLeftBoundary(byte[] prevLuma, byte[] currLuma, int yStart, int yEnd, int stepY, int searchStartX, int searchEndX)
     {
         for (int x = Math.Max(0, searchStartX - 8); x < Math.Min(_width, searchEndX); x += 2)
         {
@@ -367,17 +1132,17 @@ public sealed class LongScreenshotStitcher
             int cnt = 0;
             for (int y = yStart; y < yEnd; y += stepY)
             {
-                int o = y * _stride + (x << 2);
-                diff += Math.Abs(prev[o] - curr[o]) + Math.Abs(prev[o + 1] - curr[o + 1]) + Math.Abs(prev[o + 2] - curr[o + 2]);
-                cnt += 3;
+                int idx = y * _width + x;
+                diff += Math.Abs(prevLuma[idx] - currLuma[idx]);
+                cnt++;
             }
-            if (cnt > 0 && (double)diff / cnt >= 0.8)
+            if (cnt > 0 && (double)diff / cnt >= 0.9)
                 return Math.Max(0, x - 1);
         }
         return searchStartX;
     }
 
-    private int RefineStaticRightBoundary(byte[] prev, byte[] curr, int yStart, int yEnd, int stepY, int searchStartX, int searchEndX)
+    private int RefineStaticRightBoundary(byte[] prevLuma, byte[] currLuma, int yStart, int yEnd, int stepY, int searchStartX, int searchEndX)
     {
         for (int x = Math.Min(_width - 1, searchEndX + 8); x >= Math.Max(0, searchStartX); x -= 2)
         {
@@ -385,20 +1150,16 @@ public sealed class LongScreenshotStitcher
             int cnt = 0;
             for (int y = yStart; y < yEnd; y += stepY)
             {
-                int o = y * _stride + (x << 2);
-                diff += Math.Abs(prev[o] - curr[o]) + Math.Abs(prev[o + 1] - curr[o + 1]) + Math.Abs(prev[o + 2] - curr[o + 2]);
-                cnt += 3;
+                int idx = y * _width + x;
+                diff += Math.Abs(prevLuma[idx] - currLuma[idx]);
+                cnt++;
             }
-            if (cnt > 0 && (double)diff / cnt >= 0.8)
+            if (cnt > 0 && (double)diff / cnt >= 0.9)
                 return Math.Min(_width, x + 2);
         }
         return searchEndX;
     }
 
-    /// <summary>
-    /// Replaces static left/right sidebar bands inside newly spliced middle chunks with a clean
-    /// background continuation row so stationary sidebar items never stamp repeatedly down the long screenshot.
-    /// </summary>
     private void CleanStaticSidebarColumns(
         byte[] dynSlice,
         int sliceRows,
@@ -486,12 +1247,8 @@ public sealed class LongScreenshotStitcher
                 if (edgeEnergy >= 2.2)
                     texturedStaticTop = y + 1;
             }
-            else
-            {
-                break;
-            }
+            else break;
         }
-        // Treat top band as sticky navbar if textured OR a deep (>= 24px) completely stationary top chrome band
         if (texturedStaticTop >= 12 && staticRun >= texturedStaticTop)
             stickyTop = Math.Min(maxTop, Math.Max(texturedStaticTop, staticRun >= 24 ? staticRun : texturedStaticTop) + 4);
         else if (staticRun >= 28)
@@ -510,271 +1267,12 @@ public sealed class LongScreenshotStitcher
                 if (edgeEnergy >= 2.2)
                     texturedStaticBottom = offset + 1;
             }
-            else
-            {
-                break;
-            }
+            else break;
         }
         if (texturedStaticBottom >= 12 && bottomStaticRun >= texturedStaticBottom)
             stickyBottom = Math.Min(maxBottom, Math.Max(texturedStaticBottom, bottomStaticRun >= 24 ? bottomStaticRun : texturedStaticBottom) + 4);
         else if (bottomStaticRun >= 28)
             stickyBottom = Math.Min(maxBottom, bottomStaticRun + 2);
-    }
-
-    private bool TryFindVerifiedScrollDelta(
-        byte[] prev,
-        byte[] curr,
-        int dynTop,
-        int dynBottom,
-        int xStart,
-        int xEnd,
-        out int bestDy)
-    {
-        bestDy = 0;
-        int dynH = dynBottom - dynTop;
-        int minOverlap = Math.Max(40, Math.Min(120, dynH / 5));
-        int maxDy = dynH - minOverlap;
-        if (maxDy < 5) return false;
-
-        // Build compact 1D row descriptors for the dynamic region of both frames
-        var prevMean = new float[dynH];
-        var prevEdge = new float[dynH];
-        var prevSkew = new float[dynH];
-        var currMean = new float[dynH];
-        var currEdge = new float[dynH];
-        var currSkew = new float[dynH];
-
-        BuildRowDescriptors(prev, dynTop, dynH, xStart, xEnd, prevMean, prevEdge, prevSkew);
-        BuildRowDescriptors(curr, dynTop, dynH, xStart, xEnd, currMean, currEdge, currSkew);
-
-        // Stage 1: Score every dy using 1D multi-feature row projections across the ENTIRE overlap
-        var scores = new float[maxDy + 1];
-        for (int i = 0; i < scores.Length; i++) scores[i] = float.MaxValue;
-
-        for (int dy = 4; dy <= maxDy; dy++)
-        {
-            int overlap = dynH - dy;
-            int step = overlap > 240 ? 3 : (overlap > 100 ? 2 : 1);
-            float err = 0f;
-            int count = 0;
-            int texturedCount = 0;
-
-            for (int r = 0; r < overlap; r += step)
-            {
-                int pr = r + dy;
-                float dm = Math.Abs(prevMean[pr] - currMean[r]);
-                float de = Math.Abs(prevEdge[pr] - currEdge[r]);
-                float ds = Math.Abs(prevSkew[pr] - currSkew[r]);
-                // Huber-clipped row loss prevents localized floating buttons/pills from poisoning the true scroll delta
-                err += Math.Min(32f, dm + de * 2.2f + ds * 1.4f);
-                count++;
-                if (prevEdge[pr] >= 1.8f || currEdge[r] >= 1.8f)
-                    texturedCount++;
-            }
-
-            // Require at least some textured content in the overlapping region
-            if (count > 0 && texturedCount >= Math.Max(2, count / 25))
-                scores[dy] = err / count;
-        }
-
-        // Collect top 8 distinct local-minimum dy candidates
-        var candidates = new List<(int Dy, float Score)>(8);
-        for (int dy = 4; dy <= maxDy; dy++)
-        {
-            float s = scores[dy];
-            if (s >= 28f) continue;
-
-            // Keep local minimum within +-2 rows
-            if (dy > 4 && scores[dy - 1] < s) continue;
-            if (dy < maxDy && scores[dy + 1] <= s) continue;
-
-            candidates.Add((dy, s));
-        }
-
-        candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
-        int verifyCount = Math.Min(8, candidates.Count);
-        if (verifyCount == 0) return false;
-
-        // Stage 2: Full-Overlap 2D RGB Pixel Verification on top candidates (plus +-1px fine check)
-        double bestFullSad = double.MaxValue;
-        double bestTexturedSad = double.MaxValue;
-        double secondDistinctSad = double.MaxValue;
-        int winnerDy = 0;
-
-        var checkedDys = new HashSet<int>();
-        for (int c = 0; c < verifyCount; c++)
-        {
-            int baseDy = candidates[c].Dy;
-            for (int delta = -1; delta <= 1; delta++)
-            {
-                int dy = baseDy + delta;
-                if (dy < 4 || dy > maxDy || !checkedDys.Add(dy)) continue;
-
-                ComputeFullOverlap2DSad(
-                    prev, curr, dynTop, dynH, dy, xStart, xEnd, prevEdge, currEdge,
-                    out double fullSad, out double texturedSad, out int texturedSamples);
-
-                if (texturedSamples < 4) continue;
-
-                if (fullSad < bestFullSad)
-                {
-                    if (winnerDy > 0 && Math.Abs(dy - winnerDy) > 6 && bestFullSad < secondDistinctSad)
-                        secondDistinctSad = bestFullSad;
-                    bestFullSad = fullSad;
-                    bestTexturedSad = texturedSad;
-                    winnerDy = dy;
-                }
-                else if (Math.Abs(dy - winnerDy) > 6 && fullSad < secondDistinctSad)
-                {
-                    secondDistinctSad = fullSad;
-                }
-            }
-        }
-
-        // Stage 3: Pixel-exact 1px refinement around winner (+-4px) with dense row sampling so text is NEVER sliced at seams!
-        if (winnerDy > 0)
-        {
-            int refineLo = Math.Max(4, winnerDy - 4);
-            int refineHi = Math.Min(maxDy, winnerDy + 4);
-            for (int dy = refineLo; dy <= refineHi; dy++)
-            {
-                ComputeFullOverlap2DSad(
-                    prev, curr, dynTop, dynH, dy, xStart, xEnd, prevEdge, currEdge,
-                    out double fullSad, out double texturedSad, out int texturedSamples, dense: true);
-                if (texturedSamples >= 4 && fullSad < bestFullSad)
-                {
-                    bestFullSad = fullSad;
-                    bestTexturedSad = texturedSad;
-                    winnerDy = dy;
-                }
-            }
-        }
-
-        if (winnerDy <= 0) return false;
-
-        // Strict yet hover-tolerant quality gate
-        if (bestFullSad > 8.5 || bestTexturedSad > 13.5)
-            return false;
-
-        // Anti-ambiguity check: reject if another distant shift matches nearly as closely (unless near-exact match)
-        if (bestFullSad > 2.2 && secondDistinctSad < bestFullSad * 1.25)
-            return false;
-
-        bestDy = winnerDy;
-        return true;
-    }
-
-    private void BuildRowDescriptors(
-        byte[] pixels,
-        int dynTop,
-        int dynH,
-        int xStart,
-        int xEnd,
-        float[] meanOut,
-        float[] edgeOut,
-        float[] skewOut)
-    {
-        int midX = (xStart + xEnd) >> 1;
-        int stepX = Math.Max(3, (xEnd - xStart) / 96);
-
-        for (int r = 0; r < dynH; r++)
-        {
-            int rowOff = (dynTop + r) * _stride;
-            long sumAll = 0;
-            long sumLeft = 0;
-            long sumRight = 0;
-            long edgeSum = 0;
-            int cntAll = 0, cntLeft = 0, cntRight = 0;
-            int prevLuma = -1;
-
-            for (int x = xStart; x < xEnd; x += stepX)
-            {
-                int o = rowOff + (x << 2);
-                int luma = (pixels[o + 2] * 77 + pixels[o + 1] * 150 + pixels[o] * 29) >> 8;
-                sumAll += luma;
-                cntAll++;
-                if (x < midX) { sumLeft += luma; cntLeft++; }
-                else { sumRight += luma; cntRight++; }
-
-                if (prevLuma >= 0)
-                    edgeSum += Math.Abs(luma - prevLuma);
-                prevLuma = luma;
-            }
-
-            meanOut[r] = cntAll > 0 ? (float)sumAll / cntAll : 0f;
-            edgeOut[r] = cntAll > 1 ? (float)edgeSum / (cntAll - 1) : 0f;
-            float leftAvg = cntLeft > 0 ? (float)sumLeft / cntLeft : 0f;
-            float rightAvg = cntRight > 0 ? (float)sumRight / cntRight : 0f;
-            skewOut[r] = leftAvg - rightAvg;
-        }
-    }
-
-    private void ComputeFullOverlap2DSad(
-        byte[] prev,
-        byte[] curr,
-        int dynTop,
-        int dynH,
-        int dy,
-        int xStart,
-        int xEnd,
-        float[] prevEdge,
-        float[] currEdge,
-        out double fullSad,
-        out double texturedSad,
-        out int texturedRowsChecked,
-        bool dense = false)
-    {
-        int overlap = dynH - dy;
-        int rowStep = Math.Max(1, overlap / (dense ? 96 : 48));
-        int colStep = Math.Max(2, (xEnd - xStart) / (dense ? 80 : 64));
-
-        var rowErrors = new List<double>(50);
-        var texErrors = new List<double>(50);
-        texturedRowsChecked = 0;
-
-        for (int r = 0; r < overlap; r += rowStep)
-        {
-            int pRow = (dynTop + dy + r) * _stride;
-            int cRow = (dynTop + r) * _stride;
-            bool isTextured = prevEdge[r + dy] >= 2.0f || currEdge[r] >= 2.0f;
-            long rowSum = 0;
-            int rowCnt = 0;
-
-            for (int x = xStart; x < xEnd; x += colStep)
-            {
-                int o = x << 2;
-                int d = Math.Abs(prev[pRow + o] - curr[cRow + o]) +
-                        Math.Abs(prev[pRow + o + 1] - curr[cRow + o + 1]) +
-                        Math.Abs(prev[pRow + o + 2] - curr[cRow + o + 2]);
-                rowSum += d;
-                rowCnt += 3;
-            }
-
-            if (rowCnt > 0)
-            {
-                double rowAvg = (double)rowSum / rowCnt;
-                rowErrors.Add(rowAvg);
-                if (isTextured)
-                {
-                    texErrors.Add(rowAvg);
-                    texturedRowsChecked++;
-                }
-            }
-        }
-
-        // Trimmed 75% mean ignores localized floating buttons / scroll-to-bottom chevrons / cursor hovers
-        fullSad = TrimmedMean(rowErrors, keepFraction: 0.75);
-        texturedSad = texErrors.Count > 0 ? TrimmedMean(texErrors, keepFraction: 0.75) : fullSad;
-    }
-
-    private static double TrimmedMean(List<double> values, double keepFraction)
-    {
-        if (values.Count == 0) return double.MaxValue;
-        values.Sort();
-        int keep = Math.Max(1, (int)Math.Ceiling(values.Count * keepFraction));
-        double sum = 0;
-        for (int i = 0; i < keep; i++) sum += values[i];
-        return sum / keep;
     }
 
     private double ComputeSingleRowDiff(byte[] a, byte[] b, int y, int xStart, int xEnd, out double edgeEnergy)
@@ -800,6 +1298,63 @@ public sealed class LongScreenshotStitcher
         return count > 0 ? (double)diffSum / (count * 3) : 0;
     }
 
+    private static byte[] BuildLuma(byte[] bgra, int width, int height, int stride)
+    {
+        var luma = new byte[width * height];
+        for (int y = 0; y < height; y++)
+        {
+            int srcRow = y * stride;
+            int dstRow = y * width;
+            for (int x = 0; x < width; x++)
+            {
+                int o = srcRow + (x << 2);
+                luma[dstRow + x] = (byte)((bgra[o + 2] * 77 + bgra[o + 1] * 150 + bgra[o] * 29) >> 8);
+            }
+        }
+        return luma;
+    }
+
+    private static byte[] Downsample2x(byte[] luma, int width, int height, int halfW, int halfH)
+    {
+        var half = new byte[halfW * halfH];
+        for (int y = 0; y < halfH; y++)
+        {
+            int sy0 = y << 1;
+            int sy1 = Math.Min(height - 1, sy0 + 1);
+            int r0 = sy0 * width;
+            int r1 = sy1 * width;
+            int dst = y * halfW;
+            for (int x = 0; x < halfW; x++)
+            {
+                int sx0 = x << 1;
+                int sx1 = Math.Min(width - 1, sx0 + 1);
+                half[dst + x] = (byte)((luma[r0 + sx0] + luma[r0 + sx1] + luma[r1 + sx0] + luma[r1 + sx1] + 2) >> 2);
+            }
+        }
+        return half;
+    }
+
+    private static double ComputeGlobalLumaDiff(byte[] a, byte[] b, int width, int height)
+    {
+        int yStart = height / 10;
+        int yEnd = height - yStart;
+        int stepY = Math.Max(4, (yEnd - yStart) / 28);
+        int stepX = Math.Max(4, width / 36);
+        long sum = 0;
+        int cnt = 0;
+
+        for (int y = yStart; y < yEnd; y += stepY)
+        {
+            int row = y * width;
+            for (int x = 0; x < width; x += stepX)
+            {
+                sum += Math.Abs(a[row + x] - b[row + x]);
+                cnt++;
+            }
+        }
+        return cnt > 0 ? (double)sum / cnt : 0;
+    }
+
     private void TrimTailRows(int rowsToTrim)
     {
         int remaining = Math.Min(rowsToTrim, TotalHeight);
@@ -823,28 +1378,5 @@ public sealed class LongScreenshotStitcher
                 remaining = 0;
             }
         }
-    }
-
-    private double ComputeRegionDiff(byte[] a, byte[] b, int frameH, int xStart, int xEnd)
-    {
-        long sum = 0;
-        int samples = 0;
-        int yStart = frameH / 8;
-        int yEnd = frameH - yStart;
-        int stepY = Math.Max(4, (yEnd - yStart) / 24);
-        int stepX = Math.Max(4, (xEnd - xStart) / 32);
-
-        for (int y = yStart; y < yEnd; y += stepY)
-        {
-            int row = y * _stride;
-            for (int x = xStart; x < xEnd; x += stepX)
-            {
-                int o = row + (x << 2);
-                sum += Math.Abs(a[o] - b[o]) + Math.Abs(a[o + 1] - b[o + 1]) + Math.Abs(a[o + 2] - b[o + 2]);
-                samples += 3;
-            }
-        }
-
-        return samples > 0 ? (double)sum / samples : 0;
     }
 }

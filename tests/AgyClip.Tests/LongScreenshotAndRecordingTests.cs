@@ -283,6 +283,107 @@ public sealed class LongScreenshotAndRecordingTests : IDisposable
     }
 
     [Fact]
+    public void BuildHierarchyStack_AlwaysIncludesFullMonitorFallbackAtOuterLevel()
+    {
+        var virtualBounds = new System.Drawing.Rectangle(0, 0, 1920, 1080);
+        var monitors = new[] { new System.Drawing.Rectangle(0, 0, 1920, 1080) };
+        var topWin = new Win32WindowElementDetector.TopWindowEntry(
+            IntPtr.Zero,
+            new System.Drawing.Rectangle(100, 80, 1200, 800),
+            new System.Drawing.Rectangle(100, 80, 1200, 800),
+            new[] { new System.Drawing.Rectangle(120, 120, 320, 600) });
+        var uiaExtras = new[] { new System.Drawing.Rectangle(140, 150, 260, 90) };
+
+        // Inside nested UIA control -> innermost UIA -> Win32 child -> TopWindow -> Full Screen
+        var stack = Win32WindowElementDetector.BuildHierarchyStack(topWin, uiaExtras, monitors, virtualBounds, 200, 180);
+        Assert.True(stack.Count >= 4);
+        Assert.Equal(new System.Drawing.Rectangle(140, 150, 260, 90), stack[0]);
+        Assert.Equal(new System.Drawing.Rectangle(0, 0, 1920, 1080), stack[stack.Count - 1]);
+
+        // Even with NO top window (empty desktop), hierarchy still guarantees full-screen fallback
+        var desktopOnly = Win32WindowElementDetector.BuildHierarchyStack(null, null, monitors, virtualBounds, 1850, 950);
+        Assert.Single(desktopOnly);
+        Assert.Equal(new System.Drawing.Rectangle(0, 0, 1920, 1080), desktopOnly[0]);
+    }
+
+    [Fact]
+    public void LongScreenshotStitcher_RejectsDomJumpMismatchFrame_AndRecoversOnCleanScroll()
+    {
+        // Simulates lazy-load DOM jump (e.g., comments suddenly shifting lower half): stitcher MUST reject corrupt frame
+        // instead of producing doubled icons or sliced text, then seamlessly continue when clean scroll arrives.
+        const int w = 360;
+        const int viewH = 320;
+        var doc = CreateSyntheticDocument(w, 900);
+        var stitcher = new LongScreenshotStitcher(w, maxHeight: 5000);
+
+        Assert.True(stitcher.AppendFrame(SliceViewport(doc, w, 0, viewH), viewH).Appended);
+
+        // Corrupt frame: top half scrolled by 60px, bottom half jumped by 180px (split DOM shift!)
+        var corrupt = SliceViewport(doc, w, 60, viewH);
+        var lowerShifted = SliceViewport(doc, w, 180, viewH);
+        int halfBytes = (viewH / 2) * w * 4;
+        Buffer.BlockCopy(lowerShifted, halfBytes, corrupt, halfBytes, corrupt.Length - halfBytes);
+
+        var badResult = stitcher.AppendFrame(corrupt, viewH);
+        Assert.False(badResult.Appended);
+        Assert.Equal(LongStitchStatus.MismatchOrTooFast, badResult.Status);
+        Assert.Equal(viewH, stitcher.TotalHeight);
+
+        // Clean frame scrolled by 110px relative to anchor -> recovers seamlessly!
+        var recovered = stitcher.AppendFrame(SliceViewport(doc, w, 110, viewH), viewH);
+        Assert.True(recovered.Appended);
+        Assert.Equal(110, recovered.AppendedRows);
+        Assert.Equal(viewH + 110, stitcher.TotalHeight);
+    }
+
+    [Fact]
+    public void LongScreenshotStitcher_CropToScrollingColumns_RemovesStaticLeftSidebar()
+    {
+        const int w = 480;
+        const int viewH = 260;
+        var doc = CreateSyntheticDocument(w, 700);
+        var staticOverlay = CreateSyntheticDocument(w, viewH);
+
+        byte[] ComposeWithLeftSidebar(int scrollY)
+        {
+            var frame = SliceViewport(doc, w, scrollY, viewH);
+            int stride = w * 4;
+            int leftW = 128 * 4;
+            for (int y = 0; y < viewH; y++)
+                Buffer.BlockCopy(staticOverlay, y * stride, frame, y * stride, leftW);
+            return frame;
+        }
+
+        var stitcher = new LongScreenshotStitcher(w, maxHeight: 5000);
+        Assert.True(stitcher.AppendFrame(ComposeWithLeftSidebar(0), viewH).Appended);
+        Assert.True(stitcher.AppendFrame(ComposeWithLeftSidebar(92), viewH).Appended);
+        Assert.True(stitcher.DetectedStaticLeftEnd >= 110);
+
+        var cropped = stitcher.BuildFinalBgra(cropToScrollingColumns: true);
+        Assert.True(cropped.Width < w - 90, $"Expected static left sidebar cropped, got width {cropped.Width}");
+        Assert.Equal(viewH + 92, cropped.Height);
+    }
+
+    [Fact]
+    public void RapidOcrProcessService_ParsesJsonPayloadWithPercentDigitsAndComplexHanzi()
+    {
+        const string sampleJson =
+            "{\"code\":100,\"data\":[" +
+            "{\"box\":[[10,20],[250,20],[250,44],[10,44]],\"score\":0.994,\"text\":\"\\u900f\\u660e\\u5ea6 5%-100% \\u56ca\\u62ec\\u5168\\u90e8\"}" +
+            "]}";
+
+        var lines = RapidOcrProcessService.ParseRapidOcrJsonToLines(sampleJson, offsetX: 0, offsetY: 0, upscale: 1.0, scaleX: 1.0, scaleY: 1.0);
+        Assert.Single(lines);
+        Assert.Equal("透明度 5%-100% 囊括全部", lines[0].Text);
+        Assert.Contains(lines[0].Words, w => w.Text == "5%-100%");
+        Assert.Contains(lines[0].Words, w => w.Text == "囊");
+
+        // Verify word bounds are strictly monotonic left-to-right inside line rect
+        for (int i = 1; i < lines[0].Words.Count; i++)
+            Assert.True(lines[0].Words[i].Bounds.X >= lines[0].Words[i - 1].Bounds.X);
+    }
+
+    [Fact]
     public void ScreenRecordingCacheManager_PurgesPreviousRecordingOnNextStart()
     {
         var firstPath = ScreenRecordingCacheManager.PrepareFreshRecordingPath(_tempDir);

@@ -48,7 +48,17 @@
                        FontSize="11"
                        TextWrapping="Wrap"
                        MaxWidth="172"
-                       Margin="0,0,0,8" />
+                       Margin="0,0,0,6" />
+
+            <CheckBox x:Name="CropScrollOnlyCheck"
+                      Content="{DynamicResource Str_LongShotCropScrollOnly}"
+                      Foreground="#D2D2DA"
+                      FontSize="11"
+                      Margin="0,0,0,8"
+                      Cursor="Hand"
+                      IsChecked="False"
+                      Checked="CropScrollOnlyCheck_Changed"
+                      Unchecked="CropScrollOnlyCheck_Changed" />
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                 <ToggleButton x:Name="AutoScrollToggle"

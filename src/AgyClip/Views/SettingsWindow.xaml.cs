@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Navigation;
 using AgyClip.Infrastructure;
 using AgyClip.Models;
+using AgyClip.Native;
 using AgyClip.Services;
 using AgyClip.Views.Controllers;
 
@@ -27,6 +28,7 @@ public partial class SettingsWindow : Window
     private readonly AppUpdateService _updateService = new();
     private UpdateManifestInfo? _availableUpdate;
     private CancellationTokenSource? _updateCts;
+    private CancellationTokenSource? _ocrInstallCts;
     private bool _isLoadingUi;
     private bool _saved;
 
@@ -118,6 +120,7 @@ public partial class SettingsWindow : Window
 
             RefreshDbStats();
             RefreshShotCacheStats();
+            RefreshOcrEngineUi();
             RefreshGripPetList(settings.GripPetId);
             RefreshLocalizedHeaders();
         }
@@ -267,6 +270,9 @@ public partial class SettingsWindow : Window
         _updateCts?.Cancel();
         _updateCts?.Dispose();
         _updateCts = null;
+        _ocrInstallCts?.Cancel();
+        _ocrInstallCts?.Dispose();
+        _ocrInstallCts = null;
 
         if (!_saved)
         {
@@ -643,6 +649,62 @@ public partial class SettingsWindow : Window
     private void CancelUpdate_Click(object sender, RoutedEventArgs e)
     {
         _updateCts?.Cancel();
+    }
+
+    private void RefreshOcrEngineUi(string? overrideMessage = null)
+    {
+        var info = OcrEngineManager.InspectInstallation();
+        if (info.IsInstalled)
+        {
+            double mb = Math.Round(info.InstalledBytes / (1024.0 * 1024.0), 1);
+            OcrEngineStatusText.Text = overrideMessage ?? AppLocalization.F("Str_OcrEngineStatusInstalledFmt", info.ModelLabel, mb);
+            InstallOcrEngineBtn.Visibility = Visibility.Collapsed;
+            UninstallOcrEngineBtn.Visibility = Visibility.Visible;
+            UninstallOcrEngineBtn.IsEnabled = true;
+        }
+        else
+        {
+            OcrEngineStatusText.Text = overrideMessage ?? AppLocalization.T("Str_OcrEngineStatusBuiltin");
+            InstallOcrEngineBtn.Visibility = Visibility.Visible;
+            InstallOcrEngineBtn.IsEnabled = true;
+            InstallOcrEngineBtn.Content = AppLocalization.T("Str_OcrEngineBtnInstall");
+            UninstallOcrEngineBtn.Visibility = Visibility.Collapsed;
+        }
+        OcrEngineProgressBar.Visibility = Visibility.Collapsed;
+    }
+
+    private async void InstallOcrEngine_Click(object sender, RoutedEventArgs e)
+    {
+        _ocrInstallCts?.Cancel();
+        _ocrInstallCts?.Dispose();
+        _ocrInstallCts = new CancellationTokenSource();
+        var ct = _ocrInstallCts.Token;
+
+        InstallOcrEngineBtn.IsEnabled = false;
+        OcrEngineProgressBar.Value = 0;
+        OcrEngineProgressBar.Visibility = Visibility.Visible;
+
+        var progress = new Progress<double>(ratio =>
+        {
+            if (!IsLoaded) return;
+            int pct = (int)Math.Round(Math.Max(0, Math.Min(1.0, ratio)) * 100);
+            OcrEngineProgressBar.Value = pct;
+            InstallOcrEngineBtn.Content = AppLocalization.F("Str_OcrEngineBtnDownloadingFmt", pct);
+        });
+
+        var (ok, err, _) = await OcrEngineManager.DownloadAndInstallAsync(progress, ct);
+        if (!IsLoaded) return;
+
+        if (ok)
+            RefreshOcrEngineUi(AppLocalization.T("Str_OcrEngineInstallSuccess"));
+        else
+            RefreshOcrEngineUi(AppLocalization.F("Str_OcrEngineInstallFailedFmt", err ?? "Error"));
+    }
+
+    private void UninstallOcrEngine_Click(object sender, RoutedEventArgs e)
+    {
+        OcrEngineManager.Uninstall(RapidOcrProcessService.Shutdown);
+        RefreshOcrEngineUi(AppLocalization.T("Str_OcrEngineUninstalled"));
     }
 
     public sealed class AppMappingRow

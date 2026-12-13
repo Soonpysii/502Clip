@@ -27,6 +27,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private readonly Win32ScreenCapture.CapturedDesktop _desktop;
     private readonly Rectangle _virtualBoundsPx;
+    private readonly Win32WindowElementDetector.WindowSnapSession? _snapSession;
     private readonly IReadOnlyList<Win32WindowElementDetector.SnapTarget> _snapTargets;
     private readonly WriteableBitmap _magnifierBitmap;
     private readonly byte[] _magnifierBuffer = new byte[MagnifierGridSize * MagnifierGridSize * 4];
@@ -48,6 +49,13 @@ public partial class ScreenshotOverlayWindow : Window
     private SelectionBounds _selection;
     private SelectionBounds? _hoveredSnapBounds;
     private SelectionBounds? _pendingSnapBounds;
+    private IReadOnlyList<Rectangle> _currentSnapHierarchy = Array.Empty<Rectangle>();
+    private int _snapHierarchyIndex;
+    private bool _snapHierarchyUserPinned;
+    private (int CellX, int CellY) _lastSnapCell = (int.MinValue, int.MinValue);
+    private int _snapProbeGeneration;
+    private double _lastSnapScaleX = 1.0;
+    private double _lastSnapScaleY = 1.0;
     private string _lastSampledHex = "#000000";
     private bool _hasSelection;
     private int _commitGeneration;
@@ -74,12 +82,13 @@ public partial class ScreenshotOverlayWindow : Window
         Func<Rectangle, double, double, Task<OcrRecognitionResult>>? onOcrRequestedAsync = null,
         Action<string>? onOcrCopyText = null,
         Action<string>? onOcrSaveTextToLibrary = null,
-        IReadOnlyList<Win32WindowElementDetector.SnapTarget>? snapTargets = null)
+        Win32WindowElementDetector.WindowSnapSession? snapSession = null)
     {
         InitializeComponent();
         _desktop = desktop;
         _virtualBoundsPx = desktop.VirtualBoundsPx;
-        _snapTargets = snapTargets ?? Array.Empty<Win32WindowElementDetector.SnapTarget>();
+        _snapSession = snapSession;
+        _snapTargets = snapSession?.FlatTargets ?? Array.Empty<Win32WindowElementDetector.SnapTarget>();
         _magnifierBitmap = new WriteableBitmap(MagnifierGridSize, MagnifierGridSize, 96, 96, PixelFormats.Bgr32, null);
         MagnifierImage.Source = _magnifierBitmap;
         _onSelectionCommittedAsync = onSelectionCommittedAsync;
@@ -130,6 +139,7 @@ public partial class ScreenshotOverlayWindow : Window
         ContentRendered += OnContentRendered;
         PreviewKeyDown += OnPreviewKeyDown;
         PreviewKeyUp += OnPreviewKeyUp;
+        PreviewMouseWheel += OnPreviewMouseWheel;
         Closed += OnClosed;
     }
 
@@ -333,6 +343,35 @@ public partial class ScreenshotOverlayWindow : Window
                 CursorInfoText.Text = "✓ " + _lastSampledHex;
             e.Handled = true;
         }
+        else if (e.Key == Key.Tab && !_hasSelection && _dragMode == SelectionDragMode.None && _currentSnapHierarchy.Count > 1)
+        {
+            int dir = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift ? -1 : 1;
+            StepSnapHierarchy(dir);
+            e.Handled = true;
+        }
+    }
+
+    private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_ocrController.IsActive || _hasSelection || _dragMode != SelectionDragMode.None)
+            return;
+        if (_currentSnapHierarchy.Count <= 1)
+            return;
+
+        // Scroll up -> expand outward toward window / full screen; scroll down -> drill inward to tighter control
+        StepSnapHierarchy(e.Delta > 0 ? 1 : -1);
+        e.Handled = true;
+    }
+
+    private void StepSnapHierarchy(int delta)
+    {
+        if (_currentSnapHierarchy.Count == 0) return;
+        int count = _currentSnapHierarchy.Count;
+        int next = (_snapHierarchyIndex + delta) % count;
+        if (next < 0) next += count;
+        _snapHierarchyIndex = next;
+        _snapHierarchyUserPinned = true;
+        ApplySnapRectVisual(_currentSnapHierarchy[_snapHierarchyIndex], _lastSnapScaleX, _lastSnapScaleY);
     }
 
     private void OnPreviewKeyUp(object sender, System.Windows.Input.KeyEventArgs e)
@@ -898,20 +937,90 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void UpdateAutoSnapHover(int px, int py, double scaleX, double scaleY)
     {
-        var hitPx = Win32WindowElementDetector.FindBestTargetAt(_snapTargets, px, py);
-        if (!hitPx.HasValue)
+        _lastSnapScaleX = scaleX;
+        _lastSnapScaleY = scaleY;
+
+        if (_snapSession is null)
         {
-            if (_hoveredSnapBounds.HasValue)
+            var hitPx = Win32WindowElementDetector.FindBestTargetAt(_snapTargets, px, py);
+            if (!hitPx.HasValue)
             {
-                _hoveredSnapBounds = null;
-                ResetDimFullScreen(ActualWidth, ActualHeight);
-                SelectionBorder.Visibility = Visibility.Collapsed;
-                SizeBadge.Visibility = Visibility.Collapsed;
+                ClearHoverSnapVisual();
+                return;
             }
+            ApplySnapRectVisual(hitPx.Value, scaleX, scaleY);
             return;
         }
 
-        var r = hitPx.Value;
+        var cell = (px >> 3, py >> 3);
+        bool cellChanged = cell != _lastSnapCell;
+        if (cellChanged)
+        {
+            _lastSnapCell = cell;
+            _snapHierarchyUserPinned = false;
+            _snapHierarchyIndex = 0;
+
+            var immediate = _snapSession.GetImmediateHierarchyAt(px, py);
+            _currentSnapHierarchy = immediate;
+            if (immediate.Count > 0)
+                ApplySnapRectVisual(immediate[0], scaleX, scaleY);
+            else
+                ClearHoverSnapVisual();
+
+            int gen = ++_snapProbeGeneration;
+            _ = ProbeUiaSnapAsync(px, py, scaleX, scaleY, gen);
+        }
+    }
+
+    private async Task ProbeUiaSnapAsync(int px, int py, double scaleX, double scaleY, int generation)
+    {
+        if (_snapSession is null) return;
+        await Task.Delay(24);
+        if (generation != _snapProbeGeneration || !IsLoaded || _hasSelection || _dragMode != SelectionDragMode.None)
+            return;
+
+        IReadOnlyList<Rectangle> enriched;
+        try
+        {
+            enriched = await Task.Run(() => _snapSession.ProbeAndGetHierarchyAt(px, py));
+        }
+        catch
+        {
+            return;
+        }
+
+        if (generation != _snapProbeGeneration || !IsLoaded || _hasSelection || _dragMode != SelectionDragMode.None)
+            return;
+
+        if (enriched.Count == 0)
+            return;
+
+        _currentSnapHierarchy = enriched;
+        if (!_snapHierarchyUserPinned)
+        {
+            _snapHierarchyIndex = 0;
+            ApplySnapRectVisual(enriched[0], scaleX, scaleY);
+        }
+        else if (_snapHierarchyIndex >= enriched.Count)
+        {
+            _snapHierarchyIndex = enriched.Count - 1;
+            ApplySnapRectVisual(enriched[_snapHierarchyIndex], scaleX, scaleY);
+        }
+    }
+
+    private void ClearHoverSnapVisual()
+    {
+        if (_hoveredSnapBounds.HasValue)
+        {
+            _hoveredSnapBounds = null;
+            ResetDimFullScreen(ActualWidth, ActualHeight);
+            SelectionBorder.Visibility = Visibility.Collapsed;
+            SizeBadge.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ApplySnapRectVisual(Rectangle r, double scaleX, double scaleY)
+    {
         var dipBounds = new SelectionBounds(
             r.X / scaleX,
             r.Y / scaleY,
@@ -940,7 +1049,10 @@ public partial class ScreenshotOverlayWindow : Window
         SelectionBorder.Height = Math.Max(4, bBottom - bTop);
         SetHandlesVisibility(Visibility.Collapsed);
 
-        SizeBadgeText.Text = $"{r.Width} × {r.Height}";
+        bool isFullMonitor = _snapSession?.IsFullMonitorRect(r) == true;
+        SizeBadgeText.Text = isFullMonitor
+            ? $"{r.Width} × {r.Height} · {AppLocalization.T("Str_ShotFullScreenTag")}"
+            : $"{r.Width} × {r.Height}";
         SizeBadge.Visibility = Visibility.Visible;
         double badgeTop = dipBounds.Y >= 32 ? dipBounds.Y - 30 : dipBounds.Y + 6;
         double badgeLeft = Net48Compat.Clamp(dipBounds.X, 4, Math.Max(4, ActualWidth - 180));

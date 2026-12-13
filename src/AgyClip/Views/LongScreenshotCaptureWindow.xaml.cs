@@ -43,7 +43,9 @@ public partial class LongScreenshotCaptureWindow : Window
     private Thread? _captureThread;
     private volatile bool _stopRequested;
     private volatile bool _autoScrollActive;
+    private volatile bool _cropScrollOnly;
     private int _stagnantAutoTicks;
+    private int _consecutiveMismatchTicks;
     private bool _finished;
 
     public bool CompletedSuccessfully { get; private set; }
@@ -101,52 +103,97 @@ public partial class LongScreenshotCaptureWindow : Window
         {
             capturer = new Win32ScreenCapture.RegionCapturer(_screenRectPx, bottomUp: false);
             var frameBuf = new byte[capturer.BufferLength];
+            var prevRawBuf = new byte[capturer.BufferLength];
+            bool hasPrevRaw = false;
+            int motionDeferCount = 0;
 
             while (!_stopRequested)
             {
                 if (capturer.CaptureFrame(frameBuf, drawCursor: false))
                 {
-                    LongStitchStepResult step;
-                    System.Windows.Media.Imaging.BitmapSource? preview = null;
-                    lock (_stitchLock)
+                    // Lightweight motion-settle gate: avoid feeding mid-animation / mid-lazy-load blur frames
+                    // if the screen is still actively morphing (defer at most 2 ticks = ~110ms)
+                    bool shouldFeed = true;
+                    if (hasPrevRaw && _stitcher.FrameCount > 0)
                     {
-                        step = _stitcher.AppendFrame(frameBuf, capturer.Height);
-                        if (step.Appended)
-                            preview = _stitcher.BuildLivePreviewBitmap(maxPreviewHeightPx: 900);
+                        double rawStepDiff = ComputeFastFrameDiff(prevRawBuf, frameBuf, capturer.Width, capturer.Height, capturer.Stride);
+                        if (rawStepDiff >= 2.2 && motionDeferCount < 2)
+                        {
+                            motionDeferCount++;
+                            shouldFeed = false;
+                        }
+                        else
+                        {
+                            motionDeferCount = 0;
+                        }
                     }
 
-                    if (step.Appended)
+                    Buffer.BlockCopy(frameBuf, 0, prevRawBuf, 0, frameBuf.Length);
+                    hasPrevRaw = true;
+
+                    if (shouldFeed)
                     {
-                        Interlocked.Exchange(ref _stagnantAutoTicks, 0);
-                        Dispatcher.BeginInvoke(() =>
+                        LongStitchStepResult step;
+                        System.Windows.Media.Imaging.BitmapSource? preview = null;
+                        lock (_stitchLock)
                         {
-                            if (_finished) return;
-                            if (preview is not null) LivePreviewImage.Source = preview;
-                            StatsText.Text = $"{_screenRectPx.Width} × {step.TotalHeight} px";
-                            if (step.ReachedMaxHeight)
-                            {
-                                _autoScrollActive = false;
-                                AutoScrollToggle.IsChecked = false;
-                                _autoScrollTimer.Stop();
-                                HintText.Text = AppLocalization.T("Str_LongShotMaxReached");
-                            }
-                        });
-                    }
-                    else if (_autoScrollActive)
-                    {
-                        if (Interlocked.Increment(ref _stagnantAutoTicks) >= 12)
+                            step = _stitcher.AppendFrame(frameBuf, capturer.Height);
+                            if (step.Appended)
+                                preview = _stitcher.BuildLivePreviewBitmap(maxPreviewHeightPx: 900);
+                        }
+
+                        if (step.Appended)
                         {
-                            _autoScrollActive = false;
+                            Interlocked.Exchange(ref _stagnantAutoTicks, 0);
+                            Interlocked.Exchange(ref _consecutiveMismatchTicks, 0);
                             Dispatcher.BeginInvoke(() =>
                             {
-                                AutoScrollToggle.IsChecked = false;
-                                _autoScrollTimer.Stop();
+                                if (_finished) return;
+                                if (preview is not null) LivePreviewImage.Source = preview;
+                                StatsText.Text = $"{_screenRectPx.Width} × {step.TotalHeight} px";
+                                if (step.ReachedMaxHeight)
+                                {
+                                    _autoScrollActive = false;
+                                    AutoScrollToggle.IsChecked = false;
+                                    _autoScrollTimer.Stop();
+                                    HintText.Foreground = new SolidColorBrush(MediaColor.FromRgb(255, 165, 90));
+                                    HintText.Text = AppLocalization.T("Str_LongShotMaxReached");
+                                }
+                                else
+                                {
+                                    HintText.Foreground = new SolidColorBrush(MediaColor.FromRgb(184, 184, 192));
+                                    HintText.Text = AppLocalization.T("Str_LongShotHint");
+                                }
                             });
+                        }
+                        else if (step.Status == LongStitchStatus.MismatchOrTooFast)
+                        {
+                            if (Interlocked.Increment(ref _consecutiveMismatchTicks) >= 3)
+                            {
+                                Dispatcher.BeginInvoke(() =>
+                                {
+                                    if (_finished) return;
+                                    HintText.Foreground = new SolidColorBrush(MediaColor.FromRgb(255, 145, 70));
+                                    HintText.Text = AppLocalization.T("Str_LongShotTooFastHint");
+                                });
+                            }
+                        }
+                        else if (_autoScrollActive)
+                        {
+                            if (Interlocked.Increment(ref _stagnantAutoTicks) >= 16)
+                            {
+                                _autoScrollActive = false;
+                                Dispatcher.BeginInvoke(() =>
+                                {
+                                    AutoScrollToggle.IsChecked = false;
+                                    _autoScrollTimer.Stop();
+                                });
+                            }
                         }
                     }
                 }
 
-                Thread.Sleep(80);
+                Thread.Sleep(55);
             }
         }
         catch (Exception ex)
@@ -210,6 +257,30 @@ public partial class LongScreenshotCaptureWindow : Window
         }
     }
 
+    private void CropScrollOnlyCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        _cropScrollOnly = CropScrollOnlyCheck.IsChecked == true;
+    }
+
+    private static double ComputeFastFrameDiff(byte[] a, byte[] b, int width, int height, int stride)
+    {
+        int stepY = Math.Max(4, height / 20);
+        int stepX = Math.Max(4, width / 24);
+        long sum = 0;
+        int cnt = 0;
+        for (int y = height / 10; y < height - height / 10; y += stepY)
+        {
+            int row = y * stride;
+            for (int x = width / 10; x < width - width / 10; x += stepX)
+            {
+                int o = row + (x << 2);
+                sum += Math.Abs(a[o] - b[o]) + Math.Abs(a[o + 1] - b[o + 1]) + Math.Abs(a[o + 2] - b[o + 2]);
+                cnt += 3;
+            }
+        }
+        return cnt > 0 ? (double)sum / cnt : 0;
+    }
+
     private void Finish_Click(object sender, RoutedEventArgs e) => FinishAndClose(save: true);
     private void Cancel_Click(object sender, RoutedEventArgs e) => FinishAndClose(save: false);
 
@@ -244,7 +315,7 @@ public partial class LongScreenshotCaptureWindow : Window
             {
                 if (_stitcher.TotalHeight > 0)
                 {
-                    var final = _stitcher.BuildFinalBgra();
+                    var final = _stitcher.BuildFinalBgra(cropToScrollingColumns: _cropScrollOnly);
                     FinalBgraPixels = final.BgraPixels;
                     FinalWidth = final.Width;
                     FinalHeight = final.Height;

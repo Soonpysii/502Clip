@@ -173,7 +173,48 @@
                         <TextBlock Text="{DynamicResource Str_HotkeySummary}"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    FontSize="11.5"
-                                   Margin="130,0,0,0" />
+                                   Margin="130,0,0,14" />
+
+                        <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,14" />
+
+                        <TextBlock Text="{DynamicResource Str_SectionOcrEngine}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,8" Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                        <Border Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
+                            <StackPanel>
+                                <TextBlock x:Name="OcrEngineStatusText"
+                                           TextWrapping="Wrap"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Margin="0,0,0,8" />
+                                <ProgressBar x:Name="OcrEngineProgressBar"
+                                             Height="5"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Margin="0,0,0,8"
+                                             Visibility="Collapsed"
+                                             Foreground="{DynamicResource BrandOrangeBrush}"
+                                             Background="{DynamicResource BgSecondaryBrush}"
+                                             BorderThickness="0" />
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="InstallOcrEngineBtn"
+                                            Content="{DynamicResource Str_OcrEngineBtnInstall}"
+                                            Style="{StaticResource PrimaryButtonStyle}"
+                                            Height="30"
+                                            Padding="12,0"
+                                            FontSize="12"
+                                            Click="InstallOcrEngine_Click" />
+                                    <Button x:Name="UninstallOcrEngineBtn"
+                                            Content="{DynamicResource Str_OcrEngineBtnUninstall}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Height="30"
+                                            Padding="12,0"
+                                            FontSize="12"
+                                            Margin="8,0,0,0"
+                                            Visibility="Collapsed"
+                                            Click="UninstallOcrEngine_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

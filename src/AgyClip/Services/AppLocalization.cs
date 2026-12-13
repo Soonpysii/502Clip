@@ -151,6 +151,7 @@ public static class AppLocalization
         ["Str_ShotToolFrame"] = ("图片边框", "Image Frame"),
         ["Str_ShotToolOcr"] = ("文字识别", "OCR Text"),
         ["Str_ShotToolUndo"] = ("撤销  Ctrl+Z", "Undo  Ctrl+Z"),
+        ["Str_ShotFullScreenTag"] = ("整屏", "Full Screen"),
         ["Str_ShotTextHint"] = ("输入文字，Enter 确认", "Type text, Enter to commit"),
         ["Str_ShotFrameNone"] = ("无边框", "None"),
         ["Str_ShotFrameMinimal"] = ("细边", "Border"),
@@ -420,6 +421,8 @@ public static class AppLocalization
         ["Str_LongShotAutoScroll"] = ("自动滚屏", "Auto-Scroll"),
         ["Str_LongShotFinish"] = ("完成", "Done"),
         ["Str_LongShotMaxReached"] = ("已达最大高度，请点击完成", "Max height reached, click Done"),
+        ["Str_LongShotTooFastHint"] = ("滚动过快或画面跳变，请放慢或略微回滚", "Scroll too fast or layout jumped — slow down or scroll up slightly"),
+        ["Str_LongShotCropScrollOnly"] = ("仅保留滚动区", "Scroll area only"),
 
         // Region Screen Recording (#8)
         ["Str_ShotToolRecord"] = ("屏幕录制", "Screen Recording"),
@@ -457,7 +460,18 @@ public static class AppLocalization
         ["Str_EditorScopeAppPinned"] = ("置顶到「{0}」", "Pin to {0}"),
         ["Str_EditorScopeGlobal"] = ("全局通用", "Global"),
         ["Str_EditorScopeApp"] = ("当前软件", "Current App"),
-        ["Str_EditorEmptyContent"] = ("内容不能为空。", "Content cannot be empty.")
+        ["Str_EditorEmptyContent"] = ("内容不能为空。", "Content cannot be empty."),
+
+        // High-Accuracy Offline OCR Engine (RapidOCR PP-OCRv4)
+        ["Str_SectionOcrEngine"] = ("离线文字识别 (OCR)", "Offline OCR Engine"),
+        ["Str_OcrEngineStatusInstalledFmt"] = ("当前引擎：{0}（离线高精度 · {1} MB）", "Active: {0} (High-Accuracy Offline · {1} MB)"),
+        ["Str_OcrEngineStatusBuiltin"] = ("当前引擎：Windows 系统内置 OCR（安装 RapidOCR PP-OCRv4 可显著提升复杂汉字、数字与 % 识别率）", "Active: Windows Built-in OCR (Install RapidOCR PP-OCRv4 for higher CJK, digit & % accuracy)"),
+        ["Str_OcrEngineBtnInstall"] = ("下载高精度引擎 (~20 MB)", "Download PP-OCRv4 (~20 MB)"),
+        ["Str_OcrEngineBtnDownloadingFmt"] = ("下载中 {0}%…", "Downloading {0}%…"),
+        ["Str_OcrEngineBtnUninstall"] = ("卸载离线引擎", "Uninstall"),
+        ["Str_OcrEngineInstallSuccess"] = ("高精度离线 OCR 引擎已就绪", "High-accuracy offline OCR engine ready"),
+        ["Str_OcrEngineInstallFailedFmt"] = ("下载失败：{0}", "Download failed: {0}"),
+        ["Str_OcrEngineUninstalled"] = ("已卸载离线引擎，已切换回系统 OCR", "Uninstalled offline engine, switched to Windows OCR")
     };
 
     public static IReadOnlyCollection<string> AllKeys => Entries.Keys;

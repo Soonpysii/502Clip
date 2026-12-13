@@ -90,7 +90,7 @@ public sealed class ScreenshotController
             }
 
             using var desktop = Win32ScreenCapture.CaptureVirtualDesktop();
-            var snapTargets = Win32WindowElementDetector.CaptureVisibleTargets(desktop.VirtualBoundsPx, hostHwnd);
+            var snapSession = Win32WindowElementDetector.CaptureSessionSnapshot(desktop.VirtualBoundsPx, hostHwnd);
             Task<Win32ScreenCapture.CroppedImageData>? latestCropTask = null;
             Rectangle latestRegionPx = Rectangle.Empty;
             int latestAnnotationCount = -1;
@@ -156,7 +156,7 @@ public sealed class ScreenshotController
                 RecognizeRegionAsync,
                 CopyOcrText,
                 SaveOcrTextToLibrary,
-                snapTargets);
+                snapSession);
             overlay.ShowDialog();
 
             if (overlay.ChosenAction == ScreenshotAction.Cancel ||

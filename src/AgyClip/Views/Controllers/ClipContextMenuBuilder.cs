@@ -152,6 +152,7 @@ public static class ClipContextMenuBuilder
         Action<string?> onToggleAppIcon,
         Action onToggleKeepAwake,
         Action onManagePets,
+        Action onOpenSettings,
         Action<bool> onOpenStateChanged)
     {
         catalog.ReloadCustomPets();
@@ -221,6 +222,10 @@ public static class ClipContextMenuBuilder
         var manage = new MenuItem { Header = AppLocalization.T("Str_PetMenuManage") };
         manage.Click += (_, _) => onManagePets();
         menu.Items.Add(manage);
+
+        var settings = new MenuItem { Header = AppLocalization.T("Str_TraySettings") };
+        settings.Click += (_, _) => onOpenSettings();
+        menu.Items.Add(settings);
 
         return menu;
     }

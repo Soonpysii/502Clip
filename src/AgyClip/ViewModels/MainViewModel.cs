@@ -288,9 +288,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 _isCompactAutoHidePetEnabled = value;
                 _settingsStore.Update(s => s.CompactStripAutoHideAsPet = value);
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(CompactAutoHidePetIcon));
             }
         }
     }
+
+    public string CompactAutoHidePetIcon => _isCompactAutoHidePetEnabled ? "◧" : "■";
 
     public void SyncCompactAutoHideFromSettings(bool enabled)
     {
@@ -298,6 +301,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             _isCompactAutoHidePetEnabled = enabled;
             OnPropertyChanged(nameof(IsCompactAutoHidePetEnabled));
+            OnPropertyChanged(nameof(CompactAutoHidePetIcon));
         }
     }
 

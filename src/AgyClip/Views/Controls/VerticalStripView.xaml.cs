@@ -1,7 +1,9 @@
+using System.Collections.Specialized;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 using AgyClip.Models;
 using AgyClip.ViewModels;
 using AgyClip.Views.Controllers;
@@ -26,12 +28,71 @@ public partial class VerticalStripView : UserControl
     public event EventHandler? ResizeCompleted;
 
     private readonly ClipItemReorderHelper _reorderHelper;
+    private INotifyCollectionChanged? _subscribedItems;
 
     public VerticalStripView()
     {
         InitializeComponent();
         _reorderHelper = new ClipItemReorderHelper(ClipItemsControl, isHorizontal: false, ids => ItemsReordered?.Invoke(this, ids));
-        Loaded += (_, _) => UpdateScrollChrome();
+        Loaded += (_, _) => ScheduleEnsureItemsRendered();
+        IsVisibleChanged += (_, e) => { if (e.NewValue is true) ScheduleEnsureItemsRendered(); };
+        DataContextChanged += OnDataContextChanged;
+        Unloaded += (_, _) => DetachItemsSubscription();
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        DetachItemsSubscription();
+        if (e.NewValue is MainViewModel vm)
+        {
+            _subscribedItems = vm.Items;
+            _subscribedItems.CollectionChanged += OnItemsCollectionChanged;
+        }
+        ScheduleEnsureItemsRendered();
+    }
+
+    private void DetachItemsSubscription()
+    {
+        if (_subscribedItems is not null)
+        {
+            _subscribedItems.CollectionChanged -= OnItemsCollectionChanged;
+            _subscribedItems = null;
+        }
+    }
+
+    private void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+            ChipsScrollViewer.ScrollToTop();
+        if (IsVisible)
+            ScheduleEnsureItemsRendered();
+    }
+
+    private void ScheduleEnsureItemsRendered()
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(EnsureItemsRendered));
+    }
+
+    private void EnsureItemsRendered()
+    {
+        if (!IsVisible) return;
+
+        if (ChipsScrollViewer.VerticalOffset > ChipsScrollViewer.ScrollableHeight)
+            ChipsScrollViewer.ScrollToVerticalOffset(Math.Max(0, ChipsScrollViewer.ScrollableHeight));
+
+        if (ClipItemsControl.Items.Count > 0)
+        {
+            var first = ClipItemsControl.ItemContainerGenerator.ContainerFromIndex(0) as FrameworkElement;
+            if (first is null || first.ActualHeight <= 0 || first.ActualWidth <= 0)
+            {
+                ClipItemsControl.Items.Refresh();
+                ClipItemsControl.InvalidateMeasure();
+                ChipsScrollViewer.InvalidateMeasure();
+                UpdateLayout();
+            }
+        }
+
+        UpdateScrollChrome();
     }
 
     private void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => DragSurfaceMouseDown?.Invoke(this, e);

@@ -71,7 +71,7 @@
                               IsChecked="{Binding IsCompactAutoHidePetEnabled, Mode=TwoWay}"
                               Style="{StaticResource CompactTogglePillStyle}"
                               ToolTip="{DynamicResource Str_OptCompactStripAutoHidePet}">
-                    <TextBlock Text="◧" FontSize="11" Margin="0,-1,0,0"
+                    <TextBlock Text="{Binding CompactAutoHidePetIcon}" FontSize="11" Margin="0,-1,0,0"
                                Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
                 </ToggleButton>
             </StackPanel>
@@ -116,7 +116,12 @@
                               VerticalScrollBarVisibility="Hidden"
                               HorizontalScrollBarVisibility="Disabled"
                               ScrollChanged="ChipsScrollViewer_ScrollChanged">
-                    <ItemsControl x:Name="ClipItemsControl" ItemsSource="{Binding Items}" HorizontalAlignment="Center">
+                    <ItemsControl x:Name="ClipItemsControl" ItemsSource="{Binding Items}" HorizontalAlignment="Stretch">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Vertical" HorizontalAlignment="Center" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:ClipItemViewModel}">
                                 <Border x:Name="VChip"

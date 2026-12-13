@@ -101,8 +101,8 @@ Tired of picking save directories, inventing filenames, and cleaning up screensh
 
 Grab the latest build from [**502clip.com**](https://502clip.com/en/) or [**GitHub Releases**](https://github.com/Soonpysii/502Clip/releases/latest):
 
-- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-2.1.1.exe`
-- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-2.1.1-win-x64.zip`
+- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-2.1.2.exe`
+- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-2.1.2-win-x64.zip`
 
 ### Keyboard Shortcuts
 

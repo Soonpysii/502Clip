@@ -233,11 +233,11 @@ public partial class MainWindow : Window
         BeginAnimation(LeftProperty, null);
         BeginAnimation(TopProperty, null);
 
+        _layoutController.ApplyDimensions(newMode);
         _viewModel.DisplayMode = newMode;
         if (newMode != WindowDisplayMode.Standard && _viewModel.ScopeMode == ViewScopeMode.ScreenshotHistory)
             _viewModel.ScopeMode = ViewScopeMode.CurrentApp;
         _settingsStore.Update(s => s.DisplayMode = newMode);
-        _layoutController.ApplyDimensions(newMode);
         _layoutController.PositionForMode(newMode, _edgeDock.CurrentEdge);
         if (!isAutoSwitch) _layoutController.RecordManualStripModePreference(newMode);
         _edgeDock.SyncPolling(); AnimateShellEntrance();

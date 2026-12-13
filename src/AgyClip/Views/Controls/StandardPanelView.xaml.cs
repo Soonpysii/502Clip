@@ -34,6 +34,7 @@ public partial class StandardPanelView : UserControl
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheItemClicked;
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheFavoriteClicked;
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheCopyClicked;
+    public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheRenameClicked;
     public event EventHandler<ScreenshotCacheItemViewModel>? ScreenshotCacheDeleteClicked;
     public event EventHandler? ScreenshotCacheClearClicked;
     public event EventHandler<(double DLeft, double DTop, double DWidth, double DHeight)>? ResizeDelta;
@@ -170,6 +171,37 @@ public partial class StandardPanelView : UserControl
 
         if (sender is FrameworkElement { DataContext: ScreenshotCacheItemViewModel vm })
             ScreenshotCacheItemClicked?.Invoke(this, vm);
+    }
+
+    private void ShotCard_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ScreenshotCacheItemViewModel vm } fe) return;
+        e.Handled = true;
+
+        var menu = new System.Windows.Controls.ContextMenu();
+        var editItem = new System.Windows.Controls.MenuItem { Header = AgyClip.Services.AppLocalization.T("Str_ShotEditorTitle") };
+        editItem.Click += (_, _) => ScreenshotCacheItemClicked?.Invoke(this, vm);
+        var renameItem = new System.Windows.Controls.MenuItem { Header = AgyClip.Services.AppLocalization.T("Str_ShotCacheRename") };
+        renameItem.Click += (_, _) => ScreenshotCacheRenameClicked?.Invoke(this, vm);
+        var copyItem = new System.Windows.Controls.MenuItem { Header = AgyClip.Services.AppLocalization.T("Str_ShotCacheCopyImg") };
+        copyItem.Click += (_, _) => ScreenshotCacheCopyClicked?.Invoke(this, vm);
+        var deleteItem = new System.Windows.Controls.MenuItem { Header = AgyClip.Services.AppLocalization.T("Str_ShotCacheDelete") };
+        deleteItem.Click += (_, _) => ScreenshotCacheDeleteClicked?.Invoke(this, vm);
+
+        menu.Items.Add(editItem);
+        menu.Items.Add(renameItem);
+        menu.Items.Add(copyItem);
+        menu.Items.Add(new System.Windows.Controls.Separator());
+        menu.Items.Add(deleteItem);
+        menu.PlacementTarget = fe;
+        menu.IsOpen = true;
+    }
+
+    private void ShotCardRename_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: ScreenshotCacheItemViewModel vm })
+            ScreenshotCacheRenameClicked?.Invoke(this, vm);
     }
 
     private void ShotCardFavorite_Click(object sender, RoutedEventArgs e)

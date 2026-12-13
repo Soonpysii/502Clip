@@ -25,6 +25,23 @@ public static class EdgeDockController
         return DockEdge.None;
     }
 
+    /// <summary>
+    /// Picks the closest screen edge (Left, Right, or Top) for one-click instant edge docking.
+    /// Prefers Right edge when centered horizontally.
+    /// </summary>
+    public static DockEdge DetectNearestEdge(Rect windowBounds, Rect workArea)
+    {
+        double distLeft = Math.Max(0, windowBounds.Left - workArea.Left);
+        double distRight = Math.Max(0, workArea.Right - windowBounds.Right);
+        double distTop = Math.Max(0, windowBounds.Top - workArea.Top);
+
+        if (distTop <= 48 && distTop < distLeft && distTop < distRight)
+            return DockEdge.Top;
+        if (distLeft < distRight)
+            return DockEdge.Left;
+        return DockEdge.Right;
+    }
+
     public static System.Windows.Point ComputeTargetPosition(
         DockEdge edge,
         Rect workArea,
@@ -53,6 +70,39 @@ public static class EdgeDockController
                 ? new System.Windows.Point(clampedLeft, workArea.Top - windowSize.Height + safeStrip)
                 : new System.Windows.Point(clampedLeft, workArea.Top),
 
+            _ => new System.Windows.Point(clampedLeft, clampedTop)
+        };
+    }
+
+    /// <summary>
+    /// Rebounds a floating strip/window cleanly inside the visible screen work area so it can
+    /// never be dragged partially or completely out of sight.
+    /// </summary>
+    public static System.Windows.Point ClampInsideWorkArea(Rect windowBounds, Rect workArea)
+    {
+        double maxLeft = Math.Max(workArea.Left, workArea.Right - windowBounds.Width);
+        double maxTop = Math.Max(workArea.Top, workArea.Bottom - windowBounds.Height);
+        return new System.Windows.Point(
+            Clamp(windowBounds.Left, workArea.Left, maxLeft),
+            Clamp(windowBounds.Top, workArea.Top, maxTop));
+    }
+
+    /// <summary>
+    /// Computes the edge-hugging single-pet capsule position for a collapsed compact strip.
+    /// </summary>
+    public static System.Windows.Point ComputePetCapsulePosition(
+        DockEdge edge,
+        Rect workArea,
+        Rect expandedBounds,
+        double capsuleSize = 44.0)
+    {
+        double clampedTop = Clamp(expandedBounds.Top, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - capsuleSize));
+        double clampedLeft = Clamp(expandedBounds.Left, workArea.Left, Math.Max(workArea.Left, workArea.Right - capsuleSize));
+        return edge switch
+        {
+            DockEdge.Left => new System.Windows.Point(workArea.Left, clampedTop),
+            DockEdge.Right => new System.Windows.Point(workArea.Right - capsuleSize, clampedTop),
+            DockEdge.Top => new System.Windows.Point(clampedLeft, workArea.Top),
             _ => new System.Windows.Point(clampedLeft, clampedTop)
         };
     }

@@ -32,21 +32,21 @@
             </Border>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,5">
-                <Button Width="24" Height="24"
+                <Button Width="21" Height="23"
                         Style="{StaticResource IconButtonStyle}"
                         Click="AppSelector_Click"
                         ToolTip="{Binding ActiveAppDisplayName}"
-                        Margin="0,0,3,0">
+                        Margin="0,0,2,0">
                     <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ActiveAppIconTemplate}" />
                 </Button>
 
-                <Button Width="24" Height="24"
-                        Margin="0,0,3,0"
+                <Button Width="21" Height="23"
+                        Margin="0,0,2,0"
                         Style="{StaticResource IconButtonStyle}"
                         ToolTip="{DynamicResource Str_SaveClipTooltip}"
                         Click="Capture_Click">
                     <Path Data="{StaticResource IconPlusGeo}"
-                          Width="11.5" Height="11.5"
+                          Width="11" Height="11"
                           Stretch="Uniform"
                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                           StrokeThickness="1.7"
@@ -54,15 +54,25 @@
                           StrokeEndLineCap="Round" />
                 </Button>
 
-                <ToggleButton Width="24" Height="24"
+                <ToggleButton Width="21" Height="23"
                               Padding="0"
+                              Margin="0,0,2,0"
                               IsChecked="{Binding IsAutoPasteEnabled, Mode=TwoWay}"
                               Style="{StaticResource CompactTogglePillStyle}"
                               ToolTip="{DynamicResource Str_AutoPaste}">
                     <Path Data="{StaticResource IconAutoPasteGeo}"
-                          Width="11.5" Height="11.5"
+                          Width="11" Height="11"
                           Stretch="Uniform"
                           Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                </ToggleButton>
+
+                <ToggleButton Width="21" Height="23"
+                              Padding="0"
+                              IsChecked="{Binding IsCompactAutoHidePetEnabled, Mode=TwoWay}"
+                              Style="{StaticResource CompactTogglePillStyle}"
+                              ToolTip="{DynamicResource Str_OptCompactStripAutoHidePet}">
+                    <TextBlock Text="◧" FontSize="11" Margin="0,-1,0,0"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
                 </ToggleButton>
             </StackPanel>
 
@@ -78,50 +88,104 @@
         </StackPanel>
 
         <!-- Vertical Colorful Clipboard Tiles (Always Clipboard Items, Never Screenshots) -->
-        <Grid Grid.Row="1" Background="Transparent">
-            <ScrollViewer VerticalScrollBarVisibility="Hidden"
-                          HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl x:Name="ClipItemsControl" ItemsSource="{Binding Items}" HorizontalAlignment="Center">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate DataType="{x:Type vm:ClipItemViewModel}">
-                            <Border x:Name="VChip"
-                                    Background="{Binding ChipBackgroundBrush}"
-                                    BorderBrush="{Binding ChipBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="8.5"
-                                    Width="88"
-                                    Height="32"
-                                    Padding="5,0"
-                                    Margin="0,0,0,5"
-                                    Cursor="Hand"
-                                    MouseLeftButtonUp="Chip_MouseLeftButtonUp"
-                                    MouseRightButtonUp="Chip_MouseRightButtonUp">
-                                <TextBlock x:Name="VChipText"
-                                           Text="{Binding CompactVerticalLabel}"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                           FontSize="11.5"
-                                           FontWeight="Medium"
-                                           VerticalAlignment="Center"
-                                           HorizontalAlignment="Center" />
-                            </Border>
-                            <DataTemplate.Triggers>
-                                <Trigger SourceName="VChip" Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="VChip" Property="Background" Value="{Binding ChipHoverBrush}" />
-                                    <Setter TargetName="VChip" Property="BorderBrush" Value="{DynamicResource TextMutedBrush}" />
-                                </Trigger>
-                            </DataTemplate.Triggers>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
+        <Grid Grid.Row="1" Background="Transparent" PreviewMouseWheel="ScrollViewer_PreviewMouseWheel">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-            <TextBlock Text="{DynamicResource Str_EmptyCompactV}"
-                       Foreground="{DynamicResource TextMutedBrush}"
-                       FontSize="11"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center"
-                       IsHitTestVisible="False"
-                       Visibility="{Binding IsEmptyState, Converter={StaticResource BoolToVis}}" />
+                <Button x:Name="ScrollUpButton"
+                        Grid.Row="0"
+                        Width="88" Height="15"
+                        Margin="0,0,0,3"
+                        Visibility="Collapsed"
+                        Style="{StaticResource IconButtonStyle}"
+                        Click="ScrollUp_Click">
+                    <TextBlock Text="⌃" FontSize="12" FontWeight="SemiBold" Margin="0,-2,0,0"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                </Button>
+
+                <ScrollViewer x:Name="ChipsScrollViewer"
+                              Grid.Row="1"
+                              VerticalScrollBarVisibility="Hidden"
+                              HorizontalScrollBarVisibility="Disabled"
+                              ScrollChanged="ChipsScrollViewer_ScrollChanged">
+                    <ItemsControl x:Name="ClipItemsControl" ItemsSource="{Binding Items}" HorizontalAlignment="Center">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:ClipItemViewModel}">
+                                <Border x:Name="VChip"
+                                        Background="{Binding ChipBackgroundBrush}"
+                                        BorderBrush="{Binding ChipBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8.5"
+                                        Width="88"
+                                        Height="32"
+                                        Padding="5,0"
+                                        Margin="0,0,0,5"
+                                        Cursor="Hand"
+                                        MouseLeftButtonUp="Chip_MouseLeftButtonUp"
+                                        MouseRightButtonUp="Chip_MouseRightButtonUp">
+                                    <TextBlock x:Name="VChipText"
+                                               Text="{Binding CompactVerticalLabel}"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                               FontSize="11.5"
+                                               FontWeight="Medium"
+                                               VerticalAlignment="Center"
+                                               HorizontalAlignment="Center" />
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <Trigger SourceName="VChip" Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="VChip" Property="Background" Value="{Binding ChipHoverBrush}" />
+                                        <Setter TargetName="VChip" Property="BorderBrush" Value="{DynamicResource TextMutedBrush}" />
+                                    </Trigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <Button x:Name="ScrollDownButton"
+                        Grid.Row="2"
+                        Width="88" Height="15"
+                        Margin="0,2,0,0"
+                        Visibility="Collapsed"
+                        Style="{StaticResource IconButtonStyle}"
+                        Click="ScrollDown_Click">
+                    <TextBlock Text="⌄" FontSize="12" FontWeight="SemiBold" Margin="0,-5,0,0"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                </Button>
+
+                <TextBlock Grid.Row="1"
+                           Text="{DynamicResource Str_EmptyCompactV}"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           FontSize="11"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           IsHitTestVisible="False"
+                           Visibility="{Binding IsEmptyState, Converter={StaticResource BoolToVis}}" />
+            </Grid>
+
+            <!-- Ultra-thin 2.5px vertical scroll indicator (shown only when chips overflow) -->
+            <Grid x:Name="ScrollProgressTrack"
+                  Grid.Column="1"
+                  Width="2.5"
+                  Margin="2,4,0,4"
+                  Visibility="Collapsed"
+                  IsHitTestVisible="False">
+                <Border Background="{DynamicResource BorderSubtleBrush}" CornerRadius="1.25" Opacity="0.55" />
+                <Border x:Name="ScrollProgressThumb"
+                        VerticalAlignment="Top"
+                        Height="24"
+                        CornerRadius="1.25"
+                        Background="{DynamicResource BrandOrangeBrush}"
+                        Opacity="0.72" />
+            </Grid>
         </Grid>
 
         <!-- Bottom Compact Mode Row + Screenshot + Vertical Resize Thumb -->

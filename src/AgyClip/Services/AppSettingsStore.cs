@@ -28,7 +28,11 @@ public sealed class AppSettingsStore : IAppSettingsStore
     public AppSettingsStore(IClipRepository repository)
     {
         _repository = repository;
-        _current = Sanitize(_repository.LoadSettings());
+        var loaded = _repository.LoadSettings();
+        bool needsPersist = MigrateDefaultsIfNeeded(loaded);
+        _current = Sanitize(loaded);
+        if (needsPersist)
+            _repository.SaveSettings(_current);
     }
 
     public void Update(Action<AppSettings> mutator)
@@ -74,9 +78,14 @@ public sealed class AppSettingsStore : IAppSettingsStore
         settings.CompactVerticalLeft = SanitizeCoord(settings.CompactVerticalLeft);
         settings.CompactVerticalTop = SanitizeCoord(settings.CompactVerticalTop);
         settings.Language = AppLocalization.NormalizeLanguage(settings.Language);
-        settings.WindowOpacity = Net48Compat.Clamp(double.IsNaN(settings.WindowOpacity) ? 0.80 : settings.WindowOpacity, 0.25, 1.0);
+        settings.WindowOpacity = Net48Compat.Clamp(double.IsNaN(settings.WindowOpacity) ? 0.80 : settings.WindowOpacity, 0.05, 1.0);
         settings.EdgeStripThickness = Net48Compat.Clamp(settings.EdgeStripThickness, 10, 28);
         settings.ScreenshotCacheMaxMb = Net48Compat.Clamp(settings.ScreenshotCacheMaxMb, 10, 2048);
+        settings.IgnoredProcesses = (settings.IgnoredProcesses ?? new List<string>())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         var cleanedPlacements = new Dictionary<string, AppStripPlacement>(StringComparer.OrdinalIgnoreCase);
         if (settings.FullscreenStripPlacements is not null)
@@ -84,6 +93,9 @@ public sealed class AppSettingsStore : IAppSettingsStore
             foreach (var kv in settings.FullscreenStripPlacements)
             {
                 if (string.IsNullOrWhiteSpace(kv.Key) || kv.Value is null) continue;
+                var sepIdx = kv.Key.IndexOf('|');
+                var appKey = sepIdx > 0 ? kv.Key.Substring(0, sepIdx) : kv.Key;
+                if (settings.IsFullscreenPlacementExcluded(appKey)) continue;
                 var left = SanitizeCoord(kv.Value.Left);
                 var top = SanitizeCoord(kv.Value.Top);
                 if (!left.HasValue || !top.HasValue) continue;
@@ -98,6 +110,32 @@ public sealed class AppSettingsStore : IAppSettingsStore
             }
         }
         settings.FullscreenStripPlacements = cleanedPlacements;
+
+        var cleanedModes = new Dictionary<string, WindowDisplayMode>(StringComparer.OrdinalIgnoreCase);
+        if (settings.FullscreenPreferredStripModes is not null)
+        {
+            foreach (var kv in settings.FullscreenPreferredStripModes)
+            {
+                if (string.IsNullOrWhiteSpace(kv.Key)) continue;
+                if (settings.IsFullscreenPlacementExcluded(kv.Key)) continue;
+                if (kv.Value is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical)) continue;
+                cleanedModes[kv.Key.Trim().ToLowerInvariant()] = kv.Value;
+            }
+        }
+        settings.FullscreenPreferredStripModes = cleanedModes;
         return settings;
+    }
+
+    private static bool MigrateDefaultsIfNeeded(AppSettings settings)
+    {
+        if (settings.ExplorerDefaultIgnoreMigrated)
+            return false;
+
+        settings.IgnoredProcesses ??= new List<string>();
+        if (!settings.IgnoredProcesses.Any(p => string.Equals(p.Trim(), "explorer.exe", StringComparison.OrdinalIgnoreCase)))
+            settings.IgnoredProcesses.Insert(0, "explorer.exe");
+
+        settings.ExplorerDefaultIgnoreMigrated = true;
+        return true;
     }
 }

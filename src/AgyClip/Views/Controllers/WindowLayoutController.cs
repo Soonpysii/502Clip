@@ -8,7 +8,7 @@ namespace AgyClip.Views.Controllers;
 
 /// <summary>
 /// Deep controller owning display-mode sizing, screen-safe initial placement, resizing,
-/// per-mode geometry persistence, and automatic per-app fullscreen placement memory
+/// per-mode geometry persistence, and automatic per-app fullscreen placement & strip-orientation memory
 /// for Horizontal and Vertical strip modes via IAppSettingsStore.
 /// </summary>
 public sealed class WindowLayoutController : IDisposable
@@ -20,6 +20,7 @@ public sealed class WindowLayoutController : IDisposable
     private readonly IAppSettingsStore _settingsStore;
     private readonly ForegroundTrackerService? _foregroundTracker;
     private readonly Func<(WindowDisplayMode Mode, bool IsInteractionBusy)>? _stateProvider;
+    private readonly Action<WindowDisplayMode>? _onAutoSwitchStripMode;
 
     public bool IsResizing { get; private set; }
 
@@ -27,12 +28,14 @@ public sealed class WindowLayoutController : IDisposable
         Window window,
         IAppSettingsStore settingsStore,
         ForegroundTrackerService? foregroundTracker = null,
-        Func<(WindowDisplayMode Mode, bool IsInteractionBusy)>? stateProvider = null)
+        Func<(WindowDisplayMode Mode, bool IsInteractionBusy)>? stateProvider = null,
+        Action<WindowDisplayMode>? onAutoSwitchStripMode = null)
     {
         _window = window;
         _settingsStore = settingsStore;
         _foregroundTracker = foregroundTracker;
         _stateProvider = stateProvider;
+        _onAutoSwitchStripMode = onAutoSwitchStripMode;
 
         if (_foregroundTracker is not null)
             _foregroundTracker.ForegroundStateChanged += OnForegroundStateChanged;
@@ -151,22 +154,62 @@ public sealed class WindowLayoutController : IDisposable
     public void CompleteResize(WindowDisplayMode mode, bool isCollapsed)
     {
         IsResizing = false;
+        if (!isCollapsed && mode is WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical)
+        {
+            var dpi = VisualTreeHelper.GetDpi(_window);
+            var bounds = new Rect(_window.Left, _window.Top, _window.Width, _window.Height);
+            var wa = EdgeDockController.GetWorkAreaDipForPoint(
+                new System.Windows.Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2),
+                dpi.DpiScaleX, dpi.DpiScaleY);
+            var safe = EdgeDockController.ClampInsideWorkArea(bounds, wa);
+            if (Math.Abs(safe.X - _window.Left) > 0.5 || Math.Abs(safe.Y - _window.Top) > 0.5)
+                MoveWindowTo(safe.X, safe.Y, animate: true);
+        }
         SaveGeometry(mode, isCollapsed);
+    }
+
+    public void RecordManualStripModePreference(WindowDisplayMode mode)
+    {
+        if (_settingsStore.Current.CompactStripAutoHideAsPet)
+            return;
+
+        if (mode is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical))
+            return;
+
+        if (_foregroundTracker?.CurrentApp is not { } currentApp ||
+            _settingsStore.Current.IsFullscreenPlacementExcluded(currentApp.AppKey) ||
+            !_foregroundTracker.IsForegroundWindowCurrentlyFullScreen())
+        {
+            return;
+        }
+
+        var normalizedApp = currentApp.AppKey.Trim().ToLowerInvariant();
+        _settingsStore.Update(s => s.FullscreenPreferredStripModes[normalizedApp] = mode);
     }
 
     public void SaveGeometry(WindowDisplayMode mode, bool isCollapsed)
     {
+        if (mode is WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical &&
+            (isCollapsed || _settingsStore.Current.CompactStripAutoHideAsPet))
+        {
+            return;
+        }
+
         double w = _window.Width;
         double h = _window.Height;
         double l = _window.Left;
         double t = _window.Top;
 
         string? fsKey = null;
+        string? fsAppKey = null;
         if (mode is WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical &&
             _foregroundTracker?.CurrentApp is { } currentApp &&
+            !_settingsStore.Current.IsFullscreenPlacementExcluded(currentApp.AppKey) &&
             _foregroundTracker.IsForegroundWindowCurrentlyFullScreen())
         {
             fsKey = AppSettings.BuildFullscreenPlacementKey(currentApp.AppKey, mode);
+            if (fsKey is not null)
+                fsAppKey = currentApp.AppKey.Trim().ToLowerInvariant();
         }
 
         _settingsStore.Update(s =>
@@ -177,15 +220,21 @@ public sealed class WindowLayoutController : IDisposable
                     s.CompactHorizontalWidth = w;
                     s.CompactHorizontalLeft = l;
                     s.CompactHorizontalTop = t;
-                    if (fsKey is not null)
+                    if (fsKey is not null && fsAppKey is not null)
+                    {
                         s.FullscreenStripPlacements[fsKey] = new AppStripPlacement { Left = l, Top = t, Length = w };
+                        s.FullscreenPreferredStripModes[fsAppKey] = mode;
+                    }
                     break;
                 case WindowDisplayMode.CompactVertical:
                     s.CompactVerticalHeight = h;
                     s.CompactVerticalLeft = l;
                     s.CompactVerticalTop = t;
-                    if (fsKey is not null)
+                    if (fsKey is not null && fsAppKey is not null)
+                    {
                         s.FullscreenStripPlacements[fsKey] = new AppStripPlacement { Left = l, Top = t, Length = h };
+                        s.FullscreenPreferredStripModes[fsAppKey] = mode;
+                    }
                     break;
                 default:
                     s.WindowWidth = w;
@@ -202,7 +251,14 @@ public sealed class WindowLayoutController : IDisposable
 
     private void OnForegroundStateChanged(object? sender, ForegroundWindowState state)
     {
+        // Edge-docked compact pet mode always has highest priority over per-app fullscreen memory
+        if (_settingsStore.Current.CompactStripAutoHideAsPet)
+            return;
+
         if (!state.IsFullScreen || _stateProvider is null)
+            return;
+
+        if (_settingsStore.Current.IsFullscreenPlacementExcluded(state.App.AppKey))
             return;
 
         _window.Dispatcher.BeginInvoke(() =>
@@ -210,12 +266,30 @@ public sealed class WindowLayoutController : IDisposable
             if (!_window.IsLoaded)
                 return;
 
-            var (mode, isBusy) = _stateProvider();
-            if (isBusy || IsResizing || mode is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical))
+            var (currentMode, isBusy) = _stateProvider();
+            if (isBusy || IsResizing || currentMode is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical))
                 return;
 
-            TryRestoreFullscreenPlacement(state.App.AppKey, mode, animate: _window.IsVisible);
+            var targetMode = ResolveTargetStripMode(state.App.AppKey, currentMode);
+            if (targetMode != currentMode && _onAutoSwitchStripMode is not null)
+            {
+                _onAutoSwitchStripMode(targetMode);
+                return;
+            }
+
+            TryRestoreFullscreenPlacement(state.App.AppKey, targetMode, animate: _window.IsVisible);
         });
+    }
+
+    private WindowDisplayMode ResolveTargetStripMode(string appKey, WindowDisplayMode fallbackMode)
+    {
+        var normalized = appKey.Trim().ToLowerInvariant();
+        if (_settingsStore.Current.FullscreenPreferredStripModes.TryGetValue(normalized, out var preferred) &&
+            preferred is WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical)
+        {
+            return preferred;
+        }
+        return fallbackMode;
     }
 
     private AppStripPlacement? TryResolveActiveFullscreenPlacement(WindowDisplayMode mode)
@@ -223,8 +297,12 @@ public sealed class WindowLayoutController : IDisposable
         if (mode is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical))
             return null;
 
-        if (_foregroundTracker?.CurrentApp is not { } app || !_foregroundTracker.IsForegroundWindowCurrentlyFullScreen())
+        if (_foregroundTracker?.CurrentApp is not { } app ||
+            _settingsStore.Current.IsFullscreenPlacementExcluded(app.AppKey) ||
+            !_foregroundTracker.IsForegroundWindowCurrentlyFullScreen())
+        {
             return null;
+        }
 
         var key = AppSettings.BuildFullscreenPlacementKey(app.AppKey, mode);
         if (key is null)
@@ -237,6 +315,9 @@ public sealed class WindowLayoutController : IDisposable
 
     private void TryRestoreFullscreenPlacement(string appKey, WindowDisplayMode mode, bool animate)
     {
+        if (_settingsStore.Current.IsFullscreenPlacementExcluded(appKey))
+            return;
+
         var key = AppSettings.BuildFullscreenPlacementKey(appKey, mode);
         if (key is null)
             return;
@@ -274,7 +355,7 @@ public sealed class WindowLayoutController : IDisposable
                 ? new System.Windows.Point(savedX.Value + 40, savedY.Value + 20)
                 : new System.Windows.Point(100, 100);
             var wa = EdgeDockController.GetWorkAreaDipForPoint(probe, dpi.DpiScaleX, dpi.DpiScaleY);
-            double x = ClampVisible(savedX ?? (wa.Left + (wa.Width - _window.Width) / 2.0), wa.Left - _window.Width + 80, wa.Right - 80);
+            double x = ClampVisible(savedX ?? (wa.Left + (wa.Width - _window.Width) / 2.0), wa.Left, wa.Right - _window.Width);
             double y = ClampVisible(savedY ?? (wa.Top + 28), wa.Top, wa.Bottom - _window.Height);
             return (x, y);
         }
@@ -285,7 +366,7 @@ public sealed class WindowLayoutController : IDisposable
                 : new System.Windows.Point(100, 100);
             var wa = EdgeDockController.GetWorkAreaDipForPoint(probe, dpi.DpiScaleX, dpi.DpiScaleY);
             double x = ClampVisible(savedX ?? (wa.Right - _window.Width - 24), wa.Left, wa.Right - _window.Width);
-            double y = ClampVisible(savedY ?? (wa.Top + (wa.Height - _window.Height) / 2.0), wa.Top, wa.Bottom - 80);
+            double y = ClampVisible(savedY ?? (wa.Top + (wa.Height - _window.Height) / 2.0), wa.Top, wa.Bottom - _window.Height);
             return (x, y);
         }
     }

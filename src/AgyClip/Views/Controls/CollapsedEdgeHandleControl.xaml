@@ -1,7 +1,25 @@
 <UserControl x:Class="AgyClip.Views.Controls.CollapsedEdgeHandleControl"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:AgyClip.Views.Controls">
     <Grid>
+        <!-- Compact Strip Single-Pet Collapsed Edge Capsule (inherits unified RootShell backdrop & 1px border) -->
+        <Border x:Name="PetCollapsedCapsule"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Stretch"
+                Background="#01000000"
+                BorderThickness="0"
+                CornerRadius="14"
+                Cursor="Hand"
+                Visibility="Collapsed"
+                ToolTip="{DynamicResource Str_CollapseHandleTooltip}">
+            <controls:GripPetControl Pet="{Binding ActiveGripPet}"
+                                     IsHorizontalGrip="False"
+                                     PetSize="28"
+                                     HorizontalAlignment="Center"
+                                     VerticalAlignment="Center" />
+        </Border>
+
         <!-- High-Contrast Apple Graphite Collapsed Edge Handles (14px solid tab) -->
         <Border x:Name="LeftCollapsedHandle"
                 Width="14"

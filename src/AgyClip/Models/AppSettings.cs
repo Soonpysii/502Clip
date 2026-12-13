@@ -7,6 +7,7 @@ public sealed class AppSettings
     public string Language { get; set; } = "zh-CN";
     public string Theme { get; set; } = "glass-dark";
     public bool AutoHideWhenDocked { get; set; } = false;
+    public bool CompactStripAutoHideAsPet { get; set; } = false;
     public int CollapseDelayMs { get; set; } = 350;
     public int ExpandDelayMs { get; set; } = 80;
     public int EdgeStripThickness { get; set; } = 14;
@@ -44,19 +45,43 @@ public sealed class AppSettings
     public uint PinWindowHotkeyVirtualKey { get; set; } = 0x54;  // 'T'
     public List<string> IgnoredProcesses { get; set; } = new()
     {
+        "explorer.exe",
         "keepass.exe",
         "keepassxc.exe",
         "1password.exe",
         "bitwarden.exe",
         "lastpass.exe"
     };
+    public bool ExplorerDefaultIgnoreMigrated { get; set; }
     public Dictionary<string, string> AppGroupMappings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, AppStripPlacement> FullscreenStripPlacements { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, WindowDisplayMode> FullscreenPreferredStripModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> SystemShellExcludedProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer.exe",
+        "searchhost.exe",
+        "searchapp.exe",
+        "startmenuexperiencehost.exe",
+        "shellexperiencehost.exe",
+        "applicationframehost.exe",
+        "lockapp.exe"
+    };
+
+    public static bool IsSystemShellExcluded(string? appKey) =>
+        !string.IsNullOrWhiteSpace(appKey) && SystemShellExcludedProcesses.Contains(appKey!.Trim());
+
+    public bool IsFullscreenPlacementExcluded(string? appKey) =>
+        string.IsNullOrWhiteSpace(appKey) ||
+        string.Equals(appKey, AppProfile.GlobalKey, StringComparison.OrdinalIgnoreCase) ||
+        IsSystemShellExcluded(appKey) ||
+        IsProcessIgnored(appKey);
 
     public static string? BuildFullscreenPlacementKey(string? appKey, WindowDisplayMode mode)
     {
         if (string.IsNullOrWhiteSpace(appKey) ||
-            string.Equals(appKey, AppProfile.GlobalKey, StringComparison.OrdinalIgnoreCase))
+            string.Equals(appKey, AppProfile.GlobalKey, StringComparison.OrdinalIgnoreCase) ||
+            IsSystemShellExcluded(appKey))
         {
             return null;
         }
@@ -64,7 +89,7 @@ public sealed class AppSettings
         if (mode is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical))
             return null;
 
-        return $"{appKey.Trim().ToLowerInvariant()}|{(int)mode}";
+        return $"{appKey!.Trim().ToLowerInvariant()}|{(int)mode}";
     }
 
     public string ResolveProfileKey(string appKey)

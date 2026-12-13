@@ -25,8 +25,9 @@ public sealed class ScreenshotController
     private readonly IScreenshotCacheService _screenshotCache;
     private readonly MainViewModel _viewModel;
     private readonly Action<string> _showToast;
-    private readonly Action _restoreHostWindow;
+    private readonly Action<bool> _restoreHostWindow;
     private readonly Action<bool> _setDialogOpen;
+    private ScreenRecordingHudWindow? _activeRecordingHud;
 
     public bool IsCapturing { get; private set; }
 
@@ -39,7 +40,7 @@ public sealed class ScreenshotController
         IScreenshotCacheService screenshotCache,
         MainViewModel viewModel,
         Action<string> showToast,
-        Action restoreHostWindow,
+        Action<bool> restoreHostWindow,
         Action<bool> setDialogOpen)
     {
         _hostWindow = hostWindow;
@@ -56,6 +57,12 @@ public sealed class ScreenshotController
 
     public async Task StartCaptureAsync()
     {
+        if (_activeRecordingHud is { } activeHud)
+        {
+            activeHud.RequestStopFromHotkey();
+            return;
+        }
+
         if (IsCapturing) return;
         IsCapturing = true;
 
@@ -159,6 +166,39 @@ public sealed class ScreenshotController
                 return;
             }
 
+            if (overlay.ChosenAction is ScreenshotAction.StartLongScreenshot or ScreenshotAction.StartScreenRecording or ScreenshotAction.OpenOcrViewer)
+            {
+                var screenRectPx = new Rectangle(
+                    desktop.VirtualBoundsPx.Left + overlay.SelectedRegionPx.X,
+                    desktop.VirtualBoundsPx.Top + overlay.SelectedRegionPx.Y,
+                    overlay.SelectedRegionPx.Width,
+                    overlay.SelectedRegionPx.Height);
+                double sx = overlay.CaptureScaleX;
+                double sy = overlay.CaptureScaleY;
+                var modeAction = overlay.ChosenAction;
+
+                if (modeAction == ScreenshotAction.OpenOcrViewer)
+                {
+                    var rawSlice = Win32ScreenCapture.SliceRegionBgra(
+                        desktop.Pixels, desktop.PixelWidth, desktop.PixelHeight, desktop.Stride,
+                        overlay.SelectedRegionPx, out int rw, out int rh, out int rs);
+                    var rawPng = Win32ScreenCapture.EncodeBgraToPng(rawSlice, rw, rh, rs);
+                    var initialAnnotations = overlay.Annotations;
+                    var initialFrame = overlay.ActiveFrame;
+                    desktop.Dispose();
+                    OpenOcrSplitViewer(rawPng, rw, rh, sx, sy, targetInfo, initialAnnotations, initialFrame);
+                    return;
+                }
+
+                desktop.Dispose();
+
+                if (modeAction == ScreenshotAction.StartLongScreenshot)
+                    RunLongScreenshotWorkflow(screenRectPx, sx, sy, targetInfo);
+                else
+                    RunScreenRecordingWorkflow(screenRectPx, sx, sy);
+                return;
+            }
+
             var finalAnnotations = overlay.Annotations;
             var finalFrame = overlay.ActiveFrame;
             Win32ScreenCapture.CroppedImageData finalCropped;
@@ -205,11 +245,207 @@ public sealed class ScreenshotController
                 Win32ScreenCapture.TrySetExcludeFromCapture(hostHwnd, exclude: false);
 
             IsCapturing = false;
-            _restoreHostWindow();
+            _restoreHostWindow(wasVisible);
 
             _ = Task.Delay(500).ContinueWith(
                 _ => Win32MemoryHelper.TrimWorkingSet(compactLargeObjectHeap: true),
                 TaskScheduler.Default);
+        }
+    }
+
+    private void OpenOcrSplitViewer(
+        byte[] rawPng,
+        int pixelWidth,
+        int pixelHeight,
+        double scaleX,
+        double scaleY,
+        ScreenshotTargetInfo targetInfo,
+        IReadOnlyList<ScreenshotAnnotation> initialAnnotations,
+        ScreenshotFrameOptions initialFrame)
+    {
+        _setDialogOpen(true);
+        try
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var entry = new ScreenshotCacheEntry
+            {
+                Id = "ocr_" + now,
+                CapturedAtUtc = now,
+                UpdatedAtUtc = now,
+                TargetAppKey = targetInfo.AppKey,
+                TargetAppName = targetInfo.AppName,
+                TargetWindowTitle = targetInfo.WindowTitle,
+                PixelWidth = pixelWidth,
+                PixelHeight = pixelHeight,
+                ScaleX = scaleX,
+                ScaleY = scaleY,
+                Annotations = initialAnnotations.ToList(),
+                Frame = initialFrame ?? ScreenshotFrameOptions.None
+            };
+
+            var editor = new ScreenshotEditorWindow(
+                entry,
+                rawPng,
+                onSaveCache: (rendered, annotations, frame) =>
+                {
+                    if (_settingsStore.Current.EnableScreenshotCache)
+                    {
+                        var thumb = Win32ScreenCapture.CreateThumbnailPng(rendered.PngBytes, maxWidth: 360);
+                        _screenshotCache.SaveNew(rawPng, thumb, pixelWidth, pixelHeight, scaleX, scaleY, targetInfo, annotations, frame, _settingsStore.Current.ScreenshotCacheMaxMb);
+                        _viewModel.RefreshScreenshotCache();
+                    }
+                    _clipboardCoordinator.WriteImageToClipboard(rendered.PngBytes, rendered.DibBytes);
+                    _showToast(AppLocalization.T("Str_ToastShotArchived"));
+                },
+                onCopyImage: rendered =>
+                {
+                    bool ok = _clipboardCoordinator.WriteImageToClipboard(rendered.PngBytes, rendered.DibBytes);
+                    if (ok) _showToast(AppLocalization.F("Str_ToastShotCopied", rendered.Width, rendered.Height));
+                    return ok;
+                },
+                onSaveToClip: rendered => SaveCroppedToClipboardLibrary(rendered),
+                onCopyOcrText: CopyOcrText,
+                onSaveOcrText: SaveOcrTextToLibrary,
+                onRename: null,
+                autoStartOcr: true);
+
+            editor.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("ScreenshotController.OpenOcrSplitViewer", ex);
+            _showToast(AppLocalization.T("Str_ToastShotFailed"));
+        }
+        finally
+        {
+            _setDialogOpen(false);
+        }
+    }
+
+    private void RunLongScreenshotWorkflow(Rectangle screenRectPx, double scaleX, double scaleY, ScreenshotTargetInfo targetInfo)
+    {
+        _setDialogOpen(true);
+        try
+        {
+            var captureWin = new LongScreenshotCaptureWindow(screenRectPx, scaleX, scaleY);
+            captureWin.ShowDialog();
+
+            if (!captureWin.CompletedSuccessfully || captureWin.FinalBgraPixels is null || captureWin.FinalHeight <= 0)
+                return;
+
+            var rawPng = Win32ScreenCapture.EncodeBgraToPng(
+                captureWin.FinalBgraPixels,
+                captureWin.FinalWidth,
+                captureWin.FinalHeight,
+                captureWin.FinalStride);
+
+            // Do NOT auto-archive silently before user asks; behave identically to normal screenshot:
+            // clicking the primary "收录" button archives it into Screenshot History & copies.
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var entry = new ScreenshotCacheEntry
+            {
+                Id = "long_" + now,
+                CapturedAtUtc = now,
+                UpdatedAtUtc = now,
+                TargetAppKey = targetInfo.AppKey,
+                TargetAppName = targetInfo.AppName,
+                TargetWindowTitle = targetInfo.WindowTitle,
+                PixelWidth = captureWin.FinalWidth,
+                PixelHeight = captureWin.FinalHeight,
+                ScaleX = scaleX,
+                ScaleY = scaleY
+            };
+
+            // Immediately open the topmost zoomable ScreenshotEditorWindow with unified actions
+            var editor = new ScreenshotEditorWindow(
+                entry,
+                rawPng,
+                onSaveCache: (rendered, annotations, frame) =>
+                {
+                    if (_settingsStore.Current.EnableScreenshotCache)
+                    {
+                        var thumb = Win32ScreenCapture.CreateThumbnailPng(rendered.PngBytes, maxWidth: 360);
+                        _screenshotCache.SaveNew(
+                            rawPng,
+                            thumb,
+                            captureWin.FinalWidth,
+                            captureWin.FinalHeight,
+                            scaleX,
+                            scaleY,
+                            targetInfo,
+                            annotations,
+                            frame,
+                            _settingsStore.Current.ScreenshotCacheMaxMb);
+                        _viewModel.RefreshScreenshotCache();
+                        _showToast(AppLocalization.T("Str_ToastShotArchived"));
+                    }
+                    else
+                    {
+                        _showToast(AppLocalization.T("Str_ToastShotCacheDisabled"));
+                    }
+                    _clipboardCoordinator.WriteImageToClipboard(rendered.PngBytes, rendered.DibBytes);
+                },
+                onCopyImage: rendered =>
+                {
+                    bool ok = _clipboardCoordinator.WriteImageToClipboard(rendered.PngBytes, rendered.DibBytes);
+                    if (ok) _showToast(AppLocalization.F("Str_ToastShotCopied", rendered.Width, rendered.Height));
+                    return ok;
+                },
+                onSaveToClip: rendered => SaveCroppedToClipboardLibrary(rendered),
+                onCopyOcrText: CopyOcrText,
+                onSaveOcrText: SaveOcrTextToLibrary,
+                onRename: null);
+
+            editor.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("ScreenshotController.RunLongScreenshotWorkflow", ex);
+            _showToast(AppLocalization.T("Str_ToastShotFailed"));
+        }
+        finally
+        {
+            _setDialogOpen(false);
+        }
+    }
+
+    private void RunScreenRecordingWorkflow(Rectangle screenRectPx, double scaleX, double scaleY)
+    {
+        _setDialogOpen(true);
+        try
+        {
+            var cacheRoot = Path.GetDirectoryName(_screenshotCache.CacheDirectory) ?? Path.Combine(Path.GetTempPath(), "502Clip");
+            var stopHotkey = WindowHotkeyController.FormatHotkey(
+                _settingsStore.Current.ScreenshotHotkeyModifiers,
+                _settingsStore.Current.ScreenshotHotkeyVirtualKey);
+            var hud = new ScreenRecordingHudWindow(screenRectPx, scaleX, scaleY, cacheRoot, stopHotkey);
+            _activeRecordingHud = hud;
+            try
+            {
+                hud.ShowDialog();
+            }
+            finally
+            {
+                _activeRecordingHud = null;
+            }
+
+            if (hud.RecordingResult is { } rec && File.Exists(rec.FilePath))
+            {
+                var preview = new ScreenRecordingPreviewWindow(rec);
+                preview.ShowDialog();
+                if (preview.WasSavedByUser)
+                    _showToast(AppLocalization.T("Str_ToastRecSaved"));
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("ScreenshotController.RunScreenRecordingWorkflow", ex);
+            _showToast(AppLocalization.T("Str_ToastRecFailed"));
+        }
+        finally
+        {
+            _activeRecordingHud = null;
+            _setDialogOpen(false);
         }
     }
 
@@ -243,7 +479,12 @@ public sealed class ScreenshotController
                 },
                 onSaveToClip: rendered => SaveCroppedToClipboardLibrary(rendered),
                 onCopyOcrText: CopyOcrText,
-                onSaveOcrText: SaveOcrTextToLibrary);
+                onSaveOcrText: SaveOcrTextToLibrary,
+                onRename: newTitle =>
+                {
+                    if (_screenshotCache.Rename(entry.Id, newTitle))
+                        _viewModel.RefreshScreenshotCache();
+                });
 
             editor.ShowDialog();
         }
@@ -280,6 +521,99 @@ public sealed class ScreenshotController
         _showToast(copied
             ? AppLocalization.F("Str_ToastShotCopied", rendered.Width, rendered.Height)
             : AppLocalization.T("Str_ToastShotCopyFailed"));
+    }
+
+    public void RenameCachedScreenshot(ScreenshotCacheItemViewModel item)
+    {
+        var entry = _screenshotCache.GetEntry(item.Id);
+        if (entry is null) return;
+
+        _setDialogOpen(true);
+        try
+        {
+            var dlg = new Window
+            {
+                Title = AppLocalization.T("Str_ShotCacheRename"),
+                Width = 360,
+                SizeToContent = SizeToContent.Height,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                Topmost = true,
+                ShowInTaskbar = false,
+                Background = (System.Windows.Media.Brush)System.Windows.Application.Current.FindResource("BgPrimaryBrush"),
+                Foreground = (System.Windows.Media.Brush)System.Windows.Application.Current.FindResource("TextPrimaryBrush"),
+                FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Microsoft YaHei UI")
+            };
+
+            var root = new System.Windows.Controls.StackPanel { Margin = new Thickness(18, 16, 18, 16) };
+            root.Children.Add(new System.Windows.Controls.TextBlock
+            {
+                Text = AppLocalization.T("Str_ShotCacheRenamePrompt"),
+                FontSize = 12,
+                Foreground = (System.Windows.Media.Brush)System.Windows.Application.Current.FindResource("TextSecondaryBrush"),
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+
+            var box = new System.Windows.Controls.TextBox
+            {
+                Text = entry.CustomTitle ?? string.Empty,
+                Height = 32,
+                Style = (Style)System.Windows.Application.Current.FindResource("AppleTextBoxStyle")
+            };
+            root.Children.Add(box);
+
+            var btnRow = new System.Windows.Controls.StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
+                Margin = new Thickness(0, 14, 0, 0)
+            };
+            var cancelBtn = new System.Windows.Controls.Button
+            {
+                Content = AppLocalization.T("Str_Cancel"),
+                Style = (Style)System.Windows.Application.Current.FindResource("SecondaryButtonStyle"),
+                Height = 30,
+                MinWidth = 72,
+                Margin = new Thickness(0, 0, 8, 0),
+                IsCancel = true
+            };
+            var okBtn = new System.Windows.Controls.Button
+            {
+                Content = AppLocalization.T("Str_Save"),
+                Style = (Style)System.Windows.Application.Current.FindResource("PrimaryButtonStyle"),
+                Height = 30,
+                MinWidth = 72,
+                IsDefault = true
+            };
+            okBtn.Click += (_, _) => { dlg.DialogResult = true; dlg.Close(); };
+            btnRow.Children.Add(cancelBtn);
+            btnRow.Children.Add(okBtn);
+            root.Children.Add(btnRow);
+            dlg.Content = root;
+
+            dlg.Loaded += (_, _) =>
+            {
+                dlg.Activate();
+                var hwnd = new WindowInteropHelper(dlg).Handle;
+                if (hwnd != IntPtr.Zero)
+                    Win32WindowStyles.ForceForegroundWindow(hwnd);
+                box.Focus();
+                box.SelectAll();
+            };
+
+            if (dlg.ShowDialog() == true)
+            {
+                if (_screenshotCache.Rename(entry.Id, box.Text))
+                {
+                    _viewModel.RefreshScreenshotCache();
+                    _showToast(AppLocalization.T("Str_ToastShotRenamed"));
+                }
+            }
+        }
+        finally
+        {
+            _setDialogOpen(false);
+        }
     }
 
     public void DeleteCachedScreenshot(ScreenshotCacheItemViewModel item)

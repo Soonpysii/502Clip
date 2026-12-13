@@ -26,6 +26,8 @@ public sealed class ScreenshotCacheItemViewModel
     public bool HasThumbnail => Thumbnail is not null;
 
     public string TargetAppName { get; }
+    public string CustomTitle => Entry.CustomTitle;
+    public bool HasCustomTitle => !string.IsNullOrWhiteSpace(Entry.CustomTitle);
     public string DisplayTitle { get; }
     public string TargetWindowTitle { get; }
     public bool HasWindowTitle => !string.IsNullOrWhiteSpace(TargetWindowTitle);
@@ -50,7 +52,9 @@ public sealed class ScreenshotCacheItemViewModel
 
         var localTime = DateTimeOffset.FromUnixTimeMilliseconds(entry.CapturedAtUtc).ToLocalTime();
         var titleStamp = localTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-        DisplayTitle = $"{TargetAppName} · {titleStamp}";
+        DisplayTitle = !string.IsNullOrWhiteSpace(entry.CustomTitle)
+            ? entry.CustomTitle.Trim()
+            : $"{TargetAppName} · {titleStamp}";
 
         TimeDisplay = FormatTime(entry.CapturedAtUtc);
         MetaLine = $"{entry.PixelWidth} × {entry.PixelHeight} · {ClipContentHelper.FormatBytes(entry.TotalBytes)}";
@@ -63,9 +67,10 @@ public sealed class ScreenshotCacheItemViewModel
         EditBadgeText = string.Join(" · ", badges);
 
         var exactTime = localTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        var headerLine = HasCustomTitle ? $"{DisplayTitle} ({TargetAppName} · {exactTime})" : $"{TargetAppName} · {exactTime}";
         TooltipSummary = HasWindowTitle
-            ? $"{TargetAppName} · {exactTime}\n{TargetWindowTitle}\n{MetaLine}"
-            : $"{TargetAppName} · {exactTime}\n{MetaLine}";
+            ? $"{headerLine}\n{TargetWindowTitle}\n{MetaLine}"
+            : $"{headerLine}\n{MetaLine}";
     }
 
     private static string FormatTime(long utcMs)

@@ -109,7 +109,7 @@
                                 <ColumnDefinition Width="42" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource Str_LabelEdgeOpacity}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <Slider x:Name="OpacitySlider" Grid.Column="1" Minimum="0.25" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="False" VerticalAlignment="Center" />
+                            <Slider x:Name="OpacitySlider" Grid.Column="1" Minimum="0.05" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="False" VerticalAlignment="Center" />
                             <TextBlock x:Name="OpacityValueText" Grid.Column="2" Text="80%" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
                         </Grid>
 
@@ -329,15 +329,15 @@
 
             <!-- Tab 4: About -->
             <TabItem Header="{DynamicResource Str_SettingsTabAbout}">
-                <Grid Margin="22,20">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="22,16">
                     <StackPanel VerticalAlignment="Center">
                         <!-- App Icon & Title -->
-                        <StackPanel HorizontalAlignment="Center" Margin="0,0,0,18">
+                        <StackPanel HorizontalAlignment="Center" Margin="0,0,0,14">
                             <Image Source="pack://application:,,,/Resources/502Clip.png"
-                                   Width="64" Height="64"
+                                   Width="58" Height="58"
                                    RenderOptions.BitmapScalingMode="HighQuality"
                                    HorizontalAlignment="Center"
-                                   Margin="0,0,0,10" />
+                                   Margin="0,0,0,8" />
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <TextBlock Text="502Clip"
                                            FontSize="20"
@@ -362,7 +362,7 @@
                                        FontSize="12"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        HorizontalAlignment="Center"
-                                       Margin="0,6,0,0" />
+                                       Margin="0,5,0,0" />
                         </StackPanel>
 
                         <!-- Structured Info Card -->
@@ -387,6 +387,18 @@
                                     <TextBlock x:Name="AboutRuntimeValue" Text=".NET Framework 4.8 · Windows x64" HorizontalAlignment="Right" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5" />
                                 </Grid>
                                 <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,9" />
+                                <Grid Margin="0,0,0,9">
+                                    <TextBlock Text="{DynamicResource Str_AboutWebsiteLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" VerticalAlignment="Center" />
+                                    <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12.5">
+                                        <Hyperlink NavigateUri="https://502clip.com"
+                                                   RequestNavigate="RepoHyperlink_RequestNavigate"
+                                                   Foreground="{DynamicResource BrandOrangeBrush}"
+                                                   TextDecorations="None">
+                                            502clip.com
+                                        </Hyperlink>
+                                    </TextBlock>
+                                </Grid>
+                                <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,9" />
                                 <Grid>
                                     <TextBlock Text="{DynamicResource Str_AboutRepoLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" VerticalAlignment="Center" />
                                     <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12.5">
@@ -401,13 +413,72 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- On-Demand Update Check & Auto-Download Card -->
+                        <Border Background="{DynamicResource BgPrimaryBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="11"
+                                Padding="16,12"
+                                Margin="0,12,0,0">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <TextBlock Text="{DynamicResource Str_UpdateSectionTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock x:Name="UpdateStatusText" Text="{DynamicResource Str_UpdateStatusIdle}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="CheckUpdateBtn"
+                                                Content="{DynamicResource Str_BtnCheckUpdate}"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Height="30" Padding="12,0" FontSize="12"
+                                                Click="CheckUpdate_Click" />
+                                        <Button x:Name="DownloadUpdateBtn"
+                                                Content="{DynamicResource Str_BtnDownloadUpdate}"
+                                                Style="{StaticResource PrimaryButtonStyle}"
+                                                Height="30" Padding="12,0" FontSize="12"
+                                                Visibility="Collapsed"
+                                                Click="DownloadUpdate_Click" />
+                                        <Button x:Name="CancelUpdateBtn"
+                                                Content="{DynamicResource Str_Cancel}"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Height="30" Padding="10,0" FontSize="12"
+                                                Margin="6,0,0,0"
+                                                Visibility="Collapsed"
+                                                Click="CancelUpdate_Click" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <ProgressBar x:Name="UpdateProgressBar"
+                                             Height="5"
+                                             Minimum="0" Maximum="100"
+                                             Margin="0,10,0,0"
+                                             Foreground="{DynamicResource BrandOrangeBrush}"
+                                             Background="{DynamicResource BorderSubtleBrush}"
+                                             BorderThickness="0"
+                                             Visibility="Collapsed" />
+
+                                <TextBlock x:Name="UpdateNotesText"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,8,0,0"
+                                           MaxHeight="72"
+                                           TextTrimming="CharacterEllipsis"
+                                           Visibility="Collapsed" />
+                            </StackPanel>
+                        </Border>
+
                         <TextBlock Text="© 2026 SoonpySii · 502Clip"
                                    FontSize="11"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    HorizontalAlignment="Center"
-                                   Margin="0,16,0,0" />
+                                   Margin="0,14,0,0" />
                     </StackPanel>
-                </Grid>
+                </ScrollViewer>
             </TabItem>
         </TabControl>
 

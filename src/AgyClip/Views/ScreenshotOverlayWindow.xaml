@@ -432,6 +432,23 @@
                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                         </Button>
 
+                        <Button x:Name="LongShotToolBtn" Style="{StaticResource ShotIconBtnStyle}" Width="30" Margin="0,0,2,0"
+                                ToolTip="{DynamicResource Str_ShotToolLongShot}" Click="LongShotButton_Click">
+                            <Path Data="M 7,1.5 L 7,12.5 M 4,4.2 L 7,1.5 L 10,4.2 M 4,9.8 L 7,12.5 L 10,9.8"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Width="13" Height="13" />
+                        </Button>
+
+                        <Button x:Name="RecordToolBtn" Style="{StaticResource ShotIconBtnStyle}" Width="30" Margin="0,0,2,0"
+                                ToolTip="{DynamicResource Str_ShotToolRecord}" Click="RecordButton_Click">
+                            <Grid Width="14" Height="14">
+                                <Ellipse Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                         StrokeThickness="1.4" />
+                                <Ellipse Width="6" Height="6" Fill="#FF3B30" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+
                         <Button x:Name="UndoBtn" Style="{StaticResource ShotIconBtnStyle}"
                                 IsEnabled="False"
                                 ToolTip="{DynamicResource Str_ShotToolUndo}" Click="UndoButton_Click">
@@ -472,7 +489,7 @@
                                 Margin="0,0,5,0"
                                 ToolTip="{DynamicResource Str_ShotSavePngTooltip}"
                                 Click="SavePngButton_Click" />
-                        <Button Content="{DynamicResource Str_Close}"
+                        <Button Content="{DynamicResource Str_ShotEditorCopy}"
                                 Style="{StaticResource PrimaryButtonStyle}"
                                 Height="30"
                                 MinHeight="30"

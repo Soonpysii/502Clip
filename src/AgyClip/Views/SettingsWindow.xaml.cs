@@ -24,6 +24,9 @@ public partial class SettingsWindow : Window
     private readonly ObservableCollection<AppMappingRow> _appMappings = new();
     private readonly string _originalLanguage;
     private readonly string _originalTheme;
+    private readonly AppUpdateService _updateService = new();
+    private UpdateManifestInfo? _availableUpdate;
+    private CancellationTokenSource? _updateCts;
     private bool _isLoadingUi;
     private bool _saved;
 
@@ -79,7 +82,7 @@ public partial class SettingsWindow : Window
             ShowTopmostBorderCheckBox.IsChecked = settings.ShowTopmostBorder;
             UnpinOnExitCheckBox.IsChecked = settings.UnpinWindowsOnExit;
             CollapseDelayBox.Text = settings.CollapseDelayMs.ToString();
-            OpacitySlider.Value = Net48Compat.Clamp(settings.WindowOpacity, 0.25, 1.0);
+            OpacitySlider.Value = Net48Compat.Clamp(settings.WindowOpacity, 0.05, 1.0);
             OpacityValueText.Text = $"{(int)Math.Round(OpacitySlider.Value * 100)}%";
             OpacitySlider.ValueChanged += (_, _) =>
             {
@@ -207,7 +210,7 @@ public partial class SettingsWindow : Window
             if (int.TryParse(CollapseDelayBox.Text.Trim(), out int delay) && delay >= 80 && delay <= 5000)
                 s.CollapseDelayMs = delay;
 
-            s.WindowOpacity = Net48Compat.Clamp(OpacitySlider.Value, 0.25, 1.0);
+            s.WindowOpacity = Net48Compat.Clamp(OpacitySlider.Value, 0.05, 1.0);
             var petId = (GripPetComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
             if (!string.IsNullOrWhiteSpace(petId))
                 s.GripPetId = petId!;
@@ -261,6 +264,10 @@ public partial class SettingsWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _updateCts?.Cancel();
+        _updateCts?.Dispose();
+        _updateCts = null;
+
         if (!_saved)
         {
             AppLocalization.SetLanguage(_originalLanguage);
@@ -481,6 +488,161 @@ public partial class SettingsWindow : Window
             DataWasModified = true;
             RefreshGripPetList(_settingsStore.Current.GripPetId);
         }
+    }
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        _updateCts?.Cancel();
+        _updateCts?.Dispose();
+        _updateCts = new CancellationTokenSource();
+        var ct = _updateCts.Token;
+
+        _availableUpdate = null;
+        CheckUpdateBtn.IsEnabled = false;
+        DownloadUpdateBtn.Visibility = Visibility.Collapsed;
+        CancelUpdateBtn.Visibility = Visibility.Collapsed;
+        UpdateProgressBar.Visibility = Visibility.Collapsed;
+        UpdateNotesText.Visibility = Visibility.Collapsed;
+        UpdateStatusText.Text = AppLocalization.T("Str_UpdateChecking");
+
+        try
+        {
+            var result = await _updateService.CheckForUpdatesAsync(ct);
+            if (!IsLoaded) return;
+
+            if (!result.Success || result.Latest is null)
+            {
+                UpdateStatusText.Text = AppLocalization.T("Str_UpdateCheckFailed");
+                return;
+            }
+
+            if (!result.HasUpdate)
+            {
+                UpdateStatusText.Text = AppLocalization.F("Str_UpdateUpToDate", result.CurrentVersion);
+                return;
+            }
+
+            _availableUpdate = result.Latest;
+            UpdateStatusText.Text = AppLocalization.F("Str_UpdateAvailable", result.Latest.Version, result.Latest.SourceName);
+            var notes = AppLocalization.IsEnglish ? result.Latest.NotesEn : result.Latest.NotesZh;
+            if (!string.IsNullOrWhiteSpace(notes))
+            {
+                UpdateNotesText.Text = notes.Trim();
+                UpdateNotesText.Visibility = Visibility.Visible;
+            }
+
+            var (downloadUrl, _, _) = AppUpdateService.ResolvePackageForCurrentInstall(result.Latest);
+            if (!string.IsNullOrWhiteSpace(downloadUrl))
+            {
+                CheckUpdateBtn.Visibility = Visibility.Collapsed;
+                DownloadUpdateBtn.Content = AppLocalization.F("Str_BtnDownloadVersion", result.Latest.Version);
+                DownloadUpdateBtn.Visibility = Visibility.Visible;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (IsLoaded) UpdateStatusText.Text = AppLocalization.T("Str_UpdateStatusIdle");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("SettingsWindow.CheckUpdate_Click", ex);
+            if (IsLoaded) UpdateStatusText.Text = AppLocalization.T("Str_UpdateCheckFailed");
+        }
+        finally
+        {
+            if (IsLoaded) CheckUpdateBtn.IsEnabled = true;
+        }
+    }
+
+    private async void DownloadUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_availableUpdate is null) return;
+        var manifest = _availableUpdate;
+        var (_, _, isInstaller) = AppUpdateService.ResolvePackageForCurrentInstall(manifest);
+
+        _updateCts?.Cancel();
+        _updateCts?.Dispose();
+        _updateCts = new CancellationTokenSource();
+        var ct = _updateCts.Token;
+
+        DownloadUpdateBtn.IsEnabled = false;
+        CancelUpdateBtn.Visibility = Visibility.Visible;
+        UpdateProgressBar.Visibility = Visibility.Visible;
+        UpdateProgressBar.IsIndeterminate = true;
+        UpdateStatusText.Text = AppLocalization.F("Str_UpdateDownloading", 0);
+
+        var progress = new Progress<UpdateDownloadProgress>(p =>
+        {
+            if (!IsLoaded) return;
+            if (p.TotalBytes.HasValue && p.TotalBytes.Value > 0)
+            {
+                UpdateProgressBar.IsIndeterminate = false;
+                UpdateProgressBar.Value = p.Percent;
+                UpdateStatusText.Text = AppLocalization.F(
+                    "Str_UpdateDownloadingProgress",
+                    (int)Math.Round(p.Percent),
+                    ClipContentHelper.FormatBytes(p.BytesReceived),
+                    ClipContentHelper.FormatBytes(p.TotalBytes.Value));
+            }
+            else
+            {
+                UpdateStatusText.Text = AppLocalization.F("Str_UpdateDownloadingBytes", ClipContentHelper.FormatBytes(p.BytesReceived));
+            }
+        });
+
+        try
+        {
+            var downloadedPath = await _updateService.DownloadUpdatePackageAsync(manifest, progress, ct);
+            if (!IsLoaded) return;
+
+            UpdateProgressBar.IsIndeterminate = false;
+            UpdateProgressBar.Value = 100;
+            UpdateStatusText.Text = AppLocalization.T("Str_UpdateReadyToInstall");
+            CancelUpdateBtn.Visibility = Visibility.Collapsed;
+
+            var confirm = System.Windows.MessageBox.Show(
+                this,
+                AppLocalization.F("Str_UpdateInstallConfirm", manifest.Version),
+                "502Clip",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (confirm == MessageBoxResult.Yes)
+            {
+                AppUpdateService.LaunchDownloadedUpdateAndPrepareExit(downloadedPath, isInstaller);
+                System.Windows.Application.Current.Shutdown();
+            }
+            else
+            {
+                DownloadUpdateBtn.IsEnabled = true;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (IsLoaded)
+            {
+                UpdateProgressBar.Visibility = Visibility.Collapsed;
+                CancelUpdateBtn.Visibility = Visibility.Collapsed;
+                DownloadUpdateBtn.IsEnabled = true;
+                UpdateStatusText.Text = AppLocalization.T("Str_UpdateDownloadCancelled");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("SettingsWindow.DownloadUpdate_Click", ex);
+            if (IsLoaded)
+            {
+                UpdateProgressBar.Visibility = Visibility.Collapsed;
+                CancelUpdateBtn.Visibility = Visibility.Collapsed;
+                DownloadUpdateBtn.IsEnabled = true;
+                UpdateStatusText.Text = AppLocalization.T("Str_UpdateDownloadFailed");
+            }
+        }
+    }
+
+    private void CancelUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        _updateCts?.Cancel();
     }
 
     public sealed class AppMappingRow

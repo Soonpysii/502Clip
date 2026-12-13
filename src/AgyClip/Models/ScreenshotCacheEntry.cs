@@ -12,6 +12,7 @@ public sealed class ScreenshotCacheEntry
     public string TargetAppKey { get; set; } = string.Empty;
     public string TargetAppName { get; set; } = string.Empty;
     public string TargetWindowTitle { get; set; } = string.Empty;
+    public string CustomTitle { get; set; } = string.Empty;
     public int PixelWidth { get; set; }
     public int PixelHeight { get; set; }
     public double ScaleX { get; set; } = 1.0;
@@ -70,6 +71,8 @@ public interface IScreenshotCacheService
         int maxCacheMb);
 
     bool SetFavorite(string id, bool isFavorite);
+
+    bool Rename(string id, string? customTitle);
 
     bool Delete(string id);
 

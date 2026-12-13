@@ -94,6 +94,18 @@ public partial class ScreenshotOverlayWindow : Window
         _annotationController = new ScreenshotAnnotationCanvasController(AnnotationCanvas, desktop, OnAnnotationsChanged);
         _ocrController = new ScreenshotOcrOverlayController(OcrOverlayHost);
         _ocrController.SelectionChanged += (_, _) => SyncOcrToolbarState();
+        _ocrController.QuickCopyRequested += (_, text) =>
+        {
+            _onOcrCopyText?.Invoke(text);
+            ExitOcrMode();
+            SizeBadgeText.Text = AppLocalization.T("Str_ToastOcrCopied");
+        };
+        _ocrController.QuickSaveToClipRequested += (_, text) =>
+        {
+            _onOcrSaveTextToLibrary?.Invoke(text);
+            ExitOcrMode();
+            SizeBadgeText.Text = AppLocalization.T("Str_ToastSnippetSaved");
+        };
 
         _crosshairCursor = Win32CursorHelper.GetSharedColorfulCrosshairCursor() ?? Cursors.Cross;
         Cursor = _crosshairCursor;
@@ -697,30 +709,13 @@ public partial class ScreenshotOverlayWindow : Window
         FramePreviewBorder.Visibility = Visibility.Visible;
     }
 
-    private async void OcrButton_Click(object sender, RoutedEventArgs e)
+    private void OcrButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!_hasSelection || _onOcrRequestedAsync is null)
+        if (!_hasSelection)
             return;
 
-        SetActiveTool(AnnotationTool.None);
-        FrameStyleBar.Visibility = Visibility.Collapsed;
-        SetHandlesVisibility(Visibility.Collapsed);
-
-        MainToolbarRow.Visibility = Visibility.Collapsed;
-        OcrActionBar.Visibility = Visibility.Visible;
-        SizeBadgeText.Text = AppLocalization.T("Str_ShotOcrHint");
-
-        _ocrController.UpdateFrame(_selection.X, _selection.Y, _selection.Width, _selection.Height);
-        _ocrController.ShowLoading();
-        PositionActionToolbar(_selection);
-
-        int gen = ++_ocrGeneration;
-        var result = await _onOcrRequestedAsync(SelectedRegionPx, CaptureScaleX, CaptureScaleY);
-        if (gen != _ocrGeneration || !IsLoaded || !_ocrController.IsActive)
-            return;
-
-        _ocrController.DisplayResult(result, _selection.Width, _selection.Height);
-        SyncOcrToolbarState();
+        // Close capture overlay and open dedicated topmost zoomable split-view OCR window (WeChat-style)
+        Complete(ScreenshotAction.OpenOcrViewer);
     }
 
     private void SyncOcrToolbarState()
@@ -935,10 +930,14 @@ public partial class ScreenshotOverlayWindow : Window
         _hoveredSnapBounds = dipBounds;
         UpdateDimStrips(dipBounds);
         SelectionBorder.Visibility = Visibility.Visible;
-        Canvas.SetLeft(SelectionBorder, dipBounds.X - 2);
-        Canvas.SetTop(SelectionBorder, dipBounds.Y - 2);
-        SelectionBorder.Width = dipBounds.Width + 4;
-        SelectionBorder.Height = dipBounds.Height + 4;
+        double bLeft = Math.Max(0, dipBounds.X - 2);
+        double bTop = Math.Max(0, dipBounds.Y - 2);
+        double bRight = Math.Min(ActualWidth, dipBounds.Right + 2);
+        double bBottom = Math.Min(ActualHeight, dipBounds.Bottom + 2);
+        Canvas.SetLeft(SelectionBorder, bLeft);
+        Canvas.SetTop(SelectionBorder, bTop);
+        SelectionBorder.Width = Math.Max(4, bRight - bLeft);
+        SelectionBorder.Height = Math.Max(4, bBottom - bTop);
         SetHandlesVisibility(Visibility.Collapsed);
 
         SizeBadgeText.Text = $"{r.Width} × {r.Height}";
@@ -1145,6 +1144,8 @@ public partial class ScreenshotOverlayWindow : Window
     private void ArchiveToCacheButton_Click(object sender, RoutedEventArgs e) => Complete(ScreenshotAction.ArchiveToScreenshotCache);
     private void SaveToClipButton_Click(object sender, RoutedEventArgs e) => Complete(ScreenshotAction.SaveToLibraryAndCopy);
     private void SavePngButton_Click(object sender, RoutedEventArgs e) => Complete(ScreenshotAction.SavePngFile);
+    private void LongShotButton_Click(object sender, RoutedEventArgs e) => Complete(ScreenshotAction.StartLongScreenshot);
+    private void RecordButton_Click(object sender, RoutedEventArgs e) => Complete(ScreenshotAction.StartScreenRecording);
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Complete(_hasSelection ? ScreenshotAction.CopyToClipboard : ScreenshotAction.Cancel);
 
     private void Complete(ScreenshotAction action)

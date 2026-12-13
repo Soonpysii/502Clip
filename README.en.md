@@ -11,7 +11,8 @@
 [![Release](https://img.shields.io/github/v/release/Soonpysii/502Clip?color=FF6B00&label=Release&style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework%204.8-Zero%20Runtime-10B981?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
-[![Portable](https://img.shields.io/badge/Portable-1.75%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
+[![Portable](https://img.shields.io/badge/Portable-1.82%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
+[![Website](https://img.shields.io/badge/Website-502clip.com-0EA5E9?style=flat-square)](https://502clip.com/en/)
 [![License](https://img.shields.io/badge/Open%20Source-100%25%20Free-22C55E?style=flat-square)](https://github.com/Soonpysii/502Clip)
 
 <br />
@@ -28,7 +29,7 @@ Most clipboard tools are either bloated with cluttered popups or limited to plai
 
 | Highlight | What You Get |
 | :--- | :--- |
-| **Zero-Runtime Native** | Built on Windows' built-in `.NET Framework 4.8` — runs out of the box on Windows 10 / 11 (`1.75 MB` portable, `3.29 MB` installer) |
+| **Zero-Runtime Native** | Built on Windows' built-in `.NET Framework 4.8` — runs out of the box on Windows 10 / 11 (`1.82 MB` portable, `3.34 MB` installer) |
 | **Refined Defaults** | Launches fresh with **Frosted Liquid Glass (Dark)**, **Floating Standard Panel**, and **Pixel Orange Cat** — switch to the signature **Horizontal Strip** in one click |
 | **Local-First Privacy** | 100% offline with everything stored in a single local `502clip.db` (SQLite) file; zero cloud tracking, one-click backup & merge restore |
 | **Lightweight & Smooth** | Pure 2D high-refresh rendering with zero shader overhead; pets rest in a 0%-CPU awake static pose and sleep after 10 min idle |
@@ -66,8 +67,8 @@ Stop alt-tabbing back and forth while referencing spreadsheets, docs, or bluepri
 ### 3. `Alt + A` Precision Capture · One-Click "Collect" (No More Cluttered Folders)
 
 Tired of picking save directories, inventing filenames, and cleaning up screenshots scattered across your desktop?
-- **High-Refresh Capture & Color Picker**: Multi-monitor high-DPI aware with single-copy `BitBlt`, pixel magnifier, `C` to copy HEX color codes, plus built-in arrows, brush, mosaic, text, step numbers, and OCR.
-- **Collect Straight into Your Strip**: Click the orange **Collect (`★ 收录`)** button to save the screenshot directly into 502Clip — **no folders to manage, no desktop clutter**. Click the pill on your horizontal strip whenever you need to paste it into chat, Word, or PowerPoint.
+- **High-Refresh Capture, Long Shot & Recording**: Multi-monitor high-DPI aware with single-copy `BitBlt`, pixel magnifier, `C` to copy HEX color codes, arrows, brush, mosaic, text, step numbers, WeChat-style in-place OCR, **rolling long screenshot stitching**, and **native H.264 MP4 region screen recording** (3s visual countdown, optional audio, hotkey stop).
+- **Collect Straight into 502Clip**: Click orange **Collect** to archive into screenshot history & copy — **no folders to manage, no desktop clutter**. Supports zoomable & topmost re-editing, renaming, and built-in update checking from `502clip.com`.
 - **Dedicated Screenshot History**: Revisit and re-annotate past captures anytime from the Screenshots tab.
 
 <div align="center">
@@ -98,10 +99,10 @@ Tired of picking save directories, inventing filenames, and cleaning up screensh
 
 ## Download & Quick Start
 
-Grab the latest build from [**GitHub Releases**](https://github.com/Soonpysii/502Clip/releases/latest):
+Grab the latest build from [**502clip.com**](https://502clip.com/en/) or [**GitHub Releases**](https://github.com/Soonpysii/502Clip/releases/latest):
 
-- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-1.11.0.exe`
-- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-1.11.0-win-x64.zip`
+- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-2.0.8.exe`
+- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-2.0.8-win-x64.zip`
 
 ### Keyboard Shortcuts
 

@@ -208,4 +208,27 @@ public sealed class ScreenshotCacheServiceTests : IDisposable
         Assert.StartsWith("502Clip_", fallback);
         Assert.Matches(@"^502Clip_\d{8}_\d{6}\.png$", fallback);
     }
+
+    [Fact]
+    public void Rename_PersistsCustomTitleAndIsSearchable()
+    {
+        var service = new ScreenshotCacheService(_tempDir);
+        var png = MakeTestPng(80, 60, Color.Orange);
+        var saved = service.SaveNew(png, png, 80, 60, 1, 1, MakeTarget("code.exe", "VS Code", "Program.cs"), [], ScreenshotFrameOptions.None, 100);
+
+        Assert.True(service.Rename(saved.Id, "  架构评审截图  "));
+
+        var reloaded = new ScreenshotCacheService(_tempDir);
+        var fetched = reloaded.GetEntry(saved.Id);
+        Assert.NotNull(fetched);
+        Assert.Equal("架构评审截图", fetched!.CustomTitle);
+
+        var matched = reloaded.GetEntries(searchKeyword: "架构评审");
+        Assert.Single(matched);
+        Assert.Equal(saved.Id, matched[0].Id);
+
+        // Clearing custom title falls back cleanly
+        Assert.True(reloaded.Rename(saved.Id, "   "));
+        Assert.Equal(string.Empty, reloaded.GetEntry(saved.Id)!.CustomTitle);
+    }
 }

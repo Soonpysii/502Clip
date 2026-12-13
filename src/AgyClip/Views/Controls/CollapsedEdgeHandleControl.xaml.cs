@@ -11,10 +11,12 @@ public partial class CollapsedEdgeHandleControl : UserControl
         InitializeComponent();
     }
 
-    public void SetState(bool isCollapsed, DockEdge edge)
+    public void SetState(bool isCollapsed, DockEdge edge, bool isPetCapsule = false)
     {
-        LeftCollapsedHandle.Visibility = isCollapsed && edge == DockEdge.Right ? Visibility.Visible : Visibility.Collapsed;
-        RightCollapsedHandle.Visibility = isCollapsed && edge == DockEdge.Left ? Visibility.Visible : Visibility.Collapsed;
-        TopCollapsedHandle.Visibility = isCollapsed && edge == DockEdge.Top ? Visibility.Visible : Visibility.Collapsed;
+        bool showPet = isCollapsed && isPetCapsule;
+        PetCollapsedCapsule.Visibility = showPet ? Visibility.Visible : Visibility.Collapsed;
+        LeftCollapsedHandle.Visibility = isCollapsed && !showPet && edge == DockEdge.Right ? Visibility.Visible : Visibility.Collapsed;
+        RightCollapsedHandle.Visibility = isCollapsed && !showPet && edge == DockEdge.Left ? Visibility.Visible : Visibility.Collapsed;
+        TopCollapsedHandle.Visibility = isCollapsed && !showPet && edge == DockEdge.Top ? Visibility.Visible : Visibility.Collapsed;
     }
 }

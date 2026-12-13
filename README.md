@@ -11,7 +11,8 @@
 [![Release](https://img.shields.io/github/v/release/Soonpysii/502Clip?color=FF6B00&label=Release&style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework%204.8-免装运行库-10B981?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
-[![Portable](https://img.shields.io/badge/Portable-1.75%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
+[![Portable](https://img.shields.io/badge/Portable-1.82%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
+[![Website](https://img.shields.io/badge/Website-502clip.com-0EA5E9?style=flat-square)](https://502clip.com)
 [![License](https://img.shields.io/badge/Open%20Source-100%25%20Free-22C55E?style=flat-square)](https://github.com/Soonpysii/502Clip)
 
 <br />
@@ -28,7 +29,7 @@
 
 | 维度 | 502Clip 体验 |
 | :--- | :--- |
-| **开箱即用** | 基于系统自带 `.NET Framework 4.8`，Windows 10 / 11 无需额外安装运行库；便携版仅 `1.75 MB`，安装包 `3.29 MB` |
+| **开箱即用** | 基于系统自带 `.NET Framework 4.8`，Windows 10 / 11 无需额外安装运行库；便携版仅 `1.82 MB`，安装包 `3.34 MB` |
 | **默契默认** | 首次安装默认呈现 **磨砂液态玻璃（深色）+ 完整面板自由悬浮 + 像素橘猫**，熟悉后一键切换为更轻巧的 **横向工具条** |
 | **隐私安全** | 100% 纯本地运行，所有记录保存在单文件 `502clip.db`（SQLite）中，零联网上传，支持随时备份与合并恢复 |
 | **克制流畅** | 纯 2D 高刷渲染、零离屏着色器开销；桌宠正常时展示清醒静态图、10 分钟进入休眠，不抢焦点、不占 CPU |
@@ -66,8 +67,8 @@
 ### 3. `Alt + A` 精准截屏 · 一键「收录」免找地方存图
 
 截完图还要想「存桌面还是存文档、起什么文件名、发完怎么清理」？502Clip 一步省去这些繁琐：
-- **高刷精准框选**：支持多屏高 DPI、`BitBlt` 单拷贝防卡顿、像素放大镜与 `C` 键一键取 HEX 色值，内置箭头、画笔、马赛克、文字、序号、OCR 标注。
-- **一键「收录」直入工具条**：点击橙色 **「★ 收录」** 直接存入当前软件剪贴板，**不再需要找文件夹存图、不弄脏桌面**；聊微信、写 Word / PPT 时单击横向工具条直接粘贴，常用截图点 `★` 收藏即可长久留存。
+- **高刷精准框选**：支持多屏高 DPI、`BitBlt` 单拷贝防卡顿、像素放大镜与 `C` 键一键取 HEX 色值，内置箭头、画笔、马赛克、文字、序号、微信式原位 OCR、**滚动长截图拼接**与**原生 MP4 区域录屏**（3 秒可视化倒计时、可选系统音频/麦克风、快捷键一键结束）。
+- **一键「收录」直入工具条**：点击橙色 **「收录」** 直接存入截图历史并复制，**不再需要找文件夹存图、不弄脏桌面**；支持缩放/平移二次标注、条目重命名，以及在设置页随时检查官网更新。
 - **截图历史回溯**：所有截图自动归档至「截图记录」页签，随时回看与二次标注。
 
 <div align="center">
@@ -98,10 +99,10 @@
 
 ## 下载与快速上手
 
-前往 [**Releases 页面**](https://github.com/Soonpysii/502Clip/releases/latest) 下载最新版本：
+前往 [**官网 502clip.com**](https://502clip.com) 或 [**Releases 页面**](https://github.com/Soonpysii/502Clip/releases/latest) 下载最新版本：
 
-- **标准安装包**（推荐，自动创建快捷方式并支持开机自启）：`502Clip-Setup-1.11.0.exe`
-- **绿色便携版**（解压即用，数据与配置全部存在同目录）：`502Clip-Portable-1.11.0-win-x64.zip`
+- **标准安装包**（推荐，自动创建快捷方式并支持开机自启）：`502Clip-Setup-2.0.8.exe`
+- **绿色便携版**（解压即用，数据与配置全部存在同目录）：`502Clip-Portable-2.0.8-win-x64.zip`
 
 ### 常用快捷键
 

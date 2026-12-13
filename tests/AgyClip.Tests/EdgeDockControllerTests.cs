@@ -94,4 +94,49 @@ public sealed class EdgeDockControllerTests
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void ClampInsideWorkArea_ReboundsOffScreenStripsFullyInsideScreen()
+    {
+        var wa = new Rect(0, 0, 1920, 1040);
+
+        // Dragged off left and top edge
+        var leftOut = EdgeDockController.ClampInsideWorkArea(new Rect(-180, -30, 520, 46), wa);
+        Assert.Equal(0, leftOut.X);
+        Assert.Equal(0, leftOut.Y);
+
+        // Dragged off right and bottom edge
+        var rightOut = EdgeDockController.ClampInsideWorkArea(new Rect(1850, 1020, 520, 46), wa);
+        Assert.Equal(1920 - 520, rightOut.X);
+        Assert.Equal(1040 - 46, rightOut.Y);
+    }
+
+    [Fact]
+    public void ComputePetCapsulePosition_HugsDockedEdgeCleanly()
+    {
+        var wa = new Rect(0, 0, 1920, 1040);
+        var strip = new Rect(1400, 320, 520, 46);
+
+        var rightPos = EdgeDockController.ComputePetCapsulePosition(DockEdge.Right, wa, strip, capsuleSize: 44);
+        Assert.Equal(1920 - 44, rightPos.X);
+        Assert.Equal(320, rightPos.Y);
+
+        var leftPos = EdgeDockController.ComputePetCapsulePosition(DockEdge.Left, wa, new Rect(0, 320, 520, 46), capsuleSize: 44);
+        Assert.Equal(0, leftPos.X);
+        Assert.Equal(320, leftPos.Y);
+
+        var topPos = EdgeDockController.ComputePetCapsulePosition(DockEdge.Top, wa, new Rect(600, 0, 520, 46), capsuleSize: 44);
+        Assert.Equal(600, topPos.X);
+        Assert.Equal(0, topPos.Y);
+    }
+
+    [Fact]
+    public void DetectNearestEdge_PicksClosestEdgeForOneClickInstantDock()
+    {
+        var wa = new Rect(0, 0, 1920, 1040);
+
+        Assert.Equal(DockEdge.Left, EdgeDockController.DetectNearestEdge(new Rect(200, 400, 100, 440), wa));
+        Assert.Equal(DockEdge.Right, EdgeDockController.DetectNearestEdge(new Rect(1500, 400, 100, 440), wa));
+        Assert.Equal(DockEdge.Top, EdgeDockController.DetectNearestEdge(new Rect(700, 20, 520, 46), wa));
+    }
 }

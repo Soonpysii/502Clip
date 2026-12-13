@@ -120,7 +120,10 @@ public static class Win32WindowHook
         "WorkerW",
         "NotifyIconOverflowWindow",
         "TopLevelWindowForOverflowXamlIsland",
-        "Windows.UI.Core.CoreWindow"
+        "Windows.UI.Core.CoreWindow",
+        "TaskListThumbnailWnd",
+        "MultitaskingViewFrame",
+        "XamlExplorerHostIslandWindow"
     };
 
     public static string GetWindowClassName(IntPtr hwnd)

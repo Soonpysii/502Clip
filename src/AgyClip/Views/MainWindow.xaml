@@ -6,7 +6,7 @@
         Icon="pack://application:,,,/Resources/502Clip.ico"
         Width="320"
         Height="566"
-        MinWidth="96"
+        MinWidth="44"
         MinHeight="44"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -18,41 +18,42 @@
         UseLayoutRounding="True"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
 
-    <Border x:Name="RootShell"
-            Background="{DynamicResource ShellSurfaceBrush}"
-            BorderBrush="{DynamicResource BorderStrongBrush}"
-            BorderThickness="1"
-            CornerRadius="15"
-            Margin="0"
-            RenderTransformOrigin="0.5,0.5">
-        <Border.RenderTransform>
+    <Grid x:Name="RootShell"
+          Margin="0"
+          RenderTransformOrigin="0.5,0.5">
+        <Grid.RenderTransform>
             <ScaleTransform x:Name="ShellScale" ScaleX="1" ScaleY="1" />
-        </Border.RenderTransform>
+        </Grid.RenderTransform>
 
-        <Grid>
-            <!-- Liquid Glass diagonal frosted sheen (transparent in Light/Dark; subtle specular frost in Glass themes) -->
-            <Border Background="{DynamicResource ShellGlassSheenBrush}" CornerRadius="14" Panel.ZIndex="9" IsHitTestVisible="False" />
+        <!-- Unified Shell Backdrop (same frosted surface, sheen, inner rim & crisp 1px border across Standard and Pet Capsule; 5%-100% opacity in Pet Capsule mode) -->
+        <Border x:Name="ShellBackdrop"
+                Background="{DynamicResource ShellSurfaceBrush}"
+                BorderBrush="{DynamicResource BorderStrongBrush}"
+                BorderThickness="1"
+                CornerRadius="15"
+                IsHitTestVisible="False">
+            <Grid>
+                <Border Background="{DynamicResource ShellGlassSheenBrush}" CornerRadius="14" IsHitTestVisible="False" />
+                <Border BorderBrush="{DynamicResource ShellInnerHighlightBrush}" BorderThickness="1" CornerRadius="14" IsHitTestVisible="False" />
+            </Grid>
+        </Border>
 
-            <!-- Subtle macOS / iOS glass specular inner rim -->
-            <Border BorderBrush="{DynamicResource ShellInnerHighlightBrush}"
-                    BorderThickness="1"
-                    CornerRadius="14"
-                    Panel.ZIndex="10"
-                    IsHitTestVisible="False" />
-
+        <Grid Margin="1">
             <!-- Apple Intelligence-style pure-2D satisfaction edge glow (zero shaders, 0% idle cost) -->
             <controls:AppleGlowOverlayControl Panel.ZIndex="35" />
 
             <controls:CollapsedEdgeHandleControl x:Name="CollapsedHandleControl" Panel.ZIndex="40" />
 
-            <controls:StandardPanelView x:Name="StandardView"
-                                        Visibility="{Binding IsStandardMode, Converter={StaticResource BoolToVis}}" />
+            <Grid x:Name="StripViewsLayer">
+                <controls:StandardPanelView x:Name="StandardView"
+                                            Visibility="{Binding IsStandardMode, Converter={StaticResource BoolToVis}}" />
 
-            <controls:HorizontalStripView x:Name="HorizontalView"
-                                          Visibility="{Binding IsCompactHorizontalMode, Converter={StaticResource BoolToVis}}" />
+                <controls:HorizontalStripView x:Name="HorizontalView"
+                                              Visibility="{Binding IsCompactHorizontalMode, Converter={StaticResource BoolToVis}}" />
 
-            <controls:VerticalStripView x:Name="VerticalView"
-                                        Visibility="{Binding IsCompactVerticalMode, Converter={StaticResource BoolToVis}}" />
+                <controls:VerticalStripView x:Name="VerticalView"
+                                            Visibility="{Binding IsCompactVerticalMode, Converter={StaticResource BoolToVis}}" />
+            </Grid>
 
             <!-- Magnetic Drop-Target Overlay when dragging an external window onto 502Clip -->
             <Border Background="{DynamicResource DropOverlayBgBrush}"
@@ -97,5 +98,5 @@
                 </Grid>
             </Border>
         </Grid>
-    </Border>
+    </Grid>
 </Window>

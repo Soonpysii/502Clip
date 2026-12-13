@@ -607,7 +607,8 @@
                                     CornerRadius="11"
                                     Margin="0,1,2,8"
                                     Cursor="Hand"
-                                    MouseLeftButtonUp="ShotCard_MouseLeftButtonUp">
+                                    MouseLeftButtonUp="ShotCard_MouseLeftButtonUp"
+                                    MouseRightButtonUp="ShotCard_MouseRightButtonUp">
                                 <Grid Margin="10,9,10,9">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
@@ -637,6 +638,7 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <Button Grid.Column="0"
                                                 ToolTip="{Binding FavoriteTooltip}"
@@ -663,6 +665,16 @@
                                         <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"
                                                    VerticalAlignment="Center" />
+                                        <Button x:Name="ShotRenameBtn"
+                                                Grid.Column="2"
+                                                Content="✎"
+                                                FontSize="11.5"
+                                                Width="22" Height="22"
+                                                Margin="4,0,0,0"
+                                                Style="{StaticResource IconButtonStyle}"
+                                                ToolTip="{DynamicResource Str_ShotCacheRename}"
+                                                Opacity="0"
+                                                Click="ShotCardRename_Click" />
                                     </Grid>
 
                                     <Grid Grid.Row="2" Margin="0,3,0,0">
@@ -701,6 +713,7 @@
                                 <Trigger SourceName="ShotCard" Property="IsMouseOver" Value="True">
                                     <Setter TargetName="ShotCard" Property="Background" Value="{DynamicResource BgCardHoverBrush}" />
                                     <Setter TargetName="ShotCard" Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+                                    <Setter TargetName="ShotRenameBtn" Property="Opacity" Value="0.85" />
                                 </Trigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>

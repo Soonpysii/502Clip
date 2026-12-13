@@ -47,5 +47,23 @@ public sealed class WindowHotkeyController : IDisposable
         Win32WindowStyles.UnregisterHotKey(_hwnd, ScreenshotHotkeyId);
     }
 
+    public static string FormatHotkey(uint modifiers, uint virtualKey)
+    {
+        var parts = new List<string>(4);
+        if ((modifiers & Win32WindowStyles.MOD_CONTROL) != 0) parts.Add("Ctrl");
+        if ((modifiers & Win32WindowStyles.MOD_ALT) != 0) parts.Add("Alt");
+        if ((modifiers & Win32WindowStyles.MOD_SHIFT) != 0) parts.Add("Shift");
+        parts.Add(FormatVirtualKey(virtualKey));
+        return string.Join("+", parts);
+    }
+
+    private static string FormatVirtualKey(uint vk) => vk switch
+    {
+        >= 0x41 and <= 0x5A => ((char)vk).ToString(),
+        >= 0x30 and <= 0x39 => ((char)vk).ToString(),
+        >= 0x70 and <= 0x7B => $"F{vk - 0x6F}",
+        _ => $"0x{vk:X2}"
+    };
+
     public void Dispose() => Unregister();
 }

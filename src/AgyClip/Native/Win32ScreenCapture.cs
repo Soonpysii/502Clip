@@ -85,8 +85,158 @@ public static class Win32ScreenCapture
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CURSORINFO
+    {
+        public int cbSize;
+        public int flags;
+        public IntPtr hCursor;
+        public POINTAPI ptScreenPos;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINTAPI
+    {
+        public int x;
+        public int y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ICONINFO
+    {
+        public bool fIcon;
+        public int xHotspot;
+        public int yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorInfo(ref CURSORINFO pci);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DrawIconEx(
+        IntPtr hdc, int xLeft, int yTop, IntPtr hIcon,
+        int cxWidth, int cyHeight, int istepIfAniCur, IntPtr hbrFlickerFreeDraw, int diFlags);
+
+    private const int CURSOR_SHOWING = 0x00000001;
+    private const int DI_NORMAL = 0x0003;
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmFlush();
+
+    /// <summary>
+    /// Reusable zero-churn GDI DIBSection capturer for high-FPS region screen recording and
+    /// rolling long-screenshot stitching. Allocates GDI handles once and disposes deterministically.
+    /// </summary>
+    public sealed class RegionCapturer : IDisposable
+    {
+        private readonly Rectangle _screenRectPx;
+        private readonly bool _bottomUp;
+        private IntPtr _screenDc;
+        private IntPtr _memDc;
+        private IntPtr _hDib;
+        private IntPtr _oldObj;
+        private IntPtr _bitsPtr;
+        private bool _disposed;
+
+        public int Width => _screenRectPx.Width;
+        public int Height => _screenRectPx.Height;
+        public int Stride => _screenRectPx.Width * 4;
+        public int BufferLength => Stride * Height;
+
+        public RegionCapturer(Rectangle screenRectPx, bool bottomUp = false)
+        {
+            if (screenRectPx.Width <= 0 || screenRectPx.Height <= 0)
+                throw new ArgumentOutOfRangeException(nameof(screenRectPx));
+
+            _screenRectPx = screenRectPx;
+            _bottomUp = bottomUp;
+
+            _screenDc = GetDC(IntPtr.Zero);
+            _memDc = CreateCompatibleDC(_screenDc);
+            var bmi = new BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = screenRectPx.Width,
+                biHeight = bottomUp ? screenRectPx.Height : -screenRectPx.Height,
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0 // BI_RGB
+            };
+
+            _hDib = CreateDIBSection(_memDc, ref bmi, DIB_RGB_COLORS, out _bitsPtr, IntPtr.Zero, 0);
+            if (_hDib == IntPtr.Zero || _bitsPtr == IntPtr.Zero)
+            {
+                Dispose();
+                throw new InvalidOperationException("CreateDIBSection failed for region capturer.");
+            }
+
+            _oldObj = SelectObject(_memDc, _hDib);
+        }
+
+        public bool CaptureFrame(byte[] destination, bool drawCursor = false)
+        {
+            if (_disposed || destination.Length < BufferLength)
+                return false;
+
+            if (!BitBlt(_memDc, 0, 0, Width, Height, _screenDc, _screenRectPx.Left, _screenRectPx.Top, SRCCOPY))
+                return false;
+
+            if (drawCursor)
+                DrawCursorOntoMemDc();
+
+            Marshal.Copy(_bitsPtr, destination, 0, BufferLength);
+            return true;
+        }
+
+        private void DrawCursorOntoMemDc()
+        {
+            try
+            {
+                var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+                if (!GetCursorInfo(ref ci) || (ci.flags & CURSOR_SHOWING) == 0 || ci.hCursor == IntPtr.Zero)
+                    return;
+
+                int cx = ci.ptScreenPos.x - _screenRectPx.Left;
+                int cy = ci.ptScreenPos.y - _screenRectPx.Top;
+                if (cx < -32 || cy < -32 || cx > Width + 32 || cy > Height + 32)
+                    return;
+
+                int hotX = 0, hotY = 0;
+                if (GetIconInfo(ci.hCursor, out var ii))
+                {
+                    hotX = ii.xHotspot;
+                    hotY = ii.yHotspot;
+                    if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+                    if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+                }
+
+                DrawIconEx(_memDc, cx - hotX, cy - hotY, ci.hCursor, 0, 0, 0, IntPtr.Zero, DI_NORMAL);
+            }
+            catch
+            {
+                // Best-effort cursor overlay
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (_oldObj != IntPtr.Zero && _memDc != IntPtr.Zero) SelectObject(_memDc, _oldObj);
+            if (_hDib != IntPtr.Zero) DeleteObject(_hDib);
+            if (_memDc != IntPtr.Zero) DeleteDC(_memDc);
+            if (_screenDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, _screenDc);
+            _oldObj = _hDib = _memDc = _screenDc = _bitsPtr = IntPtr.Zero;
+        }
+    }
 
     /// <summary>
     /// Excludes a window from screen capture instantaneously via DWM (Windows 10 2004+ / Win11),

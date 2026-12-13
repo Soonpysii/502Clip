@@ -80,8 +80,32 @@ public sealed class ForegroundTrackerService : IDisposable
         }
     }
 
-    public bool IsForegroundWindowCurrentlyFullScreen() =>
-        LastForegroundHwnd != IntPtr.Zero && Win32WindowHook.IsWindowFullScreenOrMaximized(LastForegroundHwnd);
+    public bool IsForegroundWindowCurrentlyFullScreen()
+    {
+        if (LastForegroundHwnd == IntPtr.Zero || CurrentApp is null)
+            return false;
+
+        if (_settingsStore.Current.IsFullscreenPlacementExcluded(CurrentApp.AppKey))
+            return false;
+
+        var liveFg = Win32WindowHook.GetForegroundWindow();
+        if (liveFg == IntPtr.Zero)
+            return false;
+
+        var liveRoot = Win32WindowHook.GetRootWindow(liveFg);
+        var trackedRoot = Win32WindowHook.GetRootWindow(LastForegroundHwnd);
+        if (trackedRoot == IntPtr.Zero)
+            return false;
+
+        if (liveRoot != trackedRoot)
+        {
+            Win32WindowHook.GetWindowThreadProcessId(liveRoot, out uint livePid);
+            if (livePid != (uint)_ownProcessId)
+                return false;
+        }
+
+        return Win32WindowHook.IsWindowFullScreenOrMaximized(trackedRoot);
+    }
 
     private void OnWinEvent(
         IntPtr hWinEventHook,
@@ -128,11 +152,15 @@ public sealed class ForegroundTrackerService : IDisposable
         if (resolved is null)
             return;
 
+        var settings = _settingsStore.Current;
+        if (settings.IsProcessIgnored(resolved.AppKey) || AppSettings.IsSystemShellExcluded(resolved.AppKey))
+            return;
+
         var rootHwnd = Win32WindowHook.GetRootWindow(hwnd);
         bool isFull = Win32WindowHook.IsWindowFullScreenOrMaximized(rootHwnd);
 
         LastForegroundHwnd = hwnd;
-        resolved.ProfileKey = _settingsStore.Current.ResolveProfileKey(resolved.AppKey);
+        resolved.ProfileKey = settings.ResolveProfileKey(resolved.AppKey);
 
         bool appChanged = CurrentApp is null ||
                           !string.Equals(CurrentApp.AppKey, resolved.AppKey, StringComparison.OrdinalIgnoreCase) ||

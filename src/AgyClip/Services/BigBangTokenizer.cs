@@ -263,4 +263,187 @@ public static class BigBangTokenizer
         (c >= '\u4E00' && c <= '\u9FFF') ||
         (c >= '\u3400' && c <= '\u4DBF') ||
         (c >= '\uF900' && c <= '\uFAFF');
+
+    /// <summary>
+    /// Returns the indices of tokens meaningfully intersecting a rubber-band marquee rectangle
+    /// (requires a small vertical/horizontal overlap so brushing an adjacent line does not falsely select it).
+    /// </summary>
+    public static HashSet<int> SelectTokensInMarquee(IReadOnlyList<BigBangToken> tokens, OcrRect marquee)
+    {
+        var hits = new HashSet<int>();
+        if (tokens.Count == 0 || marquee.Width <= 0.5 || marquee.Height <= 0.5)
+            return hits;
+
+        double mLeft = marquee.X;
+        double mTop = marquee.Y;
+        double mRight = marquee.X + marquee.Width;
+        double mBottom = marquee.Y + marquee.Height;
+
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            var b = tokens[i].Bounds;
+            double overlapX = Math.Min(mRight, b.X + b.Width) - Math.Max(mLeft, b.X);
+            if (overlapX <= 0) continue;
+
+            double overlapY = Math.Min(mBottom, b.Y + b.Height) - Math.Max(mTop, b.Y);
+            if (overlapY <= 0) continue;
+
+            double minReqX = Math.Min(b.Width * 0.20, Math.Max(2.0, marquee.Width * 0.5));
+            double minReqY = Math.Min(b.Height * 0.25, Math.Max(2.0, marquee.Height * 0.5));
+            if (overlapX >= minReqX && overlapY >= minReqY)
+                hits.Add(i);
+        }
+
+        return hits;
+    }
+
+    /// <summary>
+    /// Finds the index of the token directly under (x, y) with a small ergonomic hit margin.
+    /// </summary>
+    public static int HitTestTokenIndex(IReadOnlyList<BigBangToken> tokens, double x, double y, double slop = 2.5)
+    {
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            var b = tokens[i].Bounds;
+            if (x >= b.X - slop && x <= b.X + b.Width + slop &&
+                y >= b.Y - slop && y <= b.Y + b.Height + slop)
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /// <summary>
+    /// Finds the closest token in reading order to cursor point (x, y) for continuous I-Beam
+    /// text-flow selection across single or multiple lines (WeChat / PDF style).
+    /// </summary>
+    public static int FindNearestTokenIndex(IReadOnlyList<BigBangToken> tokens, double x, double y)
+    {
+        if (tokens.Count == 0) return -1;
+
+        int direct = HitTestTokenIndex(tokens, x, y, slop: 4.0);
+        if (direct >= 0) return direct;
+
+        int bestIdx = 0;
+        double bestScore = double.MaxValue;
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            var b = tokens[i].Bounds;
+            double cx = b.X + b.Width * 0.5;
+            double cy = b.Y + b.Height * 0.5;
+            // Weight vertical distance stronger than horizontal so cursor tracks the current line naturally
+            double dy = y < b.Y ? (b.Y - y) : (y > b.Y + b.Height ? (y - (b.Y + b.Height)) : 0);
+            double dx = x < b.X ? (b.X - x) : (x > b.X + b.Width ? (x - (b.X + b.Width)) : 0);
+            double score = dy * dy * 9.0 + dx * dx + Math.Abs(y - cy) * 0.5 + Math.Abs(x - cx) * 0.05;
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    /// <summary>
+    /// Column-aware text-flow drag selection: prevents dragging vertically down a left column
+    /// from accidentally selecting text in an adjacent right column that sits at the same Y height.
+    /// </summary>
+    public static HashSet<int> SelectTokensForColumnAwareDrag(
+        IReadOnlyList<BigBangToken> tokens,
+        int anchorIdx,
+        double endX,
+        double endY)
+    {
+        var selected = new HashSet<int>();
+        if (tokens.Count == 0 || anchorIdx < 0 || anchorIdx >= tokens.Count)
+            return selected;
+
+        int endIdx = FindNearestTokenIndex(tokens, endX, endY);
+        if (endIdx < 0) return selected;
+
+        var anchorTok = tokens[anchorIdx];
+        var endTok = tokens[endIdx];
+
+        // Single-line selection: simple linear span within that line
+        if (anchorTok.LineIndex == endTok.LineIndex)
+        {
+            int lo = Math.Min(anchorIdx, endIdx);
+            int hi = Math.Max(anchorIdx, endIdx);
+            for (int i = lo; i <= hi; i++)
+            {
+                if (tokens[i].LineIndex == anchorTok.LineIndex)
+                    selected.Add(i);
+            }
+            return selected;
+        }
+
+        // Compute horizontal bounds of each line present in tokens
+        var lineMinX = new Dictionary<int, double>();
+        var lineMaxX = new Dictionary<int, double>();
+        var lineMidY = new Dictionary<int, double>();
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            var t = tokens[i];
+            double x1 = t.Bounds.X;
+            double x2 = t.Bounds.X + t.Bounds.Width;
+            double my = t.Bounds.Y + t.Bounds.Height * 0.5;
+            if (!lineMinX.TryGetValue(t.LineIndex, out double curMin) || x1 < curMin) lineMinX[t.LineIndex] = x1;
+            if (!lineMaxX.TryGetValue(t.LineIndex, out double curMax) || x2 > curMax) lineMaxX[t.LineIndex] = x2;
+            if (!lineMidY.ContainsKey(t.LineIndex)) lineMidY[t.LineIndex] = my;
+        }
+
+        // Determine top-to-bottom start and end tokens
+        int startIdx = anchorIdx;
+        int finishIdx = endIdx;
+        double anchorY = lineMidY[anchorTok.LineIndex];
+        double endLineY = lineMidY[endTok.LineIndex];
+        if (endLineY < anchorY - 2.0 || (Math.Abs(endLineY - anchorY) <= 2.0 && endIdx < anchorIdx))
+        {
+            startIdx = endIdx;
+            finishIdx = anchorIdx;
+        }
+
+        var startTok = tokens[startIdx];
+        var finishTok = tokens[finishIdx];
+        double yTop = lineMidY[startTok.LineIndex] - 2.0;
+        double yBot = lineMidY[finishTok.LineIndex] + 2.0;
+
+        // Active column horizontal envelope: covers anchor line + drag end line + horizontal drag span
+        double colLeft = Math.Min(Math.Min(lineMinX[startTok.LineIndex], lineMinX[finishTok.LineIndex]), Math.Min(anchorTok.Bounds.X, endX));
+        double colRight = Math.Max(Math.Max(lineMaxX[startTok.LineIndex], lineMaxX[finishTok.LineIndex]), Math.Max(anchorTok.Bounds.X + anchorTok.Bounds.Width, endX));
+        double colPad = 14.0;
+
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            var t = tokens[i];
+            double my = lineMidY[t.LineIndex];
+            if (my < yTop || my > yBot) continue;
+
+            // Reject lines belonging to a disjoint neighboring column outside [colLeft..colRight]
+            double lx1 = lineMinX[t.LineIndex];
+            double lx2 = lineMaxX[t.LineIndex];
+            if (lx2 < colLeft - colPad || lx1 > colRight + colPad)
+                continue;
+
+            if (t.LineIndex == startTok.LineIndex)
+            {
+                if (i >= startIdx) selected.Add(i);
+            }
+            else if (t.LineIndex == finishTok.LineIndex)
+            {
+                if (i <= finishIdx) selected.Add(i);
+            }
+            else
+            {
+                // Middle line inside the active column
+                if (t.Bounds.X + t.Bounds.Width >= colLeft - colPad && t.Bounds.X <= colRight + colPad)
+                    selected.Add(i);
+            }
+        }
+
+        return selected;
+    }
+
+    public static bool NeedsSpace(string left, string right) => NeedsSpaceBetween(left, right);
 }

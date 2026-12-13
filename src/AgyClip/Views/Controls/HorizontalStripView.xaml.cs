@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using AgyClip.Models;
 using AgyClip.ViewModels;
 using AgyClip.Views.Controllers;
@@ -11,6 +12,8 @@ namespace AgyClip.Views.Controls;
 
 public partial class HorizontalStripView : UserControl
 {
+    private const int WmMouseHWheel = 0x020E;
+
     public event EventHandler<MouseButtonEventArgs>? DragSurfaceMouseDown;
     public event EventHandler<UIElement>? GripPetContextMenuRequested;
     public event EventHandler<UIElement>? AppSelectorClicked;
@@ -26,11 +29,47 @@ public partial class HorizontalStripView : UserControl
     public event EventHandler? ResizeCompleted;
 
     private readonly ClipItemReorderHelper _reorderHelper;
+    private HwndSource? _hwndSource;
 
     public HorizontalStripView()
     {
         InitializeComponent();
         _reorderHelper = new ClipItemReorderHelper(ClipItemsControl, isHorizontal: true, ids => ItemsReordered?.Invoke(this, ids));
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_hwndSource is null && PresentationSource.FromVisual(this) is HwndSource source)
+        {
+            _hwndSource = source;
+            _hwndSource.AddHook(WndProcHook);
+        }
+        UpdateScrollChrome();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_hwndSource is not null)
+        {
+            _hwndSource.RemoveHook(WndProcHook);
+            _hwndSource = null;
+        }
+    }
+
+    private IntPtr WndProcHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WmMouseHWheel && IsVisible && IsMouseOver && ChipsScrollViewer.ScrollableWidth > 1)
+        {
+            int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+            if (delta != 0)
+            {
+                ChipsScrollViewer.ScrollToHorizontalOffset(ChipsScrollViewer.HorizontalOffset + delta * 0.65);
+                handled = true;
+            }
+        }
+        return IntPtr.Zero;
     }
 
     private void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => DragSurfaceMouseDown?.Invoke(this, e);
@@ -54,11 +93,50 @@ public partial class HorizontalStripView : UserControl
 
     private void ScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (sender is ScrollViewer sv)
-        {
-            sv.ScrollToHorizontalOffset(sv.HorizontalOffset - e.Delta * 0.6);
-            e.Handled = true;
-        }
+        if (ChipsScrollViewer.ScrollableWidth <= 1) return;
+        ChipsScrollViewer.ScrollToHorizontalOffset(ChipsScrollViewer.HorizontalOffset - e.Delta * 0.72);
+        e.Handled = true;
+    }
+
+    private void ScrollLeft_Click(object sender, RoutedEventArgs e)
+    {
+        double step = Math.Max(92, ChipsScrollViewer.ViewportWidth * 0.72);
+        ChipsScrollViewer.ScrollToHorizontalOffset(Math.Max(0, ChipsScrollViewer.HorizontalOffset - step));
+    }
+
+    private void ScrollRight_Click(object sender, RoutedEventArgs e)
+    {
+        double step = Math.Max(92, ChipsScrollViewer.ViewportWidth * 0.72);
+        ChipsScrollViewer.ScrollToHorizontalOffset(Math.Min(ChipsScrollViewer.ScrollableWidth, ChipsScrollViewer.HorizontalOffset + step));
+    }
+
+    private void ChipsScrollViewer_ScrollChanged(object sender, ScrollChangedEventArgs e) => UpdateScrollChrome();
+
+    private void UpdateScrollChrome()
+    {
+        double scrollable = ChipsScrollViewer.ScrollableWidth;
+        bool hasOverflow = scrollable > 1.5;
+
+        ScrollLeftButton.Visibility = hasOverflow && ChipsScrollViewer.HorizontalOffset > 1.5
+            ? Visibility.Visible : Visibility.Collapsed;
+        ScrollRightButton.Visibility = hasOverflow && (scrollable - ChipsScrollViewer.HorizontalOffset) > 1.5
+            ? Visibility.Visible : Visibility.Collapsed;
+        ScrollProgressTrack.Visibility = hasOverflow ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!hasOverflow) return;
+
+        double trackW = ScrollProgressTrack.ActualWidth;
+        if (trackW <= 2) trackW = Math.Max(20, ChipsScrollViewer.ViewportWidth);
+
+        double ratio = ChipsScrollViewer.ExtentWidth > 0
+            ? Math.Max(0.16, Math.Min(1.0, ChipsScrollViewer.ViewportWidth / ChipsScrollViewer.ExtentWidth))
+            : 1.0;
+        double thumbW = Math.Max(18, trackW * ratio);
+        double progress = scrollable > 0 ? Math.Max(0, Math.Min(1, ChipsScrollViewer.HorizontalOffset / scrollable)) : 0;
+        double left = (trackW - thumbW) * progress;
+
+        ScrollProgressThumb.Width = thumbW;
+        ScrollProgressThumb.Margin = new Thickness(Math.Max(0, left), 0, 0, 0);
     }
 
     private void Chip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)

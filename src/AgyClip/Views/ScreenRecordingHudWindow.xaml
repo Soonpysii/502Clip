@@ -1,0 +1,151 @@
+<Window x:Class="AgyClip.Views.ScreenRecordingHudWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="502Clip Screen Recorder"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
+
+    <Window.Resources>
+        <Style x:Key="AudioPillRadioStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#D1D1D6" />
+            <Setter Property="Background" Value="#1EFFFFFF" />
+            <Setter Property="BorderBrush" Value="#2CFFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#34FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#FF6B00" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#FF6B00" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border Background="#F21D1D1F"
+            BorderBrush="#42FFFFFF"
+            BorderThickness="1"
+            CornerRadius="12"
+            Padding="10,7">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <!-- Pre-record setup panel: audio selection (default Mute) + Start -->
+            <StackPanel x:Name="SetupPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                <RadioButton x:Name="AudioMuteRadio" GroupName="RecAudio" Style="{StaticResource AudioPillRadioStyle}"
+                             Content="{DynamicResource Str_RecAudioMute}" Tag="None" IsChecked="True" />
+                <RadioButton x:Name="AudioSystemRadio" GroupName="RecAudio" Style="{StaticResource AudioPillRadioStyle}"
+                             Content="{DynamicResource Str_RecAudioSystem}" Tag="SystemAudio" />
+                <RadioButton x:Name="AudioMicRadio" GroupName="RecAudio" Style="{StaticResource AudioPillRadioStyle}"
+                             Content="{DynamicResource Str_RecAudioMic}" Tag="Microphone" />
+                <RadioButton x:Name="AudioBothRadio" GroupName="RecAudio" Style="{StaticResource AudioPillRadioStyle}"
+                             Content="{DynamicResource Str_RecAudioBoth}" Tag="SystemAndMic" />
+
+                <Border Width="1" Height="16" Background="#36FFFFFF" Margin="4,0,8,0" />
+
+                <Button Content="{DynamicResource Str_RecStartBtn}"
+                        Background="#FF3B30"
+                        Foreground="#FFFFFF"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        Height="28" MinHeight="28" Padding="12,0" FontSize="11.5"
+                        Margin="0,0,6,0"
+                        Click="StartRecording_Click" />
+                <Button Content="{DynamicResource Str_Cancel}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Height="28" MinHeight="28" Padding="9,0" FontSize="11.5"
+                        Click="Cancel_Click" />
+            </StackPanel>
+
+            <!-- 3-second pre-record countdown HUD panel -->
+            <StackPanel x:Name="CountdownPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                <Ellipse Width="8" Height="8" Fill="#FF9F0A" Margin="2,0,7,0" VerticalAlignment="Center" />
+                <TextBlock Text="{DynamicResource Str_RecCountdownHint}"
+                           Foreground="#E5E5EA"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           Margin="0,0,6,0" />
+                <TextBlock x:Name="HudCountdownText"
+                           Text="3"
+                           Foreground="#FF6B00"
+                           FontSize="13.5"
+                           FontWeight="Bold"
+                           FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                           VerticalAlignment="Center"
+                           Margin="0,0,10,0" />
+                <Button Content="{DynamicResource Str_Cancel}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Height="28" MinHeight="28" Padding="9,0" FontSize="11.5"
+                        Click="Cancel_Click" />
+            </StackPanel>
+
+            <!-- Active recording HUD panel: red dot + timer + audio + hotkey hint + pause + stop -->
+            <StackPanel x:Name="RecordingPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                <Ellipse x:Name="RecDot" Width="8" Height="8" Fill="#FF3B30" Margin="2,0,7,0" VerticalAlignment="Center" />
+                <TextBlock x:Name="TimerText"
+                           Text="00:00"
+                           Foreground="#FFFFFF"
+                           FontSize="12.5"
+                           FontWeight="SemiBold"
+                           FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                           VerticalAlignment="Center"
+                           Margin="0,0,8,0" />
+                <TextBlock x:Name="ActiveAudioBadge"
+                           Foreground="#B8B8C0"
+                           FontSize="11"
+                           VerticalAlignment="Center"
+                           Margin="0,0,8,0" />
+                <Border x:Name="HotkeyHintPill"
+                        Background="#1AFFFFFF"
+                        BorderBrush="#2CFFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="5"
+                        Padding="6,2"
+                        Margin="0,0,10,0"
+                        VerticalAlignment="Center">
+                    <TextBlock x:Name="HotkeyHintText"
+                               Foreground="#D1D1D6"
+                               FontSize="10.5"
+                               VerticalAlignment="Center" />
+                </Border>
+
+                <Button x:Name="PauseBtn"
+                        Content="{DynamicResource Str_RecPauseBtn}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Height="28" MinHeight="28" Padding="10,0" FontSize="11.5"
+                        Margin="0,0,6,0"
+                        Click="PauseResume_Click" />
+                <Button Content="{DynamicResource Str_RecStopBtn}"
+                        Background="#FF3B30"
+                        Foreground="#FFFFFF"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        Height="28" MinHeight="28" Padding="12,0" FontSize="11.5"
+                        Click="StopRecording_Click" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

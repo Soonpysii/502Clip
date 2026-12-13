@@ -73,17 +73,33 @@ public sealed class AppSettingsStoreTests : IDisposable
         Assert.NotEqual(hKey, vKey);
         Assert.Null(AppSettings.BuildFullscreenPlacementKey("plc.exe", WindowDisplayMode.Standard));
         Assert.Null(AppSettings.BuildFullscreenPlacementKey(AppProfile.GlobalKey, WindowDisplayMode.CompactHorizontal));
+        Assert.Null(AppSettings.BuildFullscreenPlacementKey("explorer.exe", WindowDisplayMode.CompactHorizontal));
+        Assert.Null(AppSettings.BuildFullscreenPlacementKey("explorer.exe", WindowDisplayMode.CompactVertical));
+        Assert.Null(AppSettings.BuildFullscreenPlacementKey("SearchHost.exe", WindowDisplayMode.CompactHorizontal));
+
+        // Explorer is ignored by default on fresh installs
+        Assert.True(store.Current.IsProcessIgnored("explorer.exe"));
 
         store.Update(s =>
         {
             s.FullscreenStripPlacements[hKey] = new AppStripPlacement { Left = 640, Top = 10, Length = 520 };
             s.FullscreenStripPlacements[vKey] = new AppStripPlacement { Left = 1800, Top = 220, Length = 460 };
             s.FullscreenStripPlacements[badKey] = new AppStripPlacement { Left = double.NaN, Top = 20, Length = 300 };
+            s.FullscreenStripPlacements["explorer.exe|1"] = new AppStripPlacement { Left = 100, Top = 20, Length = 400 };
+            s.FullscreenPreferredStripModes["plc.exe"] = WindowDisplayMode.CompactHorizontal;
+            s.FullscreenPreferredStripModes["code.exe"] = WindowDisplayMode.CompactVertical;
+            s.FullscreenPreferredStripModes["badstd.exe"] = WindowDisplayMode.Standard;
+            s.FullscreenPreferredStripModes["explorer.exe"] = WindowDisplayMode.CompactHorizontal;
         });
 
         Assert.True(store.Current.FullscreenStripPlacements.ContainsKey(hKey));
         Assert.True(store.Current.FullscreenStripPlacements.ContainsKey(vKey));
         Assert.False(store.Current.FullscreenStripPlacements.ContainsKey(badKey));
+        Assert.False(store.Current.FullscreenStripPlacements.ContainsKey("explorer.exe|1"));
+        Assert.Equal(WindowDisplayMode.CompactHorizontal, store.Current.FullscreenPreferredStripModes["plc.exe"]);
+        Assert.Equal(WindowDisplayMode.CompactVertical, store.Current.FullscreenPreferredStripModes["code.exe"]);
+        Assert.False(store.Current.FullscreenPreferredStripModes.ContainsKey("badstd.exe"));
+        Assert.False(store.Current.FullscreenPreferredStripModes.ContainsKey("explorer.exe"));
 
         var reloaded = new AppSettingsStore(_repo);
         var rh = reloaded.Current.FullscreenStripPlacements[hKey];
@@ -94,6 +110,23 @@ public sealed class AppSettingsStoreTests : IDisposable
         Assert.Equal(1800, rv.Left);
         Assert.Equal(220, rv.Top);
         Assert.Equal(460, rv.Length);
+        Assert.Equal(WindowDisplayMode.CompactHorizontal, reloaded.Current.FullscreenPreferredStripModes["plc.exe"]);
+        Assert.Equal(WindowDisplayMode.CompactVertical, reloaded.Current.FullscreenPreferredStripModes["code.exe"]);
+
+        // Legacy settings without explorer.exe are auto-migrated once, while manual removal is respected afterward
+        var legacy = new AppSettings
+        {
+            ExplorerDefaultIgnoreMigrated = false,
+            IgnoredProcesses = new List<string> { "keepass.exe" }
+        };
+        _repo.SaveSettings(legacy);
+        var migratedStore = new AppSettingsStore(_repo);
+        Assert.True(migratedStore.Current.ExplorerDefaultIgnoreMigrated);
+        Assert.True(migratedStore.Current.IsProcessIgnored("explorer.exe"));
+
+        migratedStore.Update(s => s.IgnoredProcesses.RemoveAll(p => string.Equals(p, "explorer.exe", StringComparison.OrdinalIgnoreCase)));
+        var afterUserRemoval = new AppSettingsStore(_repo);
+        Assert.False(afterUserRemoval.Current.IsProcessIgnored("explorer.exe"));
     }
 
     [Fact]
@@ -112,6 +145,25 @@ public sealed class AppSettingsStoreTests : IDisposable
         Assert.True(Win32WindowHook.EvaluateFullScreenOrMaximized(false, false, new Rectangle(0, 0, 1920, 1040), monitor, work));
         // Normal smaller floating window -> false
         Assert.False(Win32WindowHook.EvaluateFullScreenOrMaximized(false, false, new Rectangle(200, 120, 1100, 720), monitor, work));
+    }
+
+    [Fact]
+    public void WindowOpacity_SupportsFiveToHundredPercentRange_AndHotkeyFormatterWorks()
+    {
+        var store = new AppSettingsStore(_repo);
+
+        store.Update(s => s.WindowOpacity = 0.05);
+        Assert.Equal(0.05, store.Current.WindowOpacity, 4);
+
+        var reloaded = new AppSettingsStore(_repo);
+        Assert.Equal(0.05, reloaded.Current.WindowOpacity, 4);
+
+        store.Update(s => s.WindowOpacity = 0.01);
+        Assert.Equal(0.05, store.Current.WindowOpacity, 4);
+
+        Assert.Equal("Alt+A", AgyClip.Views.Controllers.WindowHotkeyController.FormatHotkey(Win32WindowStyles.MOD_ALT, 0x41));
+        Assert.Equal("Ctrl+Shift+F2", AgyClip.Views.Controllers.WindowHotkeyController.FormatHotkey(
+            Win32WindowStyles.MOD_CONTROL | Win32WindowStyles.MOD_SHIFT, 0x71));
     }
 
     public void Dispose()

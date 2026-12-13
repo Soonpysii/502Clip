@@ -1,0 +1,102 @@
+<Window x:Class="AgyClip.Views.LongScreenshotCaptureWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="502Clip Long Capture"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
+
+    <Border Background="#F21D1D1F"
+            BorderBrush="#42FFFFFF"
+            BorderThickness="1"
+            CornerRadius="12"
+            Padding="10,8">
+        <StackPanel>
+            <!-- Compact live preview strip -->
+            <Border x:Name="PreviewFrame"
+                    Width="172"
+                    MaxHeight="210"
+                    Background="#141418"
+                    BorderBrush="#33FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="7"
+                    Margin="0,0,0,8"
+                    ClipToBounds="True">
+                <Image x:Name="LivePreviewImage"
+                       Stretch="Uniform"
+                       MaxHeight="208"
+                       RenderOptions.BitmapScalingMode="Linear" />
+            </Border>
+
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
+                <Ellipse Width="7" Height="7" Fill="{DynamicResource BrandOrangeBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                <TextBlock x:Name="StatsText"
+                           Foreground="#FFFFFF"
+                           FontSize="11.5"
+                           FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+
+            <TextBlock x:Name="HintText"
+                       Text="{DynamicResource Str_LongShotHint}"
+                       Foreground="#B8B8C0"
+                       FontSize="11"
+                       TextWrapping="Wrap"
+                       MaxWidth="172"
+                       Margin="0,0,0,8" />
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                <ToggleButton x:Name="AutoScrollToggle"
+                              Content="{DynamicResource Str_LongShotAutoScroll}"
+                              Height="28"
+                              Padding="9,0"
+                              Margin="0,0,5,0"
+                              FontSize="11.5"
+                              Cursor="Hand"
+                              Click="AutoScrollToggle_Click">
+                    <ToggleButton.Style>
+                        <Style TargetType="ToggleButton">
+                            <Setter Property="Background" Value="#2AFFFFFF" />
+                            <Setter Property="Foreground" Value="#FFFFFF" />
+                            <Setter Property="BorderBrush" Value="#3CFFFFFF" />
+                            <Setter Property="BorderThickness" Value="1" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#FF6B00" />
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#FF6B00" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ToggleButton.Style>
+                </ToggleButton>
+
+                <Button Content="{DynamicResource Str_LongShotFinish}"
+                        Background="{DynamicResource BrandOrangeBrush}"
+                        Foreground="#FFFFFF"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        Height="28" MinHeight="28" Padding="10,0" FontSize="11.5"
+                        Margin="0,0,5,0"
+                        Click="Finish_Click" />
+
+                <Button Content="{DynamicResource Str_Cancel}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Height="28" MinHeight="28" Padding="9,0" FontSize="11.5"
+                        Click="Cancel_Click" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

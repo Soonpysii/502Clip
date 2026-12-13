@@ -73,6 +73,7 @@ public sealed class ScreenshotCacheService : IScreenshotCacheService
             {
                 var kw = searchKeyword!.Trim();
                 query = query.Where(e =>
+                    e.CustomTitle.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
                     e.TargetAppName.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
                     e.TargetAppKey.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
                     e.TargetWindowTitle.Contains(kw, StringComparison.OrdinalIgnoreCase));
@@ -234,6 +235,32 @@ public sealed class ScreenshotCacheService : IScreenshotCacheService
         return true;
     }
 
+    public bool Rename(string id, string? customTitle)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return false;
+        var normalized = string.IsNullOrWhiteSpace(customTitle) ? string.Empty : customTitle!.Trim();
+        if (normalized.Length > 80)
+            normalized = normalized.Substring(0, 80);
+
+        bool changed = false;
+        lock (_sync)
+        {
+            var existing = _entries.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (existing is null) return false;
+            if (!string.Equals(existing.CustomTitle, normalized, StringComparison.Ordinal))
+            {
+                existing.CustomTitle = normalized;
+                existing.UpdatedAtUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                SaveIndexLocked();
+                changed = true;
+            }
+        }
+
+        if (changed)
+            CacheChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
     public bool Delete(string id)
     {
         if (string.IsNullOrWhiteSpace(id)) return false;
@@ -342,6 +369,7 @@ public sealed class ScreenshotCacheService : IScreenshotCacheService
                     var thumbPath = GetThumbPath(entry.Id);
                     long thumbLen = File.Exists(thumbPath) ? new FileInfo(thumbPath).Length : 0;
                     entry.TotalBytes = rawLen + thumbLen;
+                    entry.CustomTitle ??= string.Empty;
                     entry.Annotations ??= new List<ScreenshotAnnotation>();
                     entry.Frame ??= ScreenshotFrameOptions.None;
                     _entries.Add(entry);
@@ -402,6 +430,7 @@ public sealed class ScreenshotCacheService : IScreenshotCacheService
         TargetAppKey = e.TargetAppKey,
         TargetAppName = e.TargetAppName,
         TargetWindowTitle = e.TargetWindowTitle,
+        CustomTitle = e.CustomTitle ?? string.Empty,
         PixelWidth = e.PixelWidth,
         PixelHeight = e.PixelHeight,
         ScaleX = e.ScaleX,

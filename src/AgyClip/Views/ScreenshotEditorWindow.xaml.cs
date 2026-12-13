@@ -4,7 +4,9 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using AgyClip.Models;
 using AgyClip.Native;
@@ -40,11 +42,27 @@ public partial class ScreenshotEditorWindow : Window
     private readonly Action<Win32ScreenCapture.CroppedImageData> _onSaveToClip;
     private readonly Action<string> _onCopyOcrText;
     private readonly Action<string> _onSaveOcrText;
+    private readonly Action<string?>? _onRename;
+    private readonly bool _autoStartOcr;
+
+    private const double MinZoom = 0.25;
+    private const double MaxZoom = 4.00;
+    private double _zoomScale = 1.0;
+    private double _fitScale = 1.0;
+    private bool _isPanning;
+    private bool _isSpaceHeld;
+    private bool _isRenaming;
+    private System.Windows.Point _panStartPoint;
+    private double _panStartOffsetX;
+    private double _panStartOffsetY;
 
     private ScreenshotFrameStyle _preferredFrameStyle = ScreenshotFrameStyle.Minimal;
     private uint _frameBorderArgb = 0xFFD1D1D6;
     private ScreenshotFrameOptions _activeFrame = ScreenshotFrameOptions.None;
     private int _ocrGeneration;
+    private readonly List<Run> _ocrSideRuns = new();
+    private static readonly SolidColorBrush OcrSideSelectedBg = new(MediaColor.FromRgb(37, 99, 235));
+    private static readonly SolidColorBrush OcrSideNormalFg = new(MediaColor.FromRgb(229, 229, 234));
 
     public ScreenshotEditorWindow(
         ScreenshotCacheEntry entry,
@@ -53,7 +71,9 @@ public partial class ScreenshotEditorWindow : Window
         Func<Win32ScreenCapture.CroppedImageData, bool> onCopyImage,
         Action<Win32ScreenCapture.CroppedImageData> onSaveToClip,
         Action<string> onCopyOcrText,
-        Action<string> onSaveOcrText)
+        Action<string> onSaveOcrText,
+        Action<string?>? onRename = null,
+        bool autoStartOcr = false)
     {
         InitializeComponent();
         _entry = entry;
@@ -62,6 +82,12 @@ public partial class ScreenshotEditorWindow : Window
         _onSaveToClip = onSaveToClip;
         _onCopyOcrText = onCopyOcrText;
         _onSaveOcrText = onSaveOcrText;
+        _onRename = onRename;
+        _autoStartOcr = autoStartOcr;
+        if (_autoStartOcr)
+            Width = 1040;
+        if (_onRename is null)
+            RenameTitleBtn.Visibility = Visibility.Collapsed;
 
         var decoded = Win32ScreenCapture.DecodePngToBgra(rawPngBytes);
         _rawBgraPixels = decoded.BgraPixels;
@@ -79,15 +105,7 @@ public partial class ScreenshotEditorWindow : Window
         SourceImage.Width = _dipWidth;
         SourceImage.Height = _dipHeight;
 
-        var ts = DateTimeOffset.FromUnixTimeMilliseconds(entry.CapturedAtUtc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-        var targetName = string.IsNullOrWhiteSpace(entry.TargetAppName)
-            ? AppLocalization.T("Str_ShotCacheDesktopTarget")
-            : entry.TargetAppName;
-        TargetInfoText.Text = $"{targetName} · {ts}";
-        MetaInfoText.Text = string.IsNullOrWhiteSpace(entry.TargetWindowTitle) ||
-                            string.Equals(entry.TargetWindowTitle, targetName, StringComparison.OrdinalIgnoreCase)
-            ? $"{_pixelWidth} × {_pixelHeight} px"
-            : $"{entry.TargetWindowTitle} · {_pixelWidth} × {_pixelHeight} px";
+        RefreshHeaderTitle();
 
         _toolButtons = [RectToolBtn, EllipseToolBtn, ArrowToolBtn, PenToolBtn, MosaicToolBtn, TextToolBtn, StepNumberToolBtn];
         _annotationController = new ScreenshotAnnotationCanvasController(
@@ -103,6 +121,18 @@ public partial class ScreenshotEditorWindow : Window
 
         _ocrController = new ScreenshotOcrOverlayController(OcrOverlayHost);
         _ocrController.SelectionChanged += (_, _) => SyncOcrToolbarState();
+        _ocrController.QuickCopyRequested += (_, text) =>
+        {
+            _onCopyOcrText(text);
+            StatusFeedbackText.Text = AppLocalization.T("Str_ToastOcrCopied");
+            ExitOcrMode();
+        };
+        _ocrController.QuickSaveToClipRequested += (_, text) =>
+        {
+            _onSaveOcrText(text);
+            StatusFeedbackText.Text = AppLocalization.T("Str_ToastOcrCopied");
+            ExitOcrMode();
+        };
 
         // Restore saved frame configuration
         var savedFrame = entry.Frame ?? ScreenshotFrameOptions.None;
@@ -117,15 +147,280 @@ public partial class ScreenshotEditorWindow : Window
         ApplyFramePreview();
 
         PreviewKeyDown += OnPreviewKeyDown;
+        PreviewKeyUp += OnPreviewKeyUp;
+        Loaded += OnWindowLoaded;
+    }
+
+    private void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        // Force topmost foreground activation even when opened from WS_EX_NOACTIVATE floating bar
+        Topmost = true;
+        Activate();
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+            Win32WindowStyles.ForceForegroundWindow(hwnd);
+
+        ApplyInitialFitZoom();
+        if (_autoStartOcr)
+            BeginOcrRecognition();
+    }
+
+    private void RefreshHeaderTitle()
+    {
+        var ts = DateTimeOffset.FromUnixTimeMilliseconds(_entry.CapturedAtUtc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        var targetName = string.IsNullOrWhiteSpace(_entry.TargetAppName)
+            ? AppLocalization.T("Str_ShotCacheDesktopTarget")
+            : _entry.TargetAppName;
+        TargetInfoText.Text = !string.IsNullOrWhiteSpace(_entry.CustomTitle)
+            ? _entry.CustomTitle.Trim()
+            : $"{targetName} · {ts}";
+        MetaInfoText.Text = !string.IsNullOrWhiteSpace(_entry.CustomTitle)
+            ? $"{targetName} · {_pixelWidth} × {_pixelHeight} px"
+            : (string.IsNullOrWhiteSpace(_entry.TargetWindowTitle) ||
+               string.Equals(_entry.TargetWindowTitle, targetName, StringComparison.OrdinalIgnoreCase)
+                ? $"{_pixelWidth} × {_pixelHeight} px"
+                : $"{_entry.TargetWindowTitle} · {_pixelWidth} × {_pixelHeight} px");
+    }
+
+    private void RenameTitleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_onRename is null) return;
+        _isRenaming = true;
+        TargetInfoText.Visibility = Visibility.Collapsed;
+        RenameTitleBtn.Visibility = Visibility.Collapsed;
+        RenameTextBox.Text = _entry.CustomTitle ?? string.Empty;
+        RenameTextBox.Visibility = Visibility.Visible;
+        RenameTextBox.Focus();
+        RenameTextBox.SelectAll();
+    }
+
+    private void RenameTextBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            CommitInlineRename(save: true);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            CommitInlineRename(save: false);
+            e.Handled = true;
+        }
+    }
+
+    private void RenameTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_isRenaming)
+            CommitInlineRename(save: true);
+    }
+
+    private void CommitInlineRename(bool save)
+    {
+        if (!_isRenaming) return;
+        _isRenaming = false;
+
+        if (save && _onRename is not null)
+        {
+            var newTitle = RenameTextBox.Text.Trim();
+            _entry.CustomTitle = newTitle;
+            _onRename(newTitle);
+            RefreshHeaderTitle();
+            StatusFeedbackText.Text = AppLocalization.T("Str_ToastShotRenamed");
+        }
+
+        RenameTextBox.Visibility = Visibility.Collapsed;
+        TargetInfoText.Visibility = Visibility.Visible;
+        if (_onRename is not null)
+            RenameTitleBtn.Visibility = Visibility.Visible;
+    }
+
+    private void ApplyInitialFitZoom()
+    {
+        double vw = Math.Max(200, CanvasScrollViewer.ViewportWidth - 36);
+        double vh = Math.Max(160, CanvasScrollViewer.ViewportHeight - 36);
+        double frameExtra = _activeFrame.Style switch
+        {
+            ScreenshotFrameStyle.Card => 28,
+            ScreenshotFrameStyle.Elevated => 40,
+            _ => 6
+        };
+        double contentW = _dipWidth + frameExtra;
+        double contentH = _dipHeight + frameExtra;
+
+        bool isLongImage = _dipHeight > _dipWidth * 2.0;
+        if (isLongImage)
+        {
+            _fitScale = Math.Max(MinZoom, Math.Min(1.0, (vw - 20) / Math.Max(1, contentW)));
+            SetZoom(_fitScale, anchorPoint: null);
+            CanvasScrollViewer.ScrollToVerticalOffset(0);
+        }
+        else
+        {
+            _fitScale = Math.Max(MinZoom, Math.Min(1.0, Math.Min(vw / Math.Max(1, contentW), vh / Math.Max(1, contentH))));
+            SetZoom(_fitScale, anchorPoint: null);
+        }
+    }
+
+    private void SetZoom(double newScale, System.Windows.Point? anchorPoint)
+    {
+        double clamped = Math.Max(MinZoom, Math.Min(MaxZoom, Math.Round(newScale, 3)));
+        double oldScale = _zoomScale;
+        if (Math.Abs(clamped - oldScale) < 0.001)
+        {
+            ZoomPercentText.Text = $"{Math.Round(clamped * 100)}%";
+            return;
+        }
+
+        double relX = 0.5, relY = 0.5;
+        if (anchorPoint.HasValue && CanvasScrollViewer.ExtentWidth > 0 && CanvasScrollViewer.ExtentHeight > 0)
+        {
+            relX = (CanvasScrollViewer.HorizontalOffset + anchorPoint.Value.X) / CanvasScrollViewer.ExtentWidth;
+            relY = (CanvasScrollViewer.VerticalOffset + anchorPoint.Value.Y) / CanvasScrollViewer.ExtentHeight;
+        }
+
+        _zoomScale = clamped;
+        CanvasZoomTransform.ScaleX = clamped;
+        CanvasZoomTransform.ScaleY = clamped;
+        ZoomPercentText.Text = $"{Math.Round(clamped * 100)}%";
+        UpdateIdleCanvasCursor();
+
+        if (anchorPoint.HasValue)
+        {
+            CanvasScrollViewer.UpdateLayout();
+            double targetH = relX * CanvasScrollViewer.ExtentWidth - anchorPoint.Value.X;
+            double targetV = relY * CanvasScrollViewer.ExtentHeight - anchorPoint.Value.Y;
+            CanvasScrollViewer.ScrollToHorizontalOffset(Math.Max(0, Math.Min(CanvasScrollViewer.ScrollableWidth, targetH)));
+            CanvasScrollViewer.ScrollToVerticalOffset(Math.Max(0, Math.Min(CanvasScrollViewer.ScrollableHeight, targetV)));
+        }
+    }
+
+    private void ZoomIn_Click(object sender, RoutedEventArgs e) => SetZoom(_zoomScale * 1.18, anchorPoint: null);
+    private void ZoomOut_Click(object sender, RoutedEventArgs e) => SetZoom(_zoomScale / 1.18, anchorPoint: null);
+
+    private void ZoomResetToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (Math.Abs(_zoomScale - 1.0) < 0.02)
+            ApplyInitialFitZoom();
+        else
+            SetZoom(1.0, anchorPoint: null);
+    }
+
+    private void CanvasScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+        bool isTallScrollable = _dipHeight > _dipWidth * 1.8 && CanvasScrollViewer.ScrollableHeight > 20;
+        // Allow seamless scroll-wheel zoom in OCR mode too (just like WeChat OCR viewer!)
+        bool wheelZoom = ctrl || (_annotationController.ActiveTool == AnnotationTool.None && !isTallScrollable);
+
+        if (wheelZoom)
+        {
+            double factor = e.Delta > 0 ? 1.14 : (1.0 / 1.14);
+            SetZoom(_zoomScale * factor, e.GetPosition(CanvasScrollViewer));
+            e.Handled = true;
+        }
+    }
+
+    private void CanvasScrollViewer_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_isRenaming) return;
+
+        bool canScroll = CanvasScrollViewer.ScrollableWidth > 1 || CanvasScrollViewer.ScrollableHeight > 1;
+        bool wantPan = e.ChangedButton == MouseButton.Middle ||
+                       (e.ChangedButton == MouseButton.Left && (_isSpaceHeld || (canScroll && !_ocrController.IsActive && _annotationController.ActiveTool == AnnotationTool.None)));
+
+        if (wantPan)
+        {
+            _isPanning = true;
+            _panStartPoint = e.GetPosition(CanvasScrollViewer);
+            _panStartOffsetX = CanvasScrollViewer.HorizontalOffset;
+            _panStartOffsetY = CanvasScrollViewer.VerticalOffset;
+            CanvasScrollViewer.Cursor = Cursors.ScrollAll;
+            CanvasScrollViewer.CaptureMouse();
+            e.Handled = true;
+        }
+    }
+
+    private void CanvasScrollViewer_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!_isPanning) return;
+        var pos = e.GetPosition(CanvasScrollViewer);
+        CanvasScrollViewer.ScrollToHorizontalOffset(Math.Max(0, Math.Min(CanvasScrollViewer.ScrollableWidth, _panStartOffsetX - (pos.X - _panStartPoint.X))));
+        CanvasScrollViewer.ScrollToVerticalOffset(Math.Max(0, Math.Min(CanvasScrollViewer.ScrollableHeight, _panStartOffsetY - (pos.Y - _panStartPoint.Y))));
+        e.Handled = true;
+    }
+
+    private void CanvasScrollViewer_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_isPanning) return;
+        _isPanning = false;
+        if (CanvasScrollViewer.IsMouseCaptured)
+            CanvasScrollViewer.ReleaseMouseCapture();
+        CanvasScrollViewer.Cursor = Cursors.Arrow;
+        UpdateIdleCanvasCursor();
+        e.Handled = true;
+    }
+
+    private void UpdateIdleCanvasCursor()
+    {
+        if (_annotationController.ActiveTool != AnnotationTool.None) return;
+        bool canScroll = CanvasScrollViewer.ScrollableWidth > 1 || CanvasScrollViewer.ScrollableHeight > 1;
+        CanvasSurface.Cursor = (_isSpaceHeld || canScroll) ? Cursors.Hand : Cursors.Arrow;
+    }
+
+    private void OnPreviewKeyUp(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Space)
+        {
+            _isSpaceHeld = false;
+            UpdateIdleCanvasCursor();
+        }
     }
 
     private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (_isRenaming) return;
+
+        bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+        if (ctrl && !_annotationController.IsEditingText)
+        {
+            if (e.Key is Key.OemPlus or Key.Add)
+            {
+                SetZoom(_zoomScale * 1.18, anchorPoint: null);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key is Key.OemMinus or Key.Subtract)
+            {
+                SetZoom(_zoomScale / 1.18, anchorPoint: null);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key is Key.D0 or Key.NumPad0)
+            {
+                ApplyInitialFitZoom();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key is Key.D1 or Key.NumPad1)
+            {
+                SetZoom(1.0, anchorPoint: null);
+                e.Handled = true;
+                return;
+            }
+        }
+
+        if (e.Key == Key.Space && !_annotationController.IsEditingText)
+        {
+            _isSpaceHeld = true;
+            UpdateIdleCanvasCursor();
+        }
+
         if (_ocrController.IsActive)
         {
             if (e.Key == Key.Escape)
             {
-                ExitOcrMode();
+                if (_autoStartOcr) Close();
+                else ExitOcrMode();
                 e.Handled = true;
             }
             else if (e.Key == Key.C && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
@@ -218,7 +513,10 @@ public partial class ScreenshotEditorWindow : Window
         AnnotationStyleBar.Visibility = tool != AnnotationTool.None ? Visibility.Visible : Visibility.Collapsed;
         ColorSwatchesPanel.Visibility = tool == AnnotationTool.Mosaic ? Visibility.Collapsed : Visibility.Visible;
         if (tool != AnnotationTool.None)
+        {
+            if (_ocrController.IsActive) ExitOcrMode();
             FrameStyleBar.Visibility = Visibility.Collapsed;
+        }
 
         CanvasSurface.Cursor = tool switch
         {
@@ -351,12 +649,21 @@ public partial class ScreenshotEditorWindow : Window
 
     private void UndoButton_Click(object sender, RoutedEventArgs e) => _annotationController.Undo();
 
-    private async void OcrButton_Click(object sender, RoutedEventArgs e)
+    private void OcrButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ocrController.IsActive)
+            ExitOcrMode();
+        else
+            BeginOcrRecognition();
+    }
+
+    private async void BeginOcrRecognition()
     {
         SetActiveTool(AnnotationTool.None);
         FrameStyleBar.Visibility = Visibility.Collapsed;
-        MainToolbarRow.Visibility = Visibility.Collapsed;
-        OcrActionBar.Visibility = Visibility.Visible;
+        OcrToolBtn.IsChecked = true;
+        OcrSidePanel.Visibility = Visibility.Visible;
+        SetOcrSidePlainText(AppLocalization.T("Str_ShotOcrRecognizing"));
 
         OcrOverlayHost.Width = _dipWidth;
         OcrOverlayHost.Height = _dipHeight;
@@ -369,67 +676,125 @@ public partial class ScreenshotEditorWindow : Window
             return;
 
         _ocrController.DisplayResult(result, _dipWidth, _dipHeight);
+        if (_ocrController.HasRecognizedText)
+            RebuildOcrSideDocument();
+        else
+            SetOcrSidePlainText(AppLocalization.T(result.ErrorKey ?? "Str_ShotOcrEmpty"));
         SyncOcrToolbarState();
+    }
+
+    private void SetOcrSidePlainText(string message)
+    {
+        _ocrSideRuns.Clear();
+        var doc = new FlowDocument { PagePadding = new Thickness(0) };
+        doc.Blocks.Add(new Paragraph(new Run(message) { Foreground = OcrSideNormalFg }) { Margin = new Thickness(0, 0, 0, 4) });
+        OcrSideRichText.Document = doc;
+    }
+
+    private void RebuildOcrSideDocument()
+    {
+        _ocrSideRuns.Clear();
+        var doc = new FlowDocument { PagePadding = new Thickness(0) };
+        var tokens = _ocrController.CurrentTokens;
+        Paragraph? curPara = null;
+        int curLine = -1;
+        string? prevText = null;
+
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            var tok = tokens[i];
+            if (tok.LineIndex != curLine || curPara is null)
+            {
+                curLine = tok.LineIndex;
+                curPara = new Paragraph { Margin = new Thickness(0, 0, 0, 5), LineHeight = 20 };
+                doc.Blocks.Add(curPara);
+                prevText = null;
+            }
+            else if (prevText is not null && BigBangTokenizer.NeedsSpace(prevText, tok.Text))
+            {
+                curPara.Inlines.Add(new Run(" ") { Foreground = OcrSideNormalFg });
+            }
+
+            var run = new Run(tok.Text)
+            {
+                Foreground = OcrSideNormalFg,
+                Background = System.Windows.Media.Brushes.Transparent
+            };
+            curPara.Inlines.Add(run);
+            _ocrSideRuns.Add(run);
+            prevText = tok.Text;
+        }
+
+        OcrSideRichText.Document = doc;
+        SyncOcrSideHighlight();
+    }
+
+    private void SyncOcrSideHighlight()
+    {
+        if (_ocrSideRuns.Count == 0) return;
+        var selected = _ocrController.GetSelectedTokenIndices();
+        Run? firstSelected = null;
+
+        for (int i = 0; i < _ocrSideRuns.Count; i++)
+        {
+            bool isSel = selected.Contains(i);
+            var run = _ocrSideRuns[i];
+            if (isSel)
+            {
+                run.Background = OcrSideSelectedBg;
+                run.Foreground = System.Windows.Media.Brushes.White;
+                firstSelected ??= run;
+            }
+            else
+            {
+                run.Background = System.Windows.Media.Brushes.Transparent;
+                run.Foreground = OcrSideNormalFg;
+            }
+        }
+
+        if (firstSelected is not null)
+        {
+            if (OcrSidePanel.Visibility != Visibility.Visible)
+                OcrSidePanel.Visibility = Visibility.Visible;
+            try { firstSelected.BringIntoView(); } catch { }
+        }
+    }
+
+    private void OcrSideCopy_Click(object sender, RoutedEventArgs e)
+    {
+        var sideSelection = OcrSideRichText.Selection?.Text;
+        var text = !string.IsNullOrWhiteSpace(sideSelection)
+            ? sideSelection
+            : (_ocrController.SelectedCount > 0 ? _ocrController.SelectedText : _ocrController.AllText);
+        if (string.IsNullOrEmpty(text)) return;
+        _onCopyOcrText(text);
+        StatusFeedbackText.Text = AppLocalization.T("Str_ToastOcrCopied");
+    }
+
+    private void OcrSideSave_Click(object sender, RoutedEventArgs e)
+    {
+        var sideSelection = OcrSideRichText.Selection?.Text;
+        var text = !string.IsNullOrWhiteSpace(sideSelection)
+            ? sideSelection
+            : (_ocrController.SelectedCount > 0 ? _ocrController.SelectedText : _ocrController.AllText);
+        if (string.IsNullOrEmpty(text)) return;
+        _onSaveOcrText(text);
+        StatusFeedbackText.Text = AppLocalization.T("Str_ToastOcrCopied");
     }
 
     private void SyncOcrToolbarState()
     {
-        int count = _ocrController.SelectedCount;
-        bool hasAny = _ocrController.HasRecognizedText;
-
-        OcrCopySelectedBtn.IsEnabled = count > 0;
-        OcrCopySelectedBtn.Content = count > 0
-            ? AppLocalization.F("Str_ShotOcrCopySelectedCount", count)
-            : AppLocalization.T("Str_ShotOcrCopySelected");
-        OcrSaveClipBtn.IsEnabled = hasAny;
-        OcrCopyAllBtn.IsEnabled = hasAny;
-        OcrSplitModeBtn.Content = AppLocalization.T(
-            _ocrController.IsCharSplitMode ? "Str_ShotOcrSmartPhrase" : "Str_ShotOcrSplitChars");
+        SyncOcrSideHighlight();
     }
 
-    private void OcrCopySelected_Click(object sender, RoutedEventArgs e)
-    {
-        var text = _ocrController.SelectedText;
-        if (string.IsNullOrEmpty(text)) return;
-        _onCopyOcrText(text);
-        StatusFeedbackText.Text = AppLocalization.T("Str_ToastOcrCopied");
-        ExitOcrMode();
-    }
-
-    private void OcrSaveClip_Click(object sender, RoutedEventArgs e)
-    {
-        var text = _ocrController.SelectedCount > 0 ? _ocrController.SelectedText : _ocrController.AllText;
-        if (string.IsNullOrEmpty(text)) return;
-        _onSaveOcrText(text);
-        StatusFeedbackText.Text = AppLocalization.T("Str_ToastOcrCopied");
-        ExitOcrMode();
-    }
-
-    private void OcrCopyAll_Click(object sender, RoutedEventArgs e)
-    {
-        var text = _ocrController.AllText;
-        if (string.IsNullOrEmpty(text)) return;
-        _onCopyOcrText(text);
-        StatusFeedbackText.Text = AppLocalization.T("Str_ToastOcrCopied");
-        ExitOcrMode();
-    }
-
-    private void OcrToggleSplitMode_Click(object sender, RoutedEventArgs e)
-    {
-        _ocrController.ToggleSplitMode(_dipWidth, _dipHeight);
-        SyncOcrToolbarState();
-    }
-
-    private void OcrSelectAll_Click(object sender, RoutedEventArgs e) => _ocrController.SelectAll();
-    private void OcrClearSelection_Click(object sender, RoutedEventArgs e) => _ocrController.ClearSelection();
     private void OcrBack_Click(object sender, RoutedEventArgs e) => ExitOcrMode();
 
     private void ExitOcrMode()
     {
         _ocrGeneration++;
         _ocrController.Hide();
-        OcrActionBar.Visibility = Visibility.Collapsed;
-        MainToolbarRow.Visibility = Visibility.Visible;
+        OcrSidePanel.Visibility = Visibility.Collapsed;
+        OcrToolBtn.IsChecked = false;
     }
 
     private Win32ScreenCapture.CroppedImageData RenderCurrentImage()
@@ -459,7 +824,7 @@ public partial class ScreenshotEditorWindow : Window
     {
         var rendered = RenderCurrentImage();
         if (_onCopyImage(rendered))
-            StatusFeedbackText.Text = AppLocalization.F("Str_ToastShotCopied", rendered.Width, rendered.Height);
+            Close();
     }
 
     private void SaveToClipButton_Click(object sender, RoutedEventArgs e)
@@ -476,7 +841,9 @@ public partial class ScreenshotEditorWindow : Window
         {
             Title = AppLocalization.T("Str_ShotSaveDialogTitle"),
             Filter = "PNG (*.png)|*.png",
-            FileName = ScreenshotCacheService.BuildSuggestedFileName(_entry.TargetAppName, _entry.CapturedAtUtc)
+            FileName = ScreenshotCacheService.BuildSuggestedFileName(
+                !string.IsNullOrWhiteSpace(_entry.CustomTitle) ? _entry.CustomTitle : _entry.TargetAppName,
+                _entry.CapturedAtUtc)
         };
         if (dialog.ShowDialog(this) == true)
         {

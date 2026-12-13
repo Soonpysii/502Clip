@@ -1,0 +1,100 @@
+<Window x:Class="AgyClip.Views.ScreenRecordingPreviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{DynamicResource Str_RecPreviewTitle}"
+        Icon="pack://application:,,,/Resources/502Clip.ico"
+        Width="780"
+        Height="560"
+        MinWidth="540"
+        MinHeight="380"
+        Topmost="True"
+        WindowStartupLocation="CenterScreen"
+        Background="#F2F2F7"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header metadata & temporary cache notice -->
+        <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E5E5EA" BorderThickness="0,0,0,1" Padding="16,10">
+            <Grid>
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="MetaSummaryText" FontSize="13" FontWeight="SemiBold" Foreground="#1D1D1F" VerticalAlignment="Center" />
+                        <Border Background="#FFF1E6" BorderBrush="#FF6B00" BorderThickness="1" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="AudioTagText" FontSize="10.5" FontWeight="SemiBold" Foreground="#FF6B00" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="{DynamicResource Str_RecTempCacheNotice}" FontSize="11.5" Foreground="#8E8E93" Margin="0,3,0,0" />
+                </StackPanel>
+                <TextBlock x:Name="StatusText" HorizontalAlignment="Right" VerticalAlignment="Center"
+                           FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrandOrangeBrush}" />
+            </Grid>
+        </Border>
+
+        <!-- Video preview player -->
+        <Border Grid.Row="1" Background="#121216" Padding="12">
+            <MediaElement x:Name="VideoPlayer"
+                          LoadedBehavior="Manual"
+                          UnloadedBehavior="Manual"
+                          Stretch="Uniform"
+                          ScrubbingEnabled="True"
+                          MediaOpened="VideoPlayer_MediaOpened"
+                          MediaEnded="VideoPlayer_MediaEnded" />
+        </Border>
+
+        <!-- Playback controls + Save / Copy / Discard -->
+        <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="#E5E5EA" BorderThickness="0,1,0,0" Padding="14,10">
+            <StackPanel>
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="PlayPauseBtn"
+                            Grid.Column="0"
+                            Content="⏸"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Width="32" Height="28" Padding="0" Margin="0,0,10,0"
+                            Click="PlayPause_Click" />
+                    <Slider x:Name="SeekSlider"
+                            Grid.Column="1"
+                            Minimum="0" Maximum="100"
+                            VerticalAlignment="Center"
+                            PreviewMouseLeftButtonDown="SeekSlider_DragStart"
+                            PreviewMouseLeftButtonUp="SeekSlider_DragEnd" />
+                    <TextBlock x:Name="TimeCodeText"
+                               Grid.Column="2"
+                               Text="00:00 / 00:00"
+                               FontSize="11.5"
+                               FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                               Foreground="#636366"
+                               VerticalAlignment="Center"
+                               Margin="10,0,0,0" />
+                </Grid>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="{DynamicResource Str_RecDiscardClose}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Height="32" Padding="14,0" FontSize="12" Margin="0,0,8,0"
+                            Click="DiscardClose_Click" />
+                    <Button Content="{DynamicResource Str_RecCopyFile}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Height="32" Padding="14,0" FontSize="12" Margin="0,0,8,0"
+                            Click="CopyVideoFile_Click" />
+                    <Button Content="{DynamicResource Str_RecSaveVideo}"
+                            Background="{DynamicResource BrandOrangeBrush}"
+                            Foreground="#FFFFFF"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Height="32" Padding="16,0" FontSize="12"
+                            Click="SaveVideo_Click" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

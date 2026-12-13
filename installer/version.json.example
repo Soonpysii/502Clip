@@ -1,0 +1,11 @@
+{
+  "version": "2.0.0",
+  "publishedAt": "2026-12-13",
+  "installerUrl": "https://502clip.com/downloads/502Clip-Setup-2.0.0.exe",
+  "portableUrl": "https://502clip.com/downloads/502Clip-Portable-2.0.0-win-x64.zip",
+  "sha256Installer": "",
+  "sha256Portable": "",
+  "releasePageUrl": "https://502clip.com",
+  "notesZh": "v2.0.0 重大升级：横竖条溢出滑动、截图二次编辑缩放与置顶弹出、微信式原位 OCR、贴边单桌宠收起与防丢回弹、截图收录改名、滚动长截图拼接、可选音频原生 MP4 区域录屏及官网检查更新。",
+  "notesEn": "v2.0.0 major upgrade: strip scrolling, zoomable & topmost screenshot editor, WeChat-style in-place OCR, single-pet edge auto-hide & rebound, screenshot rename, scrolling long screenshot, native MP4 region screen recording with optional audio, and built-in update checker."
+}

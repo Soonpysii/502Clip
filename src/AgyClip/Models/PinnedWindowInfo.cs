@@ -20,7 +20,10 @@ public enum ScreenshotAction
     CopyToClipboard,
     SaveToLibraryAndCopy,
     SavePngFile,
-    ArchiveToScreenshotCache
+    ArchiveToScreenshotCache,
+    StartLongScreenshot,
+    StartScreenRecording,
+    OpenOcrViewer
 }
 
 /// <summary>

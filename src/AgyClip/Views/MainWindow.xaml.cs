@@ -60,7 +60,7 @@ public partial class MainWindow : Window
         Opacity = 1.0;
 
         _dragController = new WindowDragController(this);
-        _layoutController = new WindowLayoutController(this, _settingsStore, _foregroundTracker, () => (_viewModel.DisplayMode, _dragController.IsDragging));
+        _layoutController = new WindowLayoutController(this, _settingsStore, _foregroundTracker, () => (_viewModel.DisplayMode, _dragController.IsDragging), mode => SetDisplayMode(mode, isAutoSwitch: true));
         _layoutController.ApplyDimensions(Settings.DisplayMode);
         _screenshotController = new ScreenshotController(this, _library, _settingsStore, _foregroundTracker, _clipboardCoordinator, _screenshotCache, _viewModel, ShowToast, RestoreAfterScreenshot, open => _isDialogOpen = open);
         _windowPinController = new WindowPinDropController(this, windowPinService, _settingsStore);
@@ -68,13 +68,12 @@ public partial class MainWindow : Window
         _windowPinController.FeedbackToastRequested += (_, msg) => ShowToast(msg);
         _windowPinController.PinnedCountChanged += (_, count) => _viewModel.PinnedWindowCount = count;
 
-        _edgeDock = new EdgeDockBehavior(
-            this,
-            _settingsStore,
+        _edgeDock = new EdgeDockBehavior(this, _settingsStore,
             canDockAndAutoHide: () => _viewModel.DisplayMode == WindowDisplayMode.Standard,
-            isInteractionBusy: () => _dragController.IsDragging || _layoutController.IsResizing || _isDialogOpen || _isContextMenuOpen || _isSearchFocused || _screenshotController.IsCapturing || _windowPinController.IsDraggingForeignWindow || ClipItemReorderHelper.IsReordering);
-        _edgeDock.StateChanged += (_, state) => CollapsedHandleControl.SetState(state.IsCollapsed, state.Edge);
-
+            isInteractionBusy: () => _dragController.IsDragging || _layoutController.IsResizing || _isDialogOpen || _isContextMenuOpen || _isSearchFocused || _screenshotController.IsCapturing || _windowPinController.IsDraggingForeignWindow || ClipItemReorderHelper.IsReordering,
+            isCompactStripMode: () => _viewModel.DisplayMode != WindowDisplayMode.Standard, backdropElement: ShellBackdrop, shellElement: RootShell, shellScale: ShellScale, stripViewsElement: StripViewsLayer, collapsedHandleElement: CollapsedHandleControl);
+        _edgeDock.StateChanged += (_, state) => { _viewModel.IsPetCapsuleCollapsed = state.IsPetCapsule; CollapsedHandleControl.SetState(state.IsCollapsed, state.Edge, state.IsPetCapsule); };
+        _edgeDock.CompactPetDockExited += (_, _) => { _layoutController.ApplyDimensions(_viewModel.DisplayMode); _layoutController.PositionForMode(_viewModel.DisplayMode, _edgeDock.CurrentEdge); };
         _dragController.DragCompleted += (_, _) =>
         {
             _edgeDock.SnapAfterDrag();
@@ -102,7 +101,7 @@ public partial class MainWindow : Window
         _foregroundTracker.ActiveAppChanged += (_, app) => Dispatcher.BeginInvoke(() => _viewModel.SetActiveApp(app, forceSwitch: false));
         _clipboardCoordinator.ItemCaptured += (_, _) => Dispatcher.BeginInvoke(() => { _viewModel.RefreshApps(); _viewModel.RefreshItems(); });
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => Dispatcher.Invoke(() => _viewModel.IsAutoCaptureEnabled = enabled);
-        _settingsStore.SettingsChanged += (_, s) => Dispatcher.BeginInvoke(() => _viewModel.SyncAutoPasteFromSettings(s.AutoPasteOnClick));
+        _settingsStore.SettingsChanged += (_, s) => Dispatcher.BeginInvoke(() => { _viewModel.SyncAutoPasteFromSettings(s.AutoPasteOnClick); _viewModel.SyncCompactAutoHideFromSettings(s.CompactStripAutoHideAsPet); _edgeDock.SyncPolling(); _edgeDock.SyncOpacity(); });
         AppLocalization.LanguageChanged += (_, _) => Dispatcher.BeginInvoke(_viewModel.RefreshLocalization);
     }
 
@@ -132,11 +131,11 @@ public partial class MainWindow : Window
         StandardView.ScreenshotCacheItemClicked += (_, vm) => _screenshotController.OpenCachedScreenshotForEdit(vm);
         StandardView.ScreenshotCacheFavoriteClicked += (_, vm) => ShowToast(AppLocalization.T(_viewModel.ToggleScreenshotFavorite(vm) ? "Str_ToastFavorited" : "Str_ToastUnfavorited"));
         StandardView.ScreenshotCacheCopyClicked += (_, vm) => _screenshotController.CopyCachedScreenshot(vm);
+        StandardView.ScreenshotCacheRenameClicked += (_, vm) => _screenshotController.RenameCachedScreenshot(vm);
         StandardView.ScreenshotCacheDeleteClicked += (_, vm) => _screenshotController.DeleteCachedScreenshot(vm);
         StandardView.ScreenshotCacheClearClicked += (_, _) => _screenshotController.ClearScreenshotCache();
         StandardView.ResizeDelta += (_, d) => _layoutController.ResizeStandard(d.DLeft, d.DTop, d.DWidth, d.DHeight, _edgeDock.CurrentEdge);
         StandardView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
-
         HorizontalView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         HorizontalView.GripPetContextMenuRequested += (_, target) => ShowGripPetMenu(target);
         HorizontalView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
@@ -217,20 +216,19 @@ public partial class MainWindow : Window
     public Task StartScreenshotAsync() => _screenshotController.StartCaptureAsync();
     public void UnpinAllExternalWindows() => _windowPinController.UnpinAll();
 
-    private void RestoreAfterScreenshot()
+    private void RestoreAfterScreenshot(bool wasVisible)
     {
+        if (!wasVisible) return;
         if (!IsVisible) Show();
         Topmost = true;
-        _edgeDock.Expand(animate: false);
-        _edgeDock.SyncPolling();
-        AnimateShellEntrance();
+        if (_edgeDock.IsCollapsed) { _edgeDock.SyncOpacity(); return; }
+        _edgeDock.SyncPolling(); AnimateShellEntrance();
     }
-
-    public void SetDisplayMode(WindowDisplayMode newMode)
+    public void SetDisplayMode(WindowDisplayMode newMode, bool isAutoSwitch = false)
     {
         if (_viewModel.DisplayMode == newMode && !_edgeDock.IsCollapsed) return;
-
-        _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
+        if (!isAutoSwitch) _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
+        _edgeDock.ExitCollapsedStateForModeSwitch();
         BeginAnimation(LeftProperty, null);
         BeginAnimation(TopProperty, null);
 
@@ -240,8 +238,8 @@ public partial class MainWindow : Window
         _settingsStore.Update(s => s.DisplayMode = newMode);
         _layoutController.ApplyDimensions(newMode);
         _layoutController.PositionForMode(newMode, _edgeDock.CurrentEdge);
-        _edgeDock.SyncPolling();
-        AnimateShellEntrance();
+        if (!isAutoSwitch) _layoutController.RecordManualStripModePreference(newMode);
+        _edgeDock.SyncPolling(); AnimateShellEntrance();
     }
 
     public void ToggleShowOrExpand() => _edgeDock.ToggleVisibilityOrCollapse();
@@ -417,7 +415,8 @@ public partial class MainWindow : Window
         else if (_viewModel.DisplayMode == WindowDisplayMode.Standard && Settings.DefaultDockEdge != DockEdge.None)
             _layoutController.PositionForMode(_viewModel.DisplayMode, _edgeDock.CurrentEdge);
         _hotkeys.Register(_hwnd, Settings);
-        _edgeDock.Expand(animate: true); _edgeDock.SyncPolling();
+        if (!_edgeDock.IsCollapsed) _edgeDock.Expand(animate: true);
+        _edgeDock.SyncPolling(); _edgeDock.SyncOpacity();
         if (_foregroundTracker.CurrentApp is not null && _viewModel.IsAutoFollowEnabled)
             _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true);
         else _viewModel.RefreshItems();

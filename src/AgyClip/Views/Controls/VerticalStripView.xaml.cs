@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using AgyClip.Models;
@@ -30,6 +31,7 @@ public partial class VerticalStripView : UserControl
     {
         InitializeComponent();
         _reorderHelper = new ClipItemReorderHelper(ClipItemsControl, isHorizontal: false, ids => ItemsReordered?.Invoke(this, ids));
+        Loaded += (_, _) => UpdateScrollChrome();
     }
 
     private void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => DragSurfaceMouseDown?.Invoke(this, e);
@@ -50,6 +52,54 @@ public partial class VerticalStripView : UserControl
     private void Hide_Click(object sender, RoutedEventArgs e) => HideClicked?.Invoke(this, EventArgs.Empty);
     private void Resize_DragDelta(object sender, DragDeltaEventArgs e) => ResizeHeightDelta?.Invoke(this, e.VerticalChange);
     private void Resize_DragCompleted(object sender, DragCompletedEventArgs e) => ResizeCompleted?.Invoke(this, EventArgs.Empty);
+
+    private void ScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (ChipsScrollViewer.ScrollableHeight <= 1) return;
+        ChipsScrollViewer.ScrollToVerticalOffset(ChipsScrollViewer.VerticalOffset - e.Delta * 0.65);
+        e.Handled = true;
+    }
+
+    private void ScrollUp_Click(object sender, RoutedEventArgs e)
+    {
+        double step = Math.Max(74, ChipsScrollViewer.ViewportHeight * 0.72);
+        ChipsScrollViewer.ScrollToVerticalOffset(Math.Max(0, ChipsScrollViewer.VerticalOffset - step));
+    }
+
+    private void ScrollDown_Click(object sender, RoutedEventArgs e)
+    {
+        double step = Math.Max(74, ChipsScrollViewer.ViewportHeight * 0.72);
+        ChipsScrollViewer.ScrollToVerticalOffset(Math.Min(ChipsScrollViewer.ScrollableHeight, ChipsScrollViewer.VerticalOffset + step));
+    }
+
+    private void ChipsScrollViewer_ScrollChanged(object sender, ScrollChangedEventArgs e) => UpdateScrollChrome();
+
+    private void UpdateScrollChrome()
+    {
+        double scrollable = ChipsScrollViewer.ScrollableHeight;
+        bool hasOverflow = scrollable > 1.5;
+
+        ScrollUpButton.Visibility = hasOverflow && ChipsScrollViewer.VerticalOffset > 1.5
+            ? Visibility.Visible : Visibility.Collapsed;
+        ScrollDownButton.Visibility = hasOverflow && (scrollable - ChipsScrollViewer.VerticalOffset) > 1.5
+            ? Visibility.Visible : Visibility.Collapsed;
+        ScrollProgressTrack.Visibility = hasOverflow ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!hasOverflow) return;
+
+        double trackH = ScrollProgressTrack.ActualHeight;
+        if (trackH <= 2) trackH = Math.Max(20, ChipsScrollViewer.ViewportHeight);
+
+        double ratio = ChipsScrollViewer.ExtentHeight > 0
+            ? Math.Max(0.16, Math.Min(1.0, ChipsScrollViewer.ViewportHeight / ChipsScrollViewer.ExtentHeight))
+            : 1.0;
+        double thumbH = Math.Max(18, trackH * ratio);
+        double progress = scrollable > 0 ? Math.Max(0, Math.Min(1, ChipsScrollViewer.VerticalOffset / scrollable)) : 0;
+        double top = (trackH - thumbH) * progress;
+
+        ScrollProgressThumb.Height = thumbH;
+        ScrollProgressThumb.Margin = new Thickness(0, Math.Max(0, top), 0, 0);
+    }
 
     private void Chip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {

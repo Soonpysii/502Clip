@@ -25,6 +25,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool _isAutoFollowEnabled = true;
     private bool _isAutoCaptureEnabled;
     private bool _isAutoPasteEnabled;
+    private bool _isCompactAutoHidePetEnabled;
+    private bool _isPetCapsuleCollapsed;
     private bool _isLockedExpanded;
     private string _activeAppKey = AppProfile.GlobalKey;
     private string _activeProfileKey = AppProfile.GlobalKey;
@@ -147,8 +149,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public bool IsStandardMode => _displayMode == WindowDisplayMode.Standard;
-    public bool IsCompactHorizontalMode => _displayMode == WindowDisplayMode.CompactHorizontal;
-    public bool IsCompactVerticalMode => _displayMode == WindowDisplayMode.CompactVertical;
+    public bool IsCompactHorizontalMode => _displayMode == WindowDisplayMode.CompactHorizontal && !_isPetCapsuleCollapsed;
+    public bool IsCompactVerticalMode => _displayMode == WindowDisplayMode.CompactVertical && !_isPetCapsuleCollapsed;
+
+    public bool IsPetCapsuleCollapsed
+    {
+        get => _isPetCapsuleCollapsed;
+        set
+        {
+            if (_isPetCapsuleCollapsed != value)
+            {
+                _isPetCapsuleCollapsed = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsCompactHorizontalMode));
+                OnPropertyChanged(nameof(IsCompactVerticalMode));
+            }
+        }
+    }
 
     public string SaveButtonLabel => _scopeMode == ViewScopeMode.GlobalSnippets
         ? AppLocalization.T("Str_SaveClipGlobalBtn")
@@ -244,6 +261,29 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             _isAutoPasteEnabled = enabled;
             OnPropertyChanged(nameof(IsAutoPasteEnabled));
             RefreshFooter();
+        }
+    }
+
+    public bool IsCompactAutoHidePetEnabled
+    {
+        get => _isCompactAutoHidePetEnabled;
+        set
+        {
+            if (_isCompactAutoHidePetEnabled != value)
+            {
+                _isCompactAutoHidePetEnabled = value;
+                _settingsStore.Update(s => s.CompactStripAutoHideAsPet = value);
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public void SyncCompactAutoHideFromSettings(bool enabled)
+    {
+        if (_isCompactAutoHidePetEnabled != enabled)
+        {
+            _isCompactAutoHidePetEnabled = enabled;
+            OnPropertyChanged(nameof(IsCompactAutoHidePetEnabled));
         }
     }
 
@@ -395,6 +435,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _isAutoFollowEnabled = settings.AutoFollowForegroundApp;
         _isAutoCaptureEnabled = settings.AutoCaptureClipboard;
         _isAutoPasteEnabled = settings.AutoPasteOnClick;
+        _isCompactAutoHidePetEnabled = settings.CompactStripAutoHideAsPet;
         _isLockedExpanded = !settings.AutoHideWhenDocked || settings.DefaultDockEdge == DockEdge.None;
         _activeAppDisplayName = AppLocalization.T("Str_GlobalScope");
         _activeGripPet = gripPetCatalog?.GetActivePet(settings.GripPetId) ?? new GripPetDefinition();

@@ -256,8 +256,9 @@ public sealed class FavoritesAndGripPetTests : IDisposable
         var store = new AppSettingsStore(repo);
 
         Assert.Equal("pixel-cat", store.Current.GripPetId);
-        Assert.Equal(DockEdge.None, store.Current.DefaultDockEdge);
-        Assert.Equal(WindowDisplayMode.Standard, store.Current.DisplayMode);
+        Assert.Equal(DockEdge.Right, store.Current.DefaultDockEdge);
+        Assert.Equal(WindowDisplayMode.CompactVertical, store.Current.DisplayMode);
+        Assert.True(store.Current.CompactStripAutoHideAsPet);
         Assert.False(store.Current.AutoHideWhenDocked);
         store.Update(s => s.GripPetId = "chomp-ball");
         store.Reload();

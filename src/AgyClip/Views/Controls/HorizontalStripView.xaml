@@ -10,6 +10,7 @@
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
 
         <!-- Left Control Group: DIY Grip Pet + App Icon + Add + Favorites + Auto-Paste + Screenshot + Pin Badge -->
@@ -118,7 +119,7 @@
                               HorizontalScrollBarVisibility="Hidden"
                               VerticalScrollBarVisibility="Disabled"
                               ScrollChanged="ChipsScrollViewer_ScrollChanged">
-                    <ItemsControl x:Name="ClipItemsControl" ItemsSource="{Binding Items}">
+                    <ItemsControl x:Name="ClipItemsControl">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" />
@@ -222,17 +223,22 @@
                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6"
                       StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
             </Button>
-            <Thumb Width="8" Height="28" Cursor="SizeWE"
-                   DragDelta="Resize_DragDelta" DragCompleted="Resize_DragCompleted"
-                   ToolTip="{DynamicResource Str_ResizeWidthTooltip}">
-                <Thumb.Template>
-                    <ControlTemplate TargetType="Thumb">
-                        <Border Background="Transparent">
-                            <Border Width="2.5" Height="14" CornerRadius="1.5" Background="{DynamicResource GripThumbBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                    </ControlTemplate>
-                </Thumb.Template>
-            </Thumb>
         </StackPanel>
+
+        <!-- Always-reachable right resize thumb in its own dedicated column -->
+        <Thumb Grid.Column="3"
+               Width="10" Height="32"
+               Margin="1,0,-2,0"
+               Cursor="SizeWE"
+               DragDelta="Resize_DragDelta" DragCompleted="Resize_DragCompleted"
+               ToolTip="{DynamicResource Str_ResizeWidthTooltip}">
+            <Thumb.Template>
+                <ControlTemplate TargetType="Thumb">
+                    <Border Background="Transparent">
+                        <Border Width="2.5" Height="14" CornerRadius="1.5" Background="{DynamicResource GripThumbBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Thumb.Template>
+        </Thumb>
     </Grid>
 </UserControl>

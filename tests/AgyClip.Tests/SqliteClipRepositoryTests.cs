@@ -179,7 +179,8 @@ public sealed class SqliteClipRepositoryTests : IDisposable
         Assert.Null(loaded.LastLeft);
         Assert.Null(loaded.CompactHorizontalLeft);
         Assert.Null(loaded.CompactVerticalLeft);
-        Assert.Equal(WindowDisplayMode.Standard, loaded.DisplayMode);
+        Assert.Equal(WindowDisplayMode.CompactVertical, loaded.DisplayMode);
+        Assert.True(loaded.CompactStripAutoHideAsPet);
         Assert.False(loaded.AutoCaptureClipboard);
     }
 

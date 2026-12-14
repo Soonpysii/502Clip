@@ -2,12 +2,12 @@ namespace AgyClip.Models;
 
 public sealed class AppSettings
 {
-    public DockEdge DefaultDockEdge { get; set; } = DockEdge.None;
-    public WindowDisplayMode DisplayMode { get; set; } = WindowDisplayMode.Standard;
+    public DockEdge DefaultDockEdge { get; set; } = DockEdge.Right;
+    public WindowDisplayMode DisplayMode { get; set; } = WindowDisplayMode.CompactVertical;
     public string Language { get; set; } = "zh-CN";
     public string Theme { get; set; } = "glass-dark";
     public bool AutoHideWhenDocked { get; set; } = false;
-    public bool CompactStripAutoHideAsPet { get; set; } = false;
+    public bool CompactStripAutoHideAsPet { get; set; } = true;
     public int CollapseDelayMs { get; set; } = 350;
     public int ExpandDelayMs { get; set; } = 80;
     public int EdgeStripThickness { get; set; } = 14;

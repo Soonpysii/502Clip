@@ -531,9 +531,15 @@ public partial class GripPetControl : UserControl
             _fullUntilUtcMs = now + MoodHoldDurationMs;
             _idleAnimateUntilUtcMs = now;
             if (!wasAlreadyFull)
+            {
                 PlayFeedFullBounce();
+                SpawnSparkleBurst(warm: true, count: 8, isMilestone: true);
+            }
             else
+            {
+                SpawnSparkleBurst(warm: true, count: 5, minIntervalMs: 240);
                 resetFrame = false;
+            }
         }
         else if (trigger == GripPetState.Satisfied)
         {
@@ -541,15 +547,22 @@ public partial class GripPetControl : UserControl
             _satisfiedUntilUtcMs = now + MoodHoldDurationMs;
             _idleAnimateUntilUtcMs = now;
             if (!wasAlreadySatisfied)
+            {
                 PlayPetSatisfiedSwell();
+                SpawnSparkleBurst(warm: true, count: 8, isMilestone: true);
+            }
             else
+            {
+                SpawnSparkleBurst(warm: true, count: 5, minIntervalMs: 260);
                 resetFrame = false;
+            }
         }
         else if (trigger == GripPetState.Feed)
         {
             _feedUntilUtcMs = now + FeedDurationMs;
             _idleAnimateUntilUtcMs = now + IdleActiveMs;
             PlayPopSpring(1.16);
+            SpawnSparkleBurst(warm: true, count: 6, minIntervalMs: 120);
         }
         else if (trigger == GripPetState.Pet)
         {
@@ -560,12 +573,14 @@ public partial class GripPetControl : UserControl
                 PlayPopSpring(1.10);
             else
                 resetFrame = false;
+            SpawnSparkleBurst(warm: true, count: 5, minIntervalMs: 240);
         }
         else if (trigger == GripPetState.React)
         {
             _reactUntilUtcMs = now + ReactDurationMs;
             _idleAnimateUntilUtcMs = now + IdleActiveMs;
             PlayPopSpring(1.13);
+            SpawnSparkleBurst(warm: false, count: 6, minIntervalMs: 140);
         }
         else
         {
@@ -574,6 +589,8 @@ public partial class GripPetControl : UserControl
 
         SyncStateAndPlayback(forceResetFrame: resetFrame);
     }
+
+    private long _lastSparkleUtcMs;
 
     public static double ComputeMoodFadeProgress(long nowUtcMs, long moodUntilUtcMs)
     {
@@ -591,6 +608,40 @@ public partial class GripPetControl : UserControl
         var anim = new DoubleAnimation(peakScale, 1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease };
         PopScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
         PopScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+    }
+
+    /// <summary>
+    /// Emits a burst of 4-point sparkle stars via the ultra-light click-through PetSparkleOverlayWindow
+    /// so stars burst freely OUTSIDE the strip/capsule window border (1:1 502clip.com hero effect).
+    /// </summary>
+    private void SpawnSparkleBurst(bool warm, int count = 6, long minIntervalMs = 0, bool isMilestone = false)
+    {
+        if (!IsVisible || PreviewState is not null || PetImage.Visibility != Visibility.Visible)
+            return;
+
+        long now = NowMs();
+        if (minIntervalMs > 0 && now - _lastSparkleUtcMs < minIntervalMs)
+            return;
+        _lastSparkleUtcMs = now;
+
+        var hostWin = Window.GetWindow(this);
+        if (hostWin is null || !hostWin.IsVisible)
+            return;
+
+        try
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+            double sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+            double w = ActualWidth > 0 ? ActualWidth : PetSize;
+            double h = ActualHeight > 0 ? ActualHeight : PetSize;
+            var screenPx = PointToScreen(new System.Windows.Point(w * 0.5, h * 0.5));
+            var screenDip = new System.Windows.Point(screenPx.X / sx, screenPx.Y / sy);
+            PetSparkleOverlayWindow.EmitAt(screenDip, sx, sy, warm, count, isMilestone);
+        }
+        catch
+        {
+        }
     }
 
     private void PlayFeedFullBounce()

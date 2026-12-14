@@ -113,6 +113,7 @@ public partial class App : System.Windows.Application
     {
         try
         {
+            PetSparkleOverlayWindow.Shutdown();
             RapidOcrProcessService.Shutdown();
             _gripPetGrowth?.Flush();
             _foregroundTracker?.Dispose();

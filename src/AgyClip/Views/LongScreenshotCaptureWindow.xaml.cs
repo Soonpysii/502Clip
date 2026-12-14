@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -5,7 +6,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Threading;
 using AgyClip.Infrastructure;
 using AgyClip.Native;
 using AgyClip.Services;
@@ -16,14 +16,63 @@ namespace AgyClip.Views;
 
 /// <summary>
 /// Interactive rolling long-screenshot capture HUD paired with a click-through hollow orange border.
-/// Owns Win32ScreenCapture.RegionCapturer on a single dedicated background worker thread so GDI HDC
-/// affinity is 100% respected and UI stays completely responsive.
+/// Features:
+/// 1) Closed-loop step-capture-stitch auto-scroll (sends 1 gentle wheel notch, waits for frame settle,
+///    stitches, then advances — NEVER spams blind wheel events or hijacks the mouse with repeated SetCursorPos);
+/// 2) Global low-level emergency brake hooks (active ONLY while auto-scroll is running):
+///    moving mouse &gt;28px, clicking any mouse button, or pressing Esc/Space stops auto-scroll in 0ms;
+/// 3) Unified no-progress circuit breaker (stops cleanly after 5 consecutive non-appended steps regardless
+///    of whether the page reached bottom or failed alignment).
 /// </summary>
 public partial class LongScreenshotCaptureWindow : Window
 {
+    public const int AutoScrollMaxNoProgressSteps = 5;
+    private const int EmergencyMouseMoveThresholdPx = 28;
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_LAYERED = 0x00080000;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
+    private const uint WM_MOUSEWHEEL = 0x020A;
+
+    private const int WH_KEYBOARD_LL = 13;
+    private const int WH_MOUSE_LL = 14;
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_SYSKEYDOWN = 0x0104;
+    private const int WM_MOUSEMOVE = 0x0200;
+    private const int WM_LBUTTONDOWN = 0x0201;
+    private const int WM_RBUTTONDOWN = 0x0204;
+    private const int WM_MBUTTONDOWN = 0x0207;
+    private const uint LLMHF_INJECTED = 0x00000001;
+    private const uint VK_ESCAPE = 0x1B;
+    private const uint VK_SPACE = 0x20;
+
+    private delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSLLHOOKSTRUCT
+    {
+        public POINT pt;
+        public uint mouseData;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KBDLLHOOKSTRUCT
+    {
+        public uint vkCode;
+        public uint scanCode;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
 
     [DllImport("user32.dll")]
     private static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);
@@ -32,27 +81,63 @@ public partial class LongScreenshotCaptureWindow : Window
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetCursorPos(int x, int y);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT point);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string? lpModuleName);
+
     private readonly Rectangle _screenRectPx;
     private readonly double _scaleX;
     private readonly double _scaleY;
     private readonly LongScreenshotStitcher _stitcher;
     private readonly object _stitchLock = new();
-    private readonly DispatcherTimer _autoScrollTimer;
     private readonly Window _borderOverlay;
 
     private Thread? _captureThread;
     private volatile bool _stopRequested;
     private volatile bool _autoScrollActive;
     private volatile bool _cropScrollOnly;
-    private int _stagnantAutoTicks;
+    private volatile bool _autoUseCursorWheelFallback;
+    private volatile bool _autoCursorPositionedOnce;
+    private int _autoScrollWheelDelta = 120;
     private int _consecutiveMismatchTicks;
     private bool _finished;
+
+    // Emergency brake global hooks (installed ONLY while _autoScrollActive is true)
+    private IntPtr _kbHookHandle;
+    private IntPtr _mouseHookHandle;
+    private LowLevelHookProc? _kbHookProc;
+    private LowLevelHookProc? _mouseHookProc;
+    private POINT _autoScrollAnchorCursor;
+    private long _autoScrollIgnoreMoveUntilTick;
 
     public bool CompletedSuccessfully { get; private set; }
     public byte[]? FinalBgraPixels { get; private set; }
     public int FinalWidth { get; private set; }
     public int FinalHeight { get; private set; }
     public int FinalStride { get; private set; }
+
+    public static bool ShouldStopAutoScroll(int consecutiveNoProgressSteps) =>
+        consecutiveNoProgressSteps >= AutoScrollMaxNoProgressSteps;
 
     public LongScreenshotCaptureWindow(Rectangle screenRectPx, double scaleX, double scaleY)
     {
@@ -63,9 +148,6 @@ public partial class LongScreenshotCaptureWindow : Window
 
         _stitcher = new LongScreenshotStitcher(screenRectPx.Width);
         _borderOverlay = CreateClickThroughFrameWindow(screenRectPx, _scaleX, _scaleY, MediaColor.FromRgb(255, 107, 0));
-
-        _autoScrollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
-        _autoScrollTimer.Tick += (_, _) => SendAutoWheelStep();
 
         StatsText.Text = $"{screenRectPx.Width} × {screenRectPx.Height} px";
 
@@ -104,15 +186,122 @@ public partial class LongScreenshotCaptureWindow : Window
             capturer = new Win32ScreenCapture.RegionCapturer(_screenRectPx, bottomUp: false);
             var frameBuf = new byte[capturer.BufferLength];
             var prevRawBuf = new byte[capturer.BufferLength];
+            var preStepBuf = new byte[capturer.BufferLength];
             bool hasPrevRaw = false;
             int motionDeferCount = 0;
+            int autoNoProgressSteps = 0;
+            int autoPostMessageMisses = 0;
 
             while (!_stopRequested)
             {
+                if (_autoScrollActive && _stitcher.FrameCount > 0)
+                {
+                    // Closed-loop step: snapshot current frame -> send 1 gentle wheel notch -> wait for settle -> stitch
+                    if (!capturer.CaptureFrame(preStepBuf, drawCursor: false))
+                    {
+                        Thread.Sleep(50);
+                        continue;
+                    }
+
+                    if (!_autoScrollActive || _stopRequested) continue;
+
+                    int delta = Volatile.Read(ref _autoScrollWheelDelta);
+                    SendOneAutoScrollNotch(delta);
+
+                    // Wait for screen content to react and settle (up to ~340ms total)
+                    bool sawMotion = false;
+                    int stableStreak = 0;
+                    Buffer.BlockCopy(preStepBuf, 0, prevRawBuf, 0, preStepBuf.Length);
+
+                    for (int poll = 0; poll < 9 && _autoScrollActive && !_stopRequested; poll++)
+                    {
+                        Thread.Sleep(38);
+                        if (!capturer.CaptureFrame(frameBuf, drawCursor: false))
+                            break;
+
+                        double vsPreStep = ComputeFastFrameDiff(preStepBuf, frameBuf, capturer.Width, capturer.Height, capturer.Stride);
+                        double vsLastPoll = ComputeFastFrameDiff(prevRawBuf, frameBuf, capturer.Width, capturer.Height, capturer.Stride);
+                        Buffer.BlockCopy(frameBuf, 0, prevRawBuf, 0, frameBuf.Length);
+
+                        if (vsPreStep >= 0.75)
+                            sawMotion = true;
+
+                        if (sawMotion && vsLastPoll < 0.75)
+                        {
+                            stableStreak++;
+                            if (stableStreak >= 2)
+                                break;
+                        }
+                        else
+                        {
+                            stableStreak = 0;
+                        }
+                    }
+
+                    if (!_autoScrollActive || _stopRequested)
+                        continue;
+
+                    // If PostMessage WM_MOUSEWHEEL got zero visual motion on first try, switch once to cursor wheel fallback
+                    if (!sawMotion && !_autoUseCursorWheelFallback)
+                    {
+                        autoPostMessageMisses++;
+                        if (autoPostMessageMisses >= 1)
+                        {
+                            _autoUseCursorWheelFallback = true;
+                            continue;
+                        }
+                    }
+
+                    LongStitchStepResult step;
+                    System.Windows.Media.Imaging.BitmapSource? preview = null;
+                    lock (_stitchLock)
+                    {
+                        step = _stitcher.AppendFrame(frameBuf, capturer.Height);
+                        if (step.Appended)
+                            preview = _stitcher.BuildLivePreviewBitmap(maxPreviewHeightPx: 900);
+                    }
+
+                    if (step.Appended)
+                    {
+                        autoNoProgressSteps = 0;
+                        autoPostMessageMisses = 0;
+                        Interlocked.Exchange(ref _consecutiveMismatchTicks, 0);
+
+                        // Adaptive wheel step: if scroll delta was very small, keep 120; if healthy, maintain smooth pace
+                        if (step.AppendedRows > capturer.Height * 0.55)
+                            Volatile.Write(ref _autoScrollWheelDelta, 60);
+
+                        DispatchAppendedUi(step, preview);
+                        if (step.ReachedMaxHeight)
+                        {
+                            RequestStopAutoScroll(hintKey: "Str_LongShotMaxReached", isWarning: true);
+                        }
+                    }
+                    else
+                    {
+                        autoNoProgressSteps++;
+                        if (step.Status == LongStitchStatus.MismatchOrTooFast)
+                        {
+                            // Soften wheel delta to half-notch so large jumps in AutoShop/editors regain high overlap
+                            Volatile.Write(ref _autoScrollWheelDelta, 60);
+                        }
+
+                        if (ShouldStopAutoScroll(autoNoProgressSteps))
+                        {
+                            autoNoProgressSteps = 0;
+                            RequestStopAutoScroll(hintKey: "Str_LongShotAutoStopped", isWarning: false);
+                        }
+                    }
+
+                    continue;
+                }
+
+                // Manual scroll mode: smooth motion-settled capture at ~55ms cadence
+                autoNoProgressSteps = 0;
+                autoPostMessageMisses = 0;
+
                 if (capturer.CaptureFrame(frameBuf, drawCursor: false))
                 {
-                    // Lightweight motion-settle gate: avoid feeding mid-animation / mid-lazy-load blur frames
-                    // if the screen is still actively morphing (defer at most 2 ticks = ~110ms)
                     bool shouldFeed = true;
                     if (hasPrevRaw && _stitcher.FrameCount > 0)
                     {
@@ -144,27 +333,8 @@ public partial class LongScreenshotCaptureWindow : Window
 
                         if (step.Appended)
                         {
-                            Interlocked.Exchange(ref _stagnantAutoTicks, 0);
                             Interlocked.Exchange(ref _consecutiveMismatchTicks, 0);
-                            Dispatcher.BeginInvoke(() =>
-                            {
-                                if (_finished) return;
-                                if (preview is not null) LivePreviewImage.Source = preview;
-                                StatsText.Text = $"{_screenRectPx.Width} × {step.TotalHeight} px";
-                                if (step.ReachedMaxHeight)
-                                {
-                                    _autoScrollActive = false;
-                                    AutoScrollToggle.IsChecked = false;
-                                    _autoScrollTimer.Stop();
-                                    HintText.Foreground = new SolidColorBrush(MediaColor.FromRgb(255, 165, 90));
-                                    HintText.Text = AppLocalization.T("Str_LongShotMaxReached");
-                                }
-                                else
-                                {
-                                    HintText.Foreground = new SolidColorBrush(MediaColor.FromRgb(184, 184, 192));
-                                    HintText.Text = AppLocalization.T("Str_LongShotHint");
-                                }
-                            });
+                            DispatchAppendedUi(step, preview);
                         }
                         else if (step.Status == LongStitchStatus.MismatchOrTooFast)
                         {
@@ -172,21 +342,9 @@ public partial class LongScreenshotCaptureWindow : Window
                             {
                                 Dispatcher.BeginInvoke(() =>
                                 {
-                                    if (_finished) return;
+                                    if (_finished || _autoScrollActive) return;
                                     HintText.Foreground = new SolidColorBrush(MediaColor.FromRgb(255, 145, 70));
                                     HintText.Text = AppLocalization.T("Str_LongShotTooFastHint");
-                                });
-                            }
-                        }
-                        else if (_autoScrollActive)
-                        {
-                            if (Interlocked.Increment(ref _stagnantAutoTicks) >= 16)
-                            {
-                                _autoScrollActive = false;
-                                Dispatcher.BeginInvoke(() =>
-                                {
-                                    AutoScrollToggle.IsChecked = false;
-                                    _autoScrollTimer.Stop();
                                 });
                             }
                         }
@@ -204,6 +362,68 @@ public partial class LongScreenshotCaptureWindow : Window
         {
             capturer?.Dispose();
         }
+    }
+
+    private void DispatchAppendedUi(LongStitchStepResult step, System.Windows.Media.Imaging.BitmapSource? preview)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_finished) return;
+            if (preview is not null) LivePreviewImage.Source = preview;
+            StatsText.Text = $"{_screenRectPx.Width} × {step.TotalHeight} px";
+            if (step.ReachedMaxHeight)
+            {
+                HintText.Foreground = new SolidColorBrush(MediaColor.FromRgb(255, 165, 90));
+                HintText.Text = AppLocalization.T("Str_LongShotMaxReached");
+            }
+            else if (_autoScrollActive)
+            {
+                HintText.Foreground = new SolidColorBrush(MediaColor.FromRgb(120, 195, 255));
+                HintText.Text = AppLocalization.T("Str_LongShotAutoRunningHint");
+            }
+            else
+            {
+                HintText.Foreground = new SolidColorBrush(MediaColor.FromRgb(184, 184, 192));
+                HintText.Text = AppLocalization.T("Str_LongShotHint");
+            }
+        });
+    }
+
+    private void SendOneAutoScrollNotch(int wheelDelta)
+    {
+        if (_finished || !_autoScrollActive) return;
+
+        int cx = _screenRectPx.Left + _screenRectPx.Width / 2;
+        int cy = _screenRectPx.Top + _screenRectPx.Height / 2;
+        int signedDelta = -Math.Max(40, Math.Min(120, wheelDelta));
+
+        if (!_autoUseCursorWheelFallback)
+        {
+            // Preferred zero-hijack path: post WM_MOUSEWHEEL directly to the target scroll HWND without touching cursor
+            var targetHwnd = WindowFromPoint(new POINT { X = cx, Y = cy });
+            if (targetHwnd != IntPtr.Zero)
+            {
+                IntPtr wParam = new((signedDelta & 0xFFFF) << 16);
+                IntPtr lParam = new(((cy & 0xFFFF) << 16) | (cx & 0xFFFF));
+                PostMessage(targetHwnd, WM_MOUSEWHEEL, wParam, lParam);
+                return;
+            }
+            _autoUseCursorWheelFallback = true;
+        }
+
+        // Fallback for DirectUI/CEF apps ignoring background WM_MOUSEWHEEL:
+        // Move cursor ONCE on first fallback step only (NEVER loop SetCursorPos); user moving >28px stops instantly.
+        if (!_autoCursorPositionedOnce)
+        {
+            _autoCursorPositionedOnce = true;
+            Volatile.Write(ref _autoScrollIgnoreMoveUntilTick, Environment.TickCount + 120);
+            SetCursorPos(cx, cy);
+            _autoScrollAnchorCursor = new POINT { X = cx, Y = cy };
+            Thread.Sleep(25);
+        }
+
+        if (_autoScrollActive && !_finished)
+            mouse_event(MOUSEEVENTF_WHEEL, 0, 0, signedDelta, UIntPtr.Zero);
     }
 
     private void PositionHudNearRegion()
@@ -232,29 +452,123 @@ public partial class LongScreenshotCaptureWindow : Window
         Top = top;
     }
 
-    private void SendAutoWheelStep()
-    {
-        if (_finished) return;
-        int cx = _screenRectPx.Left + _screenRectPx.Width / 2;
-        int cy = _screenRectPx.Top + _screenRectPx.Height / 2;
-        SetCursorPos(cx, cy);
-        mouse_event(MOUSEEVENTF_WHEEL, 0, 0, -240, UIntPtr.Zero);
-    }
-
     private void AutoScrollToggle_Click(object sender, RoutedEventArgs e)
     {
         if (AutoScrollToggle.IsChecked == true)
         {
-            Interlocked.Exchange(ref _stagnantAutoTicks, 0);
-            _autoScrollActive = true;
-            _autoScrollTimer.Start();
-            SendAutoWheelStep();
+            StartAutoScroll();
         }
         else
         {
-            _autoScrollActive = false;
-            _autoScrollTimer.Stop();
+            StopAutoScrollOnUiThread(hintKey: "Str_LongShotHint", isWarning: false);
         }
+    }
+
+    private void StartAutoScroll()
+    {
+        _autoUseCursorWheelFallback = false;
+        _autoCursorPositionedOnce = false;
+        Volatile.Write(ref _autoScrollWheelDelta, 120);
+
+        if (GetCursorPos(out var pt))
+            _autoScrollAnchorCursor = pt;
+        Volatile.Write(ref _autoScrollIgnoreMoveUntilTick, Environment.TickCount + 160);
+
+        InstallEmergencyBrakeHooks();
+        _autoScrollActive = true;
+
+        HintText.Foreground = new SolidColorBrush(MediaColor.FromRgb(120, 195, 255));
+        HintText.Text = AppLocalization.T("Str_LongShotAutoRunningHint");
+    }
+
+    private void RequestStopAutoScroll(string hintKey, bool isWarning)
+    {
+        _autoScrollActive = false;
+        Dispatcher.BeginInvoke(() => StopAutoScrollOnUiThread(hintKey, isWarning));
+    }
+
+    private void StopAutoScrollOnUiThread(string hintKey, bool isWarning)
+    {
+        _autoScrollActive = false;
+        UninstallEmergencyBrakeHooks();
+        if (_finished) return;
+
+        AutoScrollToggle.IsChecked = false;
+        HintText.Foreground = new SolidColorBrush(isWarning
+            ? MediaColor.FromRgb(255, 165, 90)
+            : MediaColor.FromRgb(184, 184, 192));
+        HintText.Text = AppLocalization.T(hintKey);
+    }
+
+    private void InstallEmergencyBrakeHooks()
+    {
+        UninstallEmergencyBrakeHooks();
+
+        var hMod = GetModuleHandle(null);
+        _kbHookProc = KeyboardEmergencyHookCallback;
+        _mouseHookProc = MouseEmergencyHookCallback;
+        _kbHookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _kbHookProc, hMod, 0);
+        _mouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, _mouseHookProc, hMod, 0);
+    }
+
+    private void UninstallEmergencyBrakeHooks()
+    {
+        if (_kbHookHandle != IntPtr.Zero)
+        {
+            try { UnhookWindowsHookEx(_kbHookHandle); } catch { }
+            _kbHookHandle = IntPtr.Zero;
+        }
+        if (_mouseHookHandle != IntPtr.Zero)
+        {
+            try { UnhookWindowsHookEx(_mouseHookHandle); } catch { }
+            _mouseHookHandle = IntPtr.Zero;
+        }
+        _kbHookProc = null;
+        _mouseHookProc = null;
+    }
+
+    private IntPtr KeyboardEmergencyHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && _autoScrollActive)
+        {
+            int msg = wParam.ToInt32();
+            if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+            {
+                var kb = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+                if (kb.vkCode == VK_ESCAPE || kb.vkCode == VK_SPACE)
+                {
+                    RequestStopAutoScroll(hintKey: "Str_LongShotHint", isWarning: false);
+                }
+            }
+        }
+        return CallNextHookEx(_kbHookHandle, nCode, wParam, lParam);
+    }
+
+    private IntPtr MouseEmergencyHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && _autoScrollActive)
+        {
+            var ms = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+            bool isInjected = (ms.flags & LLMHF_INJECTED) != 0;
+            if (!isInjected)
+            {
+                int msg = wParam.ToInt32();
+                if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN)
+                {
+                    RequestStopAutoScroll(hintKey: "Str_LongShotHint", isWarning: false);
+                }
+                else if (msg == WM_MOUSEMOVE && Environment.TickCount >= Volatile.Read(ref _autoScrollIgnoreMoveUntilTick))
+                {
+                    int dx = ms.pt.X - _autoScrollAnchorCursor.X;
+                    int dy = ms.pt.Y - _autoScrollAnchorCursor.Y;
+                    if (dx * dx + dy * dy >= EmergencyMouseMoveThresholdPx * EmergencyMouseMoveThresholdPx)
+                    {
+                        RequestStopAutoScroll(hintKey: "Str_LongShotHint", isWarning: false);
+                    }
+                }
+            }
+        }
+        return CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
     }
 
     private void CropScrollOnlyCheck_Changed(object sender, RoutedEventArgs e)
@@ -288,7 +602,10 @@ public partial class LongScreenshotCaptureWindow : Window
     {
         if (e.Key == Key.Escape)
         {
-            FinishAndClose(save: false);
+            if (_autoScrollActive)
+                StopAutoScrollOnUiThread(hintKey: "Str_LongShotHint", isWarning: false);
+            else
+                FinishAndClose(save: false);
             e.Handled = true;
         }
         else if (e.Key == Key.Enter)
@@ -304,7 +621,7 @@ public partial class LongScreenshotCaptureWindow : Window
         _finished = true;
         _stopRequested = true;
         _autoScrollActive = false;
-        _autoScrollTimer.Stop();
+        UninstallEmergencyBrakeHooks();
 
         try { _captureThread?.Join(TimeSpan.FromSeconds(2)); } catch { }
         _captureThread = null;
@@ -333,7 +650,7 @@ public partial class LongScreenshotCaptureWindow : Window
         _finished = true;
         _stopRequested = true;
         _autoScrollActive = false;
-        _autoScrollTimer.Stop();
+        UninstallEmergencyBrakeHooks();
         try { _captureThread?.Join(TimeSpan.FromSeconds(1)); } catch { }
         _captureThread = null;
         try { _borderOverlay.Close(); } catch { }

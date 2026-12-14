@@ -292,12 +292,16 @@ public sealed class LongScreenshotAndRecordingTests : IDisposable
             new System.Drawing.Rectangle(100, 80, 1200, 800),
             new System.Drawing.Rectangle(100, 80, 1200, 800),
             new[] { new System.Drawing.Rectangle(120, 120, 320, 600) });
-        var uiaExtras = new[] { new System.Drawing.Rectangle(140, 150, 260, 90) };
+        var subPanes = new[]
+        {
+            new System.Drawing.Rectangle(140, 150, 260, 180),
+            new System.Drawing.Rectangle(140, 150, 89, 500) // skinny strip (must be filtered out like WeChat!)
+        };
 
-        // Inside nested UIA control -> innermost UIA -> Win32 child -> TopWindow -> Full Screen
-        var stack = Win32WindowElementDetector.BuildHierarchyStack(topWin, uiaExtras, monitors, virtualBounds, 200, 180);
-        Assert.True(stack.Count >= 4);
-        Assert.Equal(new System.Drawing.Rectangle(140, 150, 260, 90), stack[0]);
+        // Inside nested structural pane -> pane -> Win32 child -> TopWindow -> Full Screen
+        var stack = Win32WindowElementDetector.BuildHierarchyStack(topWin, subPanes, monitors, virtualBounds, 200, 180);
+        Assert.Equal(4, stack.Count);
+        Assert.Equal(new System.Drawing.Rectangle(140, 150, 260, 180), stack[0]);
         Assert.Equal(new System.Drawing.Rectangle(0, 0, 1920, 1080), stack[stack.Count - 1]);
 
         // Even with NO top window (empty desktop), hierarchy still guarantees full-screen fallback
@@ -381,6 +385,148 @@ public sealed class LongScreenshotAndRecordingTests : IDisposable
         // Verify word bounds are strictly monotonic left-to-right inside line rect
         for (int i = 1; i < lines[0].Words.Count; i++)
             Assert.True(lines[0].Words[i].Bounds.X >= lines[0].Words[i - 1].Bounds.X);
+    }
+
+    [Fact]
+    public void Win32WindowElementDetector_WeChatStyleFilterRejectsSkinnyStripsAndLeafControls()
+    {
+        // AutoShop left project tree (300x1266) -> ACCEPTED
+        Assert.True(Win32WindowElementDetector.IsCleanStructuralChildPane(new System.Drawing.Rectangle(0, 80, 300, 1266), "SysTreeView32"));
+        // AutoShop skinny inner strip (89x1170) -> REJECTED (prevents shredding!)
+        Assert.False(Win32WindowElementDetector.IsCleanStructuralChildPane(new System.Drawing.Rectangle(10, 80, 89, 1170), "AfxWnd140u"));
+        // AutoShop top toolbar / bottom status bar -> ACCEPTED
+        Assert.True(Win32WindowElementDetector.IsCleanStructuralChildPane(new System.Drawing.Rectangle(0, 30, 1400, 32), "ToolBarWindow32"));
+        Assert.True(Win32WindowElementDetector.IsCleanStructuralChildPane(new System.Drawing.Rectangle(0, 1050, 1400, 24), "msctls_statusbar32"));
+        // Small buttons / scrollbars / edit boxes -> REJECTED
+        Assert.False(Win32WindowElementDetector.IsCleanStructuralChildPane(new System.Drawing.Rectangle(20, 20, 120, 40), "Button"));
+        Assert.False(Win32WindowElementDetector.IsCleanStructuralChildPane(new System.Drawing.Rectangle(300, 80, 18, 800), "ScrollBar"));
+    }
+
+    [Fact]
+    public void LongScreenshotStitcher_NeverPaintsGrayBlockOverBlankRightHalfOfAutoShopLadder()
+    {
+        // Reproduces user's exact AutoShop screenshot: ladder rungs only occupy left 48% of width,
+        // right 52% is blank white space with full-width light-gray rung header banners (220,232,226).
+        // Stitcher MUST NOT misclassify the blank right half as a static sidebar or paint it gray!
+        const int w = 600;
+        const int docH = 920;
+        const int viewH = 360;
+        int stride = w * 4;
+        var doc = new byte[stride * docH];
+        for (int i = 0; i < doc.Length; i += 4)
+        {
+            doc[i] = 255; doc[i + 1] = 255; doc[i + 2] = 255; doc[i + 3] = 255;
+        }
+        for (int rung = 0; rung < 11; rung++)
+        {
+            int headerY = 16 + rung * 72;
+            // Full-width light-gray rung header bar (14px tall)
+            for (int y = headerY; y < headerY + 14 && y < docH; y++)
+            {
+                int row = y * stride;
+                for (int x = 0; x < w; x++)
+                {
+                    int o = row + (x << 2);
+                    doc[o] = 226; doc[o + 1] = 232; doc[o + 2] = 220;
+                }
+            }
+            // Ladder logic ONLY on left 45% (x = 16..270), leaving right 55% pure white
+            for (int y = headerY + 20; y < headerY + 52 && y < docH; y++)
+            {
+                int row = y * stride;
+                for (int x = 16; x < 270; x++)
+                {
+                    if ((x + rung * 13 + y * 5) % 7 < 2)
+                    {
+                        int o = row + (x << 2);
+                        doc[o] = 40; doc[o + 1] = 50; doc[o + 2] = 60;
+                    }
+                }
+            }
+        }
+
+        var stitcher = new LongScreenshotStitcher(w, maxHeight: 5000);
+        Assert.True(stitcher.AppendFrame(SliceViewport(doc, w, 0, viewH), viewH).Appended);
+        Assert.True(stitcher.AppendFrame(SliceViewport(doc, w, 96, viewH), viewH).Appended);
+        Assert.True(stitcher.AppendFrame(SliceViewport(doc, w, 196, viewH), viewH).Appended);
+
+        // Blank right half must NOT be classified as a static sidebar!
+        Assert.Equal(w, stitcher.DetectedStaticRightStart);
+
+        var final = stitcher.BuildFinalBgra();
+        // Verify right half in middle stitched white area (between rung headers) remains pure white (255,255,255), NOT gray!
+        int sampleY = 16 + 4 * 72 + 34; // inside white body of rung 4
+        int oRight = sampleY * final.Stride + 450 * 4;
+        Assert.Equal(255, final.BgraPixels[oRight]);
+        Assert.Equal(255, final.BgraPixels[oRight + 1]);
+        Assert.Equal(255, final.BgraPixels[oRight + 2]);
+    }
+
+    [Fact]
+    public void LongScreenshotStitcher_DoesNotMisclassifyPureWhiteMarginAsStickyFooter_AndStitchesSparseLadderPage()
+    {
+        // Reproduces AutoShop PLC ladder / sparse white document with huge white bottom margins:
+        // must NOT latch stickyBottom on white margins and must stitch sparse rungs with zero lost content.
+        const int w = 420;
+        const int docH = 900;
+        const int viewH = 340;
+        int stride = w * 4;
+        var doc = new byte[stride * docH];
+        // Pure white canvas
+        for (int i = 0; i < doc.Length; i += 4)
+        {
+            doc[i] = 255; doc[i + 1] = 255; doc[i + 2] = 255; doc[i + 3] = 255;
+        }
+        // Paint sparse ladder rungs with unique left-side network labels every 56px, leaving bottom 140px pure white
+        for (int rung = 0; rung < 12; rung++)
+        {
+            int ry = 28 + rung * 56;
+            if (ry + 24 >= docH - 140) break;
+            // Unique block pattern on the left + horizontal rail + unique element block
+            for (int y = ry; y < ry + 18; y++)
+            {
+                int row = y * stride;
+                for (int x = 24; x < 380; x++)
+                {
+                    bool rail = y == ry + 9;
+                    bool label = x >= 28 && x < 76 && ((x + rung * 7 + y * 3) % 5 < 2);
+                    bool coil = x >= (140 + (rung * 37) % 160) && x < (185 + (rung * 37) % 160) && ((x + y) % 3 == 0);
+                    if (rail || label || coil)
+                    {
+                        int o = row + (x << 2);
+                        doc[o] = (byte)(30 + (rung * 19) % 100);
+                        doc[o + 1] = (byte)(40 + (rung * 29) % 120);
+                        doc[o + 2] = (byte)(20 + (rung * 41) % 160);
+                    }
+                }
+            }
+        }
+
+        var stitcher = new LongScreenshotStitcher(w, maxHeight: 5000);
+        Assert.True(stitcher.AppendFrame(SliceViewport(doc, w, 0, viewH), viewH).Appended);
+
+        var s1 = stitcher.AppendFrame(SliceViewport(doc, w, 90, viewH), viewH);
+        Assert.True(s1.Appended);
+        Assert.Equal(90, s1.AppendedRows);
+        Assert.Equal(0, stitcher.DetectedStickyBottom);
+
+        // Scroll into the bottom area with large white trailing margin -> stickyBottom must STILL stay 0!
+        var s2 = stitcher.AppendFrame(SliceViewport(doc, w, 190, viewH), viewH);
+        Assert.True(s2.Appended);
+        Assert.Equal(100, s2.AppendedRows);
+        Assert.Equal(0, stitcher.DetectedStickyBottom);
+        Assert.Equal(viewH + 90 + 100, stitcher.TotalHeight);
+    }
+
+    [Fact]
+    public void WindowLayoutAndAutoScrollSafetyGuards_MeetMinimumBoundsAndStopThresholds()
+    {
+        // Horizontal strip minimum width must always keep right Close + Resize Thumb accessible
+        Assert.True(AgyClip.Views.Controllers.WindowLayoutController.MinCompactHorizontalWidth >= 300.0);
+
+        // Auto-scroll unified circuit breaker must trigger after 5 no-progress steps
+        Assert.False(AgyClip.Views.LongScreenshotCaptureWindow.ShouldStopAutoScroll(4));
+        Assert.True(AgyClip.Views.LongScreenshotCaptureWindow.ShouldStopAutoScroll(5));
     }
 
     [Fact]

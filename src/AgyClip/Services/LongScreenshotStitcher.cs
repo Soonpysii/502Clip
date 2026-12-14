@@ -111,10 +111,11 @@ public sealed class LongScreenshotStitcher
             out int activeX0, out int activeX1,
             out int staticLeftEnd, out int staticRightStart);
 
-        // 2. Refine pixel-exact sticky top navbar & sticky bottom footer inside active scrolling columns
+        // 2. Refine pixel-exact sticky top navbar & sticky bottom footer inside active scrolling columns.
+        // Do NOT monotonically latch sticky heights forever (a transient white margin must never permanently shrink the viewport!).
         DetectStickyBands(_anchorFrame, bgraPixels, frameHeight, activeX0, activeX1, out int detTop, out int detBottom);
-        int effTop = Math.Max(_stickyTop, detTop);
-        int effBottom = Math.Max(_stickyBottom, detBottom);
+        int effTop = detTop;
+        int effBottom = detBottom;
         if (effTop + effBottom > frameHeight / 2)
         {
             effTop = Math.Min(effTop, frameHeight / 4);
@@ -476,8 +477,12 @@ public sealed class LongScreenshotStitcher
                 {
                     if (colAvg[gc] >= 0.45) { allLeftStatic = false; break; }
                 }
-                if (allLeftStatic)
-                    staticLeftEnd = RefineStaticLeftBoundary(prevLuma, currLuma, yStartPx, yEndPx, stepY, bestStart * GridSize, Math.Min(_width, (bestStart + 1) * GridSize));
+                int candLeft = allLeftStatic
+                    ? RefineStaticLeftBoundary(prevLuma, currLuma, yStartPx, yEndPx, stepY, bestStart * GridSize, Math.Min(_width, (bestStart + 1) * GridSize))
+                    : 0;
+                // Only treat as a fixed sidebar to erase if it ACTUALLY contains static UI text/items (NEVER erase blank white document space!)
+                if (candLeft >= 48 && HasSignificantStaticContent(prevLuma, yStartPx, yEndPx, 4, candLeft - 4))
+                    staticLeftEnd = candLeft;
             }
 
             if (_gridCols - runEnd >= 2)
@@ -487,8 +492,12 @@ public sealed class LongScreenshotStitcher
                 {
                     if (colAvg[gc] >= 0.45) { allRightStatic = false; break; }
                 }
-                if (allRightStatic)
-                    staticRightStart = RefineStaticRightBoundary(prevLuma, currLuma, yStartPx, yEndPx, stepY, Math.Max(0, (runEnd - 1) * GridSize), Math.Min(_width, runEnd * GridSize));
+                int candRight = allRightStatic
+                    ? RefineStaticRightBoundary(prevLuma, currLuma, yStartPx, yEndPx, stepY, Math.Max(0, (runEnd - 1) * GridSize), Math.Min(_width, runEnd * GridSize))
+                    : _width;
+                // Never paint over empty white right-side document margin (e.g., short AutoShop ladder rungs)!
+                if (candRight <= _width - 48 && HasSignificantStaticContent(prevLuma, yStartPx, yEndPx, candRight + 4, _width - 4))
+                    staticRightStart = candRight;
             }
 
             activeX0 = Math.Min(_width - 24, Math.Max(staticLeftEnd, bestStart * GridSize) + 4);
@@ -530,10 +539,45 @@ public sealed class LongScreenshotStitcher
             _detectedActiveX1 = Math.Max(_detectedActiveX1, activeX1);
         }
 
-        if (staticLeftEnd >= 32)
-            _staticLeftEnd = _staticLeftEnd == 0 ? staticLeftEnd : Math.Min(_staticLeftEnd, staticLeftEnd);
-        if (staticRightStart <= _width - 32)
-            _staticRightStart = _staticRightStart == _width ? staticRightStart : Math.Max(_staticRightStart, staticRightStart);
+        // Only keep sidebar bounds that remain genuinely static & textured on the current frame
+        _staticLeftEnd = staticLeftEnd >= 48 ? staticLeftEnd : 0;
+        _staticRightStart = staticRightStart <= _width - 48 ? staticRightStart : _width;
+    }
+
+    /// <summary>
+    /// Verifies that a stationary left/right band actually contains static UI items/text/icons
+    /// (requiring horizontal edge transitions inside the band, NOT just uniform white document margin
+    /// or full-width solid horizontal banner stripes like AutoShop rung headers).
+    /// </summary>
+    private bool HasSignificantStaticContent(byte[] luma, int yStart, int yEnd, int x0, int x1)
+    {
+        if (x1 - x0 < 28 || yEnd - yStart < 32)
+            return false;
+
+        int stepY = Math.Max(2, (yEnd - yStart) / 64);
+        int stepX = Math.Max(2, (x1 - x0) / 36);
+        int texturedRows = 0;
+        int totalRows = 0;
+
+        for (int y = yStart; y < yEnd; y += stepY)
+        {
+            int row = y * _width;
+            int prev = luma[row + x0];
+            int rowTransitions = 0;
+            for (int x = x0 + stepX; x < x1; x += stepX)
+            {
+                int v = luma[row + x];
+                if (Math.Abs(v - prev) >= 16)
+                    rowTransitions++;
+                prev = v;
+            }
+            if (rowTransitions >= 2)
+                texturedRows++;
+            totalRows++;
+        }
+
+        // At least 2 textured horizontal rows (e.g., sidebar items / icons / pills) inside the band
+        return totalRows > 0 && texturedRows >= 2;
     }
 
     private readonly record struct TemplatePatch(int X, int Y, int W, int H, double Score);
@@ -628,7 +672,7 @@ public sealed class LongScreenshotStitcher
         {
             if (bestInliers < 2 || bestInliers * 2 < votes.Count)
                 return false;
-            if (bestDistinctWeight > 0 && bestVoteWeight < bestDistinctWeight * 1.35)
+            if (bestDistinctWeight > 0 && bestVoteWeight < bestDistinctWeight * 1.30)
                 return false;
         }
         else if (votes.Count == 2)
@@ -638,8 +682,9 @@ public sealed class LongScreenshotStitcher
         }
         else
         {
-            // Single patch case (e.g., sparse page): demand razor-sharp ZNCC & strong peak separation
-            if (votes[0].Zncc < 0.95 || (votes[0].SecondPeak > 0.88 && votes[0].Zncc - votes[0].SecondPeak < 0.04))
+            // Single patch case (e.g., sparse PLC ladder / table / document page):
+            // demand crisp ZNCC & clear peak separation (verified again in full-overlap masked check below)
+            if (votes[0].Zncc < 0.92 || (votes[0].SecondPeak > 0.88 && votes[0].Zncc - votes[0].SecondPeak < 0.03))
                 return false;
         }
 
@@ -741,6 +786,35 @@ public sealed class LongScreenshotStitcher
             }
         }
 
+        // Sparse-page fallback (e.g., AutoShop PLC ladder diagrams / spreadsheets / sparse white code pages):
+        // when local patches are scarce (<3), add full-width horizontal strips spanning line numbers + symbols
+        if (selected.Count < 3 && dynW >= 64)
+        {
+            int stripH = Math.Max(24, Math.Min(34, dynH / 6));
+            int stripSteps = Math.Min(8, Math.Max(3, yRange / Math.Max(18, stripH)));
+            var stripCands = new List<TemplatePatch>(stripSteps);
+            for (int yi = 0; yi < stripSteps; yi++)
+            {
+                int py = dynTop + (stripSteps > 1 ? (int)((long)yi * (maxPatchTop - dynTop) / (stripSteps - 1)) : 0);
+                if (py + stripH > dynBottom - 4) continue;
+                if (PatchOverlapsStaticMask(staticBlocks, xStart, py, dynW, stripH)) continue;
+
+                double tex = ComputePatchTextureScore(currLuma, xStart, py, dynW, stripH, sparseMode: true);
+                if (tex >= 4.0)
+                    stripCands.Add(new TemplatePatch(xStart, py, dynW, stripH, tex));
+            }
+            stripCands.Sort((a, b) => b.Score.CompareTo(a.Score));
+            foreach (var sc in stripCands)
+            {
+                bool closeY = selected.Any(s => Math.Abs(s.Y - sc.Y) < stripH * 0.7);
+                if (!closeY)
+                {
+                    selected.Add(sc);
+                    if (selected.Count >= 5) break;
+                }
+            }
+        }
+
         return selected;
     }
 
@@ -765,7 +839,7 @@ public sealed class LongScreenshotStitcher
         return totalCnt > 0 && staticCnt * 5 > totalCnt; // > 20% static blocks => skip patch
     }
 
-    private double ComputePatchTextureScore(byte[] luma, int px, int py, int pw, int ph)
+    private double ComputePatchTextureScore(byte[] luma, int px, int py, int pw, int ph, bool sparseMode = false)
     {
         long sum = 0;
         long sqSum = 0;
@@ -791,8 +865,10 @@ public sealed class LongScreenshotStitcher
         double mean = (double)sum / cnt;
         double stdDev = Math.Sqrt(Math.Max(0, (double)sqSum / cnt - mean * mean));
         double avgGrad = (double)gradSum / cnt;
+        double minStd = sparseMode ? 4.0 : 8.5;
+        double minGrad = sparseMode ? 0.9 : 2.0;
         // Require BOTH contrast (stdDev) and real high-frequency detail (avgGrad)
-        return stdDev < 8.5 || avgGrad < 2.0 ? 0 : stdDev + avgGrad * 1.5;
+        return stdDev < minStd || avgGrad < minGrad ? 0 : stdDev + avgGrad * 1.5;
     }
 
     private bool SearchPatchZncc(
@@ -1251,7 +1327,7 @@ public sealed class LongScreenshotStitcher
         }
         if (texturedStaticTop >= 12 && staticRun >= texturedStaticTop)
             stickyTop = Math.Min(maxTop, Math.Max(texturedStaticTop, staticRun >= 24 ? staticRun : texturedStaticTop) + 4);
-        else if (staticRun >= 28)
+        else if (staticRun >= 28 && HasFlatChromeBoundary(curr, staticRun, isTopBand: true, frameH, xStart, xEnd))
             stickyTop = Math.Min(maxTop, staticRun + 2);
 
         int maxBottom = Math.Min(frameH / 3, 280);
@@ -1271,8 +1347,49 @@ public sealed class LongScreenshotStitcher
         }
         if (texturedStaticBottom >= 12 && bottomStaticRun >= texturedStaticBottom)
             stickyBottom = Math.Min(maxBottom, Math.Max(texturedStaticBottom, bottomStaticRun >= 24 ? bottomStaticRun : texturedStaticBottom) + 4);
-        else if (bottomStaticRun >= 28)
+        else if (bottomStaticRun >= 28 && HasFlatChromeBoundary(curr, bottomStaticRun, isTopBand: false, frameH, xStart, xEnd))
             stickyBottom = Math.Min(maxBottom, bottomStaticRun + 2);
+    }
+
+    /// <summary>
+    /// Distinguishes a genuine flat solid-color sticky bar (e.g., gray composer bar with a crisp boundary against content)
+    /// from an ordinary pure-white document margin (which has NO boundary seam and must NEVER be cut as a sticky band).
+    /// </summary>
+    private bool HasFlatChromeBoundary(byte[] frame, int bandThickness, bool isTopBand, int frameH, int xStart, int xEnd)
+    {
+        if (bandThickness < 24 || bandThickness >= frameH - 12)
+            return false;
+
+        int insideY = isTopBand ? Math.Max(0, bandThickness - 6) : Math.Min(frameH - 1, frameH - bandThickness + 6);
+        int outsideY = isTopBand ? Math.Min(frameH - 1, bandThickness + 4) : Math.Max(0, frameH - bandThickness - 4);
+        int step = Math.Max(3, (xEnd - xStart) / 64);
+
+        long insideLumaSum = 0;
+        long boundaryDiffSum = 0;
+        int cnt = 0;
+        int inRow = insideY * _stride;
+        int outRow = outsideY * _stride;
+
+        for (int x = xStart; x < xEnd; x += step)
+        {
+            int o = x << 2;
+            int inL = (frame[inRow + o + 2] * 77 + frame[inRow + o + 1] * 150 + frame[inRow + o] * 29) >> 8;
+            insideLumaSum += inL;
+            boundaryDiffSum += Math.Abs(frame[inRow + o] - frame[outRow + o]) +
+                               Math.Abs(frame[inRow + o + 1] - frame[outRow + o + 1]) +
+                               Math.Abs(frame[inRow + o + 2] - frame[outRow + o + 2]);
+            cnt++;
+        }
+
+        if (cnt <= 0) return false;
+        double avgInsideLuma = (double)insideLumaSum / cnt;
+        double avgBoundaryDiff = (double)boundaryDiffSum / (cnt * 3);
+
+        // Pure-white blank margins (luma >= 246) with no strong divider step are NEVER sticky chrome
+        if (avgInsideLuma >= 246.0 && avgBoundaryDiff < 14.0)
+            return false;
+
+        return avgBoundaryDiff >= 7.5;
     }
 
     private double ComputeSingleRowDiff(byte[] a, byte[] b, int y, int xStart, int xEnd, out double edgeEnergy)

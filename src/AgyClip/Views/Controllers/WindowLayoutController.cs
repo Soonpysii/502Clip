@@ -15,6 +15,8 @@ public sealed class WindowLayoutController : IDisposable
 {
     public const double CompactHorizontalHeight = 46.0;
     public const double CompactVerticalWidth = 100.0;
+    public const double MinCompactHorizontalWidth = 310.0;
+    public const double MinCompactVerticalHeight = 200.0;
 
     private readonly Window _window;
     private readonly IAppSettingsStore _settingsStore;
@@ -48,13 +50,13 @@ public sealed class WindowLayoutController : IDisposable
         switch (mode)
         {
             case WindowDisplayMode.CompactHorizontal:
-                _window.Width = Net48Compat.Clamp(fsPlacement?.Length ?? s.CompactHorizontalWidth, 240, 1200);
+                _window.Width = Net48Compat.Clamp(fsPlacement?.Length ?? s.CompactHorizontalWidth, MinCompactHorizontalWidth, 1200);
                 _window.Height = CompactHorizontalHeight;
                 break;
 
             case WindowDisplayMode.CompactVertical:
                 _window.Width = CompactVerticalWidth;
-                _window.Height = Net48Compat.Clamp(fsPlacement?.Length ?? s.CompactVerticalHeight, 200, 960);
+                _window.Height = Net48Compat.Clamp(fsPlacement?.Length ?? s.CompactVerticalHeight, MinCompactVerticalHeight, 960);
                 break;
 
             default:
@@ -73,7 +75,7 @@ public sealed class WindowLayoutController : IDisposable
         {
             var fsPlacement = TryResolveActiveFullscreenPlacement(mode);
             if (fsPlacement?.Length is double fsWidth)
-                _window.Width = Net48Compat.Clamp(fsWidth, 240, 1200);
+                _window.Width = Net48Compat.Clamp(fsWidth, MinCompactHorizontalWidth, 1200);
 
             var savedX = AppSettingsStore.SanitizeCoord(fsPlacement?.Left ?? s.CompactHorizontalLeft);
             var savedY = AppSettingsStore.SanitizeCoord(fsPlacement?.Top ?? s.CompactHorizontalTop);
@@ -142,13 +144,13 @@ public sealed class WindowLayoutController : IDisposable
     public void ResizeHorizontalWidth(double dx)
     {
         IsResizing = true;
-        _window.Width = Net48Compat.Clamp(_window.Width + dx, 240, 1200);
+        _window.Width = Net48Compat.Clamp(_window.Width + dx, MinCompactHorizontalWidth, 1200);
     }
 
     public void ResizeVerticalHeight(double dy)
     {
         IsResizing = true;
-        _window.Height = Net48Compat.Clamp(_window.Height + dy, 200, 960);
+        _window.Height = Net48Compat.Clamp(_window.Height + dy, MinCompactVerticalHeight, 960);
     }
 
     public void CompleteResize(WindowDisplayMode mode, bool isCollapsed)
@@ -328,9 +330,9 @@ public sealed class WindowLayoutController : IDisposable
         if (placement.Length is double savedLength)
         {
             if (mode == WindowDisplayMode.CompactHorizontal)
-                _window.Width = Net48Compat.Clamp(savedLength, 240, 1200);
+                _window.Width = Net48Compat.Clamp(savedLength, MinCompactHorizontalWidth, 1200);
             else if (mode == WindowDisplayMode.CompactVertical)
-                _window.Height = Net48Compat.Clamp(savedLength, 200, 960);
+                _window.Height = Net48Compat.Clamp(savedLength, MinCompactVerticalHeight, 960);
         }
 
         var dpi = VisualTreeHelper.GetDpi(_window);

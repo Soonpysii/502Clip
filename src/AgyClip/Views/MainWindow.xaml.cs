@@ -183,6 +183,7 @@ public partial class MainWindow : Window
     {
         _layoutController.PositionForMode(_viewModel.DisplayMode, _edgeDock.CurrentEdge);
         _edgeDock.SyncPolling();
+        if (Settings.CompactStripAutoHideAsPet && _viewModel.DisplayMode != WindowDisplayMode.Standard) _edgeDock.Collapse(animate: false);
 
         _viewModel.RefreshApps();
         if (_foregroundTracker.CurrentApp is not null)

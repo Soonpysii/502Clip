@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using AgyClip.Models;
 using AgyClip.ViewModels;
@@ -29,26 +30,57 @@ public partial class VerticalStripView : UserControl
 
     private readonly ClipItemReorderHelper _reorderHelper;
     private INotifyCollectionChanged? _subscribedItems;
+    private int _ensureScheduled;
 
     public VerticalStripView()
     {
         InitializeComponent();
         _reorderHelper = new ClipItemReorderHelper(ClipItemsControl, isHorizontal: false, ids => ItemsReordered?.Invoke(this, ids));
-        Loaded += (_, _) => ScheduleEnsureItemsRendered();
-        IsVisibleChanged += (_, e) => { if (e.NewValue is true) ScheduleEnsureItemsRendered(); };
+        Loaded += OnLoaded;
+        IsVisibleChanged += OnIsVisibleChanged;
+        SizeChanged += (_, _) => { if (IsVisible) ScheduleEnsureItemsRendered(); };
         DataContextChanged += OnDataContextChanged;
-        Unloaded += (_, _) => DetachItemsSubscription();
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        AttachItemsSubscription();
+        SyncItemsSourceBinding();
+        ScheduleEnsureItemsRendered();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        DetachItemsSubscription();
+        ClipItemsControl.ItemsSource = null;
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        SyncItemsSourceBinding();
+        if (e.NewValue is true)
+        {
+            ChipsScrollViewer.ScrollToTop();
+            ScheduleEnsureItemsRendered();
+        }
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        AttachItemsSubscription();
+        SyncItemsSourceBinding();
+        ScheduleEnsureItemsRendered();
+    }
+
+    private void AttachItemsSubscription()
+    {
         DetachItemsSubscription();
-        if (e.NewValue is MainViewModel vm)
+        if (DataContext is MainViewModel vm)
         {
             _subscribedItems = vm.Items;
             _subscribedItems.CollectionChanged += OnItemsCollectionChanged;
         }
-        ScheduleEnsureItemsRendered();
     }
 
     private void DetachItemsSubscription()
@@ -57,6 +89,19 @@ public partial class VerticalStripView : UserControl
         {
             _subscribedItems.CollectionChanged -= OnItemsCollectionChanged;
             _subscribedItems = null;
+        }
+    }
+
+    private void SyncItemsSourceBinding()
+    {
+        if (IsVisible && DataContext is MainViewModel vm)
+        {
+            if (!ReferenceEquals(ClipItemsControl.ItemsSource, vm.Items))
+                ClipItemsControl.ItemsSource = vm.Items;
+        }
+        else if (ClipItemsControl.ItemsSource is not null)
+        {
+            ClipItemsControl.ItemsSource = null;
         }
     }
 
@@ -70,22 +115,48 @@ public partial class VerticalStripView : UserControl
 
     private void ScheduleEnsureItemsRendered()
     {
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(EnsureItemsRendered));
+        if (Interlocked.Exchange(ref _ensureScheduled, 1) != 0)
+            return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+        {
+            Interlocked.Exchange(ref _ensureScheduled, 0);
+            EnsureItemsRendered();
+        }));
     }
 
     private void EnsureItemsRendered()
     {
-        if (!IsVisible) return;
+        if (!IsVisible || DataContext is not MainViewModel vm)
+            return;
+
+        if (!ReferenceEquals(ClipItemsControl.ItemsSource, vm.Items))
+        {
+            ClipItemsControl.ItemsSource = vm.Items;
+            ClipItemsControl.UpdateLayout();
+        }
 
         if (ChipsScrollViewer.VerticalOffset > ChipsScrollViewer.ScrollableHeight)
             ChipsScrollViewer.ScrollToVerticalOffset(Math.Max(0, ChipsScrollViewer.ScrollableHeight));
 
-        if (ClipItemsControl.Items.Count > 0)
+        if (vm.Items.Count > 0)
         {
-            var first = ClipItemsControl.ItemContainerGenerator.ContainerFromIndex(0) as FrameworkElement;
-            if (first is null || first.ActualHeight <= 0 || first.ActualWidth <= 0)
+            bool needsRebuild = ClipItemsControl.Items.Count != vm.Items.Count ||
+                                ClipItemsControl.ActualWidth <= 0 ||
+                                ClipItemsControl.ActualHeight <= 0;
+
+            if (!needsRebuild)
             {
-                ClipItemsControl.Items.Refresh();
+                var first = ClipItemsControl.ItemContainerGenerator.ContainerFromIndex(0) as FrameworkElement;
+                needsRebuild = first is null ||
+                               first.ActualWidth <= 0 ||
+                               first.ActualHeight <= 0 ||
+                               VisualTreeHelper.GetChildrenCount(first) == 0;
+            }
+
+            if (needsRebuild)
+            {
+                ClipItemsControl.ItemsSource = null;
+                ClipItemsControl.ItemsSource = vm.Items;
                 ClipItemsControl.InvalidateMeasure();
                 ChipsScrollViewer.InvalidateMeasure();
                 UpdateLayout();

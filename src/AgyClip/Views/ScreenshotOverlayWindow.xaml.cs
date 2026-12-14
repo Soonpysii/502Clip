@@ -51,9 +51,7 @@ public partial class ScreenshotOverlayWindow : Window
     private SelectionBounds? _pendingSnapBounds;
     private IReadOnlyList<Rectangle> _currentSnapHierarchy = Array.Empty<Rectangle>();
     private int _snapHierarchyIndex;
-    private bool _snapHierarchyUserPinned;
     private (int CellX, int CellY) _lastSnapCell = (int.MinValue, int.MinValue);
-    private int _snapProbeGeneration;
     private double _lastSnapScaleX = 1.0;
     private double _lastSnapScaleY = 1.0;
     private string _lastSampledHex = "#000000";
@@ -370,7 +368,6 @@ public partial class ScreenshotOverlayWindow : Window
         int next = (_snapHierarchyIndex + delta) % count;
         if (next < 0) next += count;
         _snapHierarchyIndex = next;
-        _snapHierarchyUserPinned = true;
         ApplySnapRectVisual(_currentSnapHierarchy[_snapHierarchyIndex], _lastSnapScaleX, _lastSnapScaleY);
     }
 
@@ -953,11 +950,9 @@ public partial class ScreenshotOverlayWindow : Window
         }
 
         var cell = (px >> 3, py >> 3);
-        bool cellChanged = cell != _lastSnapCell;
-        if (cellChanged)
+        if (cell != _lastSnapCell)
         {
             _lastSnapCell = cell;
-            _snapHierarchyUserPinned = false;
             _snapHierarchyIndex = 0;
 
             var immediate = _snapSession.GetImmediateHierarchyAt(px, py);
@@ -966,45 +961,6 @@ public partial class ScreenshotOverlayWindow : Window
                 ApplySnapRectVisual(immediate[0], scaleX, scaleY);
             else
                 ClearHoverSnapVisual();
-
-            int gen = ++_snapProbeGeneration;
-            _ = ProbeUiaSnapAsync(px, py, scaleX, scaleY, gen);
-        }
-    }
-
-    private async Task ProbeUiaSnapAsync(int px, int py, double scaleX, double scaleY, int generation)
-    {
-        if (_snapSession is null) return;
-        await Task.Delay(24);
-        if (generation != _snapProbeGeneration || !IsLoaded || _hasSelection || _dragMode != SelectionDragMode.None)
-            return;
-
-        IReadOnlyList<Rectangle> enriched;
-        try
-        {
-            enriched = await Task.Run(() => _snapSession.ProbeAndGetHierarchyAt(px, py));
-        }
-        catch
-        {
-            return;
-        }
-
-        if (generation != _snapProbeGeneration || !IsLoaded || _hasSelection || _dragMode != SelectionDragMode.None)
-            return;
-
-        if (enriched.Count == 0)
-            return;
-
-        _currentSnapHierarchy = enriched;
-        if (!_snapHierarchyUserPinned)
-        {
-            _snapHierarchyIndex = 0;
-            ApplySnapRectVisual(enriched[0], scaleX, scaleY);
-        }
-        else if (_snapHierarchyIndex >= enriched.Count)
-        {
-            _snapHierarchyIndex = enriched.Count - 1;
-            ApplySnapRectVisual(enriched[_snapHierarchyIndex], scaleX, scaleY);
         }
     }
 
@@ -1050,12 +1006,14 @@ public partial class ScreenshotOverlayWindow : Window
         SetHandlesVisibility(Visibility.Collapsed);
 
         bool isFullMonitor = _snapSession?.IsFullMonitorRect(r) == true;
+        int totalLevels = _currentSnapHierarchy.Count;
+        string levelSuffix = totalLevels > 1 ? $" ({_snapHierarchyIndex + 1}/{totalLevels})" : string.Empty;
         SizeBadgeText.Text = isFullMonitor
-            ? $"{r.Width} × {r.Height} · {AppLocalization.T("Str_ShotFullScreenTag")}"
-            : $"{r.Width} × {r.Height}";
+            ? $"{r.Width} × {r.Height} · {AppLocalization.T("Str_ShotFullScreenTag")}{levelSuffix}"
+            : $"{r.Width} × {r.Height}{levelSuffix}";
         SizeBadge.Visibility = Visibility.Visible;
         double badgeTop = dipBounds.Y >= 32 ? dipBounds.Y - 30 : dipBounds.Y + 6;
-        double badgeLeft = Net48Compat.Clamp(dipBounds.X, 4, Math.Max(4, ActualWidth - 180));
+        double badgeLeft = Net48Compat.Clamp(dipBounds.X, 4, Math.Max(4, ActualWidth - 220));
         Canvas.SetLeft(SizeBadge, badgeLeft);
         Canvas.SetTop(SizeBadge, badgeTop);
     }

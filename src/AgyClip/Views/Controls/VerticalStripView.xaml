@@ -116,7 +116,7 @@
                               VerticalScrollBarVisibility="Hidden"
                               HorizontalScrollBarVisibility="Disabled"
                               ScrollChanged="ChipsScrollViewer_ScrollChanged">
-                    <ItemsControl x:Name="ClipItemsControl" ItemsSource="{Binding Items}" HorizontalAlignment="Stretch">
+                    <ItemsControl x:Name="ClipItemsControl" HorizontalAlignment="Stretch">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <StackPanel Orientation="Vertical" HorizontalAlignment="Center" />

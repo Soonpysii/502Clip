@@ -422,6 +422,8 @@ public static class AppLocalization
         ["Str_LongShotFinish"] = ("完成", "Done"),
         ["Str_LongShotMaxReached"] = ("已达最大高度，请点击完成", "Max height reached, click Done"),
         ["Str_LongShotTooFastHint"] = ("滚动过快或画面跳变，请放慢或略微回滚", "Scroll too fast or layout jumped — slow down or scroll up slightly"),
+        ["Str_LongShotAutoRunningHint"] = ("自动滚屏中 · 动鼠标 / 点击 / Esc 随时停止", "Auto-scrolling · Move mouse / Click / Esc to stop"),
+        ["Str_LongShotAutoStopped"] = ("已到达底部或无新内容，自动滚屏已停止", "Reached end or no new content — auto-scroll stopped"),
         ["Str_LongShotCropScrollOnly"] = ("仅保留滚动区", "Scroll area only"),
 
         // Region Screen Recording (#8)

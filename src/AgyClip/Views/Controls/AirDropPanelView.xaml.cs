@@ -238,16 +238,10 @@ public partial class AirDropPanelView : UserControl
             ApplySelectionStyle(vis);
         }
 
-        if (_selectedPeer is null && peers.Count > 0)
-        {
-            _selectedPeer = peers[0];
-            foreach (var v in _orbs.Values) ApplySelectionStyle(v);
-        }
-
         if (hadNew && OfflineWifiCard.Visibility == Visibility.Visible)
         {
             OfflineWifiCard.Visibility = Visibility.Collapsed;
-            _showToast?.Invoke($"{AppLocalization.T("Str_AirDrop_BadgeConnected")} · {peers[0].DeviceName}");
+            _showToast?.Invoke(AppLocalization.F("Str_AirDrop_PeerFoundFmt", peers[0].DeviceName));
         }
 
         SyncOverlayCanvasVisibility();
@@ -551,7 +545,7 @@ public partial class AirDropPanelView : UserControl
         {
             LinkArcTrack.Stroke = okBrush; LinkArcTrack.StrokeThickness = 1.5; LinkArcTrack.Opacity = 0.6;
             LinkArcHalo.Visibility = LinkComet0.Visibility = LinkComet1.Visibility = Visibility.Collapsed;
-            PlaceBadge("✓", AppLocalization.T("Str_AirDrop_BadgeConnected"), okBrush);
+            PlaceBadge("✓", AppLocalization.T("Str_AirDrop_BadgeSelected"), okBrush);
         }
         LinkArcTrack.Visibility = Visibility.Visible;
     }
@@ -844,7 +838,17 @@ public partial class AirDropPanelView : UserControl
         }
     }
     private void OrbCanvas_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyCanvasLayout();
-    private void OrbCanvas_MouseDown(object sender, MouseButtonEventArgs e) { if (_orbs.Count == 0) _service?.RefreshNetworkAndAnnounce(); }
+    private void OrbCanvas_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_orbs.Count == 0) { _service?.RefreshNetworkAndAnnounce(); return; }
+        if (_selectedPeer is not null)
+        {
+            _selectedPeer = null;
+            foreach (var v in _orbs.Values) ApplySelectionStyle(v);
+            UpdateStagedBanner();
+            UpdateLinkLine();
+        }
+    }
     private void OrbCanvas_DragOver(object sender, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) { e.Effects = DragDropEffects.Copy; e.Handled = true; } }
     private void OrbCanvas_DragLeave(object sender, DragEventArgs e) { }
     private void OrbCanvas_Drop(object sender, DragEventArgs e)

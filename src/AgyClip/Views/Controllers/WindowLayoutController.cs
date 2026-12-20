@@ -191,6 +191,9 @@ public sealed class WindowLayoutController : IDisposable
 
     public void SaveGeometry(WindowDisplayMode mode, bool isCollapsed)
     {
+        if (!_window.IsLoaded)
+            return;
+
         if (mode is WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical &&
             (isCollapsed || _settingsStore.Current.CompactStripAutoHideAsPet))
         {

@@ -35,6 +35,7 @@ public partial class MainWindow : Window
     private readonly WindowHotkeyController _hotkeys;
     private readonly ScreenshotController _screenshotController;
     private readonly WindowPinDropController _windowPinController;
+    private readonly AirDropWindowController _airDropController;
     private readonly KeepAwakeService _keepAwakeService = new();
     private readonly DispatcherTimer _toastTimer;
 
@@ -43,14 +44,14 @@ public partial class MainWindow : Window
     private bool _isDialogOpen;
     private bool _isContextMenuOpen;
     private bool _isSearchFocused;
-    private bool _allowRealClose;
+    private bool _allowRealClose, _expandOnFirstLoad;
 
     private AppSettings Settings => _settingsStore.Current;
 
     public MainWindow(
         IClipLibraryService library, IAppSettingsStore settingsStore, ForegroundTrackerService foregroundTracker,
         ClipboardCoordinatorService clipboardCoordinator, WindowPinService windowPinService, IScreenshotCacheService screenshotCache,
-        IGripPetCatalogService gripPetCatalog, IGripPetGrowthService gripPetGrowth, AppIconCoordinator appIconCoordinator)
+        IGripPetCatalogService gripPetCatalog, IGripPetGrowthService gripPetGrowth, AppIconCoordinator appIconCoordinator, AirDropService airDropService)
     {
         InitializeComponent();
         _library = library; _settingsStore = settingsStore; _screenshotCache = screenshotCache;
@@ -88,7 +89,8 @@ public partial class MainWindow : Window
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _viewModel.HideToast(); };
         _petGrowthCoordinator = new GripPetGrowthCoordinator(_gripPetCatalog, _gripPetGrowth, _settingsStore, _viewModel, Dispatcher, ShowSoftToast, ShowPersistentSoftToast, ClearSoftToast);
-
+        _airDropController = new AirDropWindowController(this, airDropService, _keepAwakeService, _viewModel, _gripPetCatalog, _gripPetGrowth, _settingsStore, StandardView.AirDropPanel, ShowSoftToast, OpenAirDropTab);
+        CollapsedHandleControl.GripPetContextMenuRequested += (_, target) => ShowGripPetMenu(target);
         WireChildViews();
 
         MouseLeftButtonDown += (_, _) => { Controls.GripPetActivityBus.Pulse(); if (_edgeDock.IsCollapsed) _edgeDock.Expand(animate: true); };
@@ -97,12 +99,13 @@ public partial class MainWindow : Window
         PreviewMouseWheel += (_, _) => Controls.GripPetActivityBus.Pulse();
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
+        Deactivated += (_, _) => { if (_isSearchFocused) { Keyboard.ClearFocus(); SetTextInputFocus(false, null); } };
         Closing += OnClosing;
 
         _foregroundTracker.ActiveAppChanged += (_, app) => Dispatcher.BeginInvoke(() => _viewModel.SetActiveApp(app, forceSwitch: false));
         _clipboardCoordinator.ItemCaptured += (_, _) => Dispatcher.BeginInvoke(() => { _viewModel.RefreshApps(); _viewModel.RefreshItems(); });
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => Dispatcher.Invoke(() => _viewModel.IsAutoCaptureEnabled = enabled);
-        _settingsStore.SettingsChanged += (_, s) => Dispatcher.BeginInvoke(() => { _viewModel.SyncAutoPasteFromSettings(s.AutoPasteOnClick); _viewModel.SyncCompactAutoHideFromSettings(s.CompactStripAutoHideAsPet); _edgeDock.SyncPolling(); _edgeDock.SyncOpacity(); });
+        _settingsStore.SettingsChanged += (_, s) => Dispatcher.BeginInvoke(() => { _viewModel.SyncAutoPasteFromSettings(s.AutoPasteOnClick); _viewModel.SyncCompactAutoHideFromSettings(s.CompactStripAutoHideAsPet); if (IsLoaded && IsVisible) { _edgeDock.SyncPolling(); _edgeDock.SyncOpacity(); } });
         AppLocalization.LanguageChanged += (_, _) => Dispatcher.BeginInvoke(_viewModel.RefreshLocalization);
     }
 
@@ -116,11 +119,11 @@ public partial class MainWindow : Window
         StandardView.ToggleAutoFollowClicked += (_, _) => ToggleAutoFollow();
         StandardView.ToggleLockExpandClicked += (_, _) => ToggleLockExpand();
         StandardView.SettingsClicked += (_, _) => OpenSettingsDialog();
-        StandardView.HideClicked += (_, _) => Hide();
+        StandardView.HideClicked += (_, _) => HideToTray();
         StandardView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
         StandardView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
         StandardView.NewSnippetClicked += (_, _) => OpenNewSnippetDialog();
-        StandardView.SearchFocusChanged += (_, focused) => SetSearchFocus(focused);
+        StandardView.TextInputFocusChanged += (_, args) => SetTextInputFocus(args.Focused, args.Target);
         StandardView.TypeFilterChanged += (_, filter) => _viewModel.TypeFilter = filter;
         StandardView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         StandardView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
@@ -144,7 +147,7 @@ public partial class MainWindow : Window
         HorizontalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
         HorizontalView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
         HorizontalView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);
-        HorizontalView.HideClicked += (_, _) => Hide();
+        HorizontalView.HideClicked += (_, _) => HideToTray();
         HorizontalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         HorizontalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
         HorizontalView.ItemsReordered += (_, ids) => _viewModel.ReorderItems(ids);
@@ -158,7 +161,7 @@ public partial class MainWindow : Window
         VerticalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
         VerticalView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
         VerticalView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);
-        VerticalView.HideClicked += (_, _) => Hide();
+        VerticalView.HideClicked += (_, _) => HideToTray();
         VerticalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
         VerticalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
         VerticalView.ItemsReordered += (_, ids) => _viewModel.ReorderItems(ids);
@@ -181,17 +184,13 @@ public partial class MainWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        bool startCollapsedAsPet = !_expandOnFirstLoad && Settings.CompactStripAutoHideAsPet && _viewModel.DisplayMode != WindowDisplayMode.Standard;
+        _expandOnFirstLoad = false;
         _layoutController.PositionForMode(_viewModel.DisplayMode, _edgeDock.CurrentEdge);
-        _edgeDock.SyncPolling();
-        if (Settings.CompactStripAutoHideAsPet && _viewModel.DisplayMode != WindowDisplayMode.Standard) _edgeDock.Collapse(animate: false);
-
+        _edgeDock.InitializeOnStartup(collapseImmediately: startCollapsedAsPet);
         _viewModel.RefreshApps();
-        if (_foregroundTracker.CurrentApp is not null)
-            _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true);
-        else
-            _viewModel.RefreshItems();
-
-        AnimateShellEntrance();
+        if (_foregroundTracker.CurrentApp is not null) _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true); else _viewModel.RefreshItems();
+        if (!startCollapsedAsPet) AnimateShellEntrance();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -200,7 +199,7 @@ public partial class MainWindow : Window
             _clipboardCoordinator.OnClipboardUpdateMessage();
         else if (_hotkeys.TryHandleMessage(msg, wParam))
             handled = true;
-        else if (msg == Win32WindowStyles.WM_MOUSEACTIVATE && !_isSearchFocused && !StandardView.IsMouseOverSearchBox)
+        else if (msg == Win32WindowStyles.WM_MOUSEACTIVATE && !_isSearchFocused && !StandardView.IsMouseOverTextInput)
         {
             handled = true;
             return new IntPtr(Win32WindowStyles.MA_NOACTIVATE);
@@ -236,24 +235,19 @@ public partial class MainWindow : Window
 
         _layoutController.ApplyDimensions(newMode);
         _viewModel.DisplayMode = newMode;
-        if (newMode != WindowDisplayMode.Standard && _viewModel.ScopeMode == ViewScopeMode.ScreenshotHistory)
+        if (newMode != WindowDisplayMode.Standard && _viewModel.ScopeMode is ViewScopeMode.ScreenshotHistory or ViewScopeMode.AirDrop)
             _viewModel.ScopeMode = ViewScopeMode.CurrentApp;
         _settingsStore.Update(s => s.DisplayMode = newMode);
-        _layoutController.PositionForMode(newMode, _edgeDock.CurrentEdge);
         if (!isAutoSwitch) _layoutController.RecordManualStripModePreference(newMode);
-        _edgeDock.SyncPolling(); AnimateShellEntrance();
+        if (IsVisible) { _layoutController.PositionForMode(newMode, _edgeDock.CurrentEdge); _edgeDock.SyncPolling(); AnimateShellEntrance(); }
     }
 
-    public void ToggleShowOrExpand() => _edgeDock.ToggleVisibilityOrCollapse();
-
-    public void ShowAndExpand()
-    {
-        bool wasHidden = !IsVisible;
-        if (wasHidden) Show();
-        Topmost = true;
-        _edgeDock.Expand(animate: true);
-        if (wasHidden) AnimateShellEntrance();
-    }
+    public void InitializeHiddenInTray() { new WindowInteropHelper(this).EnsureHandle(); _viewModel.RefreshApps(); if (_foregroundTracker.CurrentApp is not null) _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true); else _viewModel.RefreshItems(); }
+    public void PrepareForSystemShutdown() { _allowRealClose = true; PersistHiddenToTray(!IsVisible && !_screenshotController.IsCapturing); if (IsLoaded) _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed); }
+    private void HideToTray() { Hide(); PersistHiddenToTray(true); }
+    private void PersistHiddenToTray(bool hidden) { if (Settings.IsHiddenToTray != hidden) _settingsStore.Update(s => s.IsHiddenToTray = hidden); }
+    public void ToggleShowOrExpand() { if (!IsVisible) { ShowAndExpand(); return; } _edgeDock.ToggleVisibilityOrCollapse(); if (!IsVisible) PersistHiddenToTray(true); }
+    public void ShowAndExpand() { PersistHiddenToTray(false); if (!IsLoaded) { _expandOnFirstLoad = true; Show(); Topmost = true; return; } bool wasHidden = !IsVisible; if (wasHidden) { _layoutController.ApplyDimensions(_viewModel.DisplayMode); Show(); } Topmost = true; _edgeDock.Expand(animate: true); if (wasHidden) { _edgeDock.SyncPolling(animateSnap: false); _edgeDock.SyncOpacity(); AnimateShellEntrance(); } }
 
     private void AnimateShellEntrance()
     {
@@ -263,19 +257,11 @@ public partial class MainWindow : Window
         ShellScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.965, 1.0, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
     }
 
+    public void OpenAirDropTab() { ShowAndExpand(); SetDisplayMode(WindowDisplayMode.Standard); _viewModel.ScopeMode = ViewScopeMode.AirDrop; }
     public void CaptureCurrentClipboardIntoActiveView()
     {
-        bool toGlobal = _viewModel.ScopeMode == ViewScopeMode.GlobalSnippets;
-        var saved = _clipboardCoordinator.CaptureCurrentClipboardManually(
-            toGlobal ? AppProfile.GlobalKey : _viewModel.ActiveAppKey,
-            toGlobal ? AppProfile.GlobalKey : _viewModel.ActiveProfileKey,
-            toGlobal ? PinScope.GlobalPinned : PinScope.None);
-
-        if (saved is not null)
-        {
-            _viewModel.RefreshApps(); _viewModel.RefreshItems();
-            ShowToast(toGlobal ? AppLocalization.T("Str_ToastSavedGlobal") : AppLocalization.F("Str_ToastSavedApp", _viewModel.ActiveAppDisplayName));
-        }
+        var saved = _clipboardCoordinator.CaptureCurrentClipboardManually(_viewModel.ActiveAppKey, _viewModel.ActiveProfileKey, PinScope.None);
+        if (saved is not null) { _viewModel.RefreshApps(); _viewModel.RefreshItems(); ShowToast(AppLocalization.F("Str_ToastSavedApp", _viewModel.ActiveAppDisplayName)); }
         else ShowToast(AppLocalization.T("Str_ToastClipboardEmpty"));
     }
 
@@ -310,9 +296,10 @@ public partial class MainWindow : Window
 
     private void ShowGripPetMenu(UIElement placementTarget)
     {
-        var menu = ClipContextMenuBuilder.BuildGripPetMenu(_gripPetCatalog, _gripPetGrowth, Settings.GripPetId, Settings.AppIconPetId, _keepAwakeService.IsEnabled,
+        var menu = ClipContextMenuBuilder.BuildGripPetMenu(_gripPetCatalog, _gripPetGrowth, Settings.GripPetId, Settings.AppIconPetId, _keepAwakeService.IsEnabled, _airDropController.IsEnabled, _airDropController.OnlinePeerCount,
             onToggleAppIcon: petId => { if (_appIconCoordinator.TrySetAppIconPet(petId, out var msg) && !string.IsNullOrEmpty(msg)) ShowSoftToast(msg!); },
             onToggleKeepAwake: () => { bool on = _keepAwakeService.Toggle(); _viewModel.IsKeepAwakeEnabled = on; ShowToast(AppLocalization.T(on ? "Str_ToastKeepAwakeOn" : "Str_ToastKeepAwakeOff")); },
+            onOpenAirDrop: OpenAirDropTab, onToggleAirDrop: _airDropController.ToggleEnabled,
             onManagePets: OpenGripPetManagerDialog, onOpenSettings: OpenSettingsDialog, onOpenStateChanged: open => _isContextMenuOpen = open);
         menu.PlacementTarget = placementTarget; menu.IsOpen = true;
     }
@@ -326,7 +313,6 @@ public partial class MainWindow : Window
             onMoveToTop: item => { _viewModel.MoveItemToTop(item); ShowSoftToast(AppLocalization.T("Str_ToastMovedToTop")); },
             onMoveToBottom: item => { _viewModel.MoveItemToBottom(item); ShowSoftToast(AppLocalization.T("Str_ToastMovedToBottom")); },
             onEdit: OpenEditDialog,
-            onToggleGlobal: (item, scope) => { _library.SetPinScope(item.Id, scope); _viewModel.RefreshItems(); },
             onDelete: _viewModel.DeleteItem,
             onOpenStateChanged: open => _isContextMenuOpen = open);
         menu.PlacementTarget = placementTarget; menu.IsOpen = true;
@@ -351,15 +337,11 @@ public partial class MainWindow : Window
         _isDialogOpen = true;
         try
         {
-            var defaultScope = _viewModel.ScopeMode == ViewScopeMode.GlobalSnippets ? PinScope.GlobalPinned : PinScope.AppPinned;
-            var dlg = new SnippetEditorWindow(_viewModel.ActiveAppDisplayName, editingItem: null, defaultScope: defaultScope);
+            var dlg = new SnippetEditorWindow(_viewModel.ActiveAppDisplayName, editingItem: null, defaultScope: PinScope.AppPinned);
             if (dlg.ShowDialog() == true && !string.IsNullOrEmpty(dlg.ResultContent))
             {
-                var targetApp = dlg.ResultPinScope == PinScope.GlobalPinned ? AppProfile.GlobalKey : _viewModel.ActiveAppKey;
-                var targetProfile = dlg.ResultPinScope == PinScope.GlobalPinned ? AppProfile.GlobalKey : _viewModel.ActiveProfileKey;
-                _library.CreateManualSnippet(dlg.ResultContent, dlg.ResultTitle, dlg.ResultNote, targetApp, targetProfile, dlg.ResultPinScope);
-                _viewModel.RefreshItems();
-                ShowToast(AppLocalization.T("Str_ToastSnippetSaved"));
+                _library.CreateManualSnippet(dlg.ResultContent!, dlg.ResultTitle, dlg.ResultNote, _viewModel.ActiveAppKey, _viewModel.ActiveProfileKey, dlg.ResultPinScope);
+                _viewModel.RefreshItems(); ShowToast(AppLocalization.T("Str_ToastSnippetSaved"));
             }
         }
         finally { _isDialogOpen = false; }
@@ -408,26 +390,25 @@ public partial class MainWindow : Window
         _viewModel.IsAutoFollowEnabled = Settings.AutoFollowForegroundApp;
         _viewModel.IsAutoCaptureEnabled = Settings.AutoCaptureClipboard;
         if (_viewModel.DisplayMode != Settings.DisplayMode) SetDisplayMode(Settings.DisplayMode);
-        else if (_viewModel.DisplayMode == WindowDisplayMode.Standard && Settings.DefaultDockEdge != DockEdge.None)
+        else if (IsVisible && _viewModel.DisplayMode == WindowDisplayMode.Standard && Settings.DefaultDockEdge != DockEdge.None)
             _layoutController.PositionForMode(_viewModel.DisplayMode, _edgeDock.CurrentEdge);
         _hotkeys.Register(_hwnd, Settings);
-        if (!_edgeDock.IsCollapsed) _edgeDock.Expand(animate: true);
-        _edgeDock.SyncPolling(); _edgeDock.SyncOpacity();
+        if (IsVisible) { if (!_edgeDock.IsCollapsed) _edgeDock.Expand(animate: true); _edgeDock.SyncPolling(); _edgeDock.SyncOpacity(); }
         if (_foregroundTracker.CurrentApp is not null && _viewModel.IsAutoFollowEnabled)
             _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true);
         else _viewModel.RefreshItems();
-        _viewModel.RefreshScreenshotCache(); _viewModel.RefreshActiveGripPet();
+        _viewModel.RefreshScreenshotCache(); _viewModel.RefreshActiveGripPet(); _airDropController.RefreshLocalIdentity();
     }
 
-    private void SetSearchFocus(bool focused)
+    private void SetTextInputFocus(bool focused, UIElement? target)
     {
         if (_hwnd == IntPtr.Zero) return;
-        if (focused && !_isSearchFocused)
+        if (focused)
         {
-            _isSearchFocused = true; Win32WindowStyles.ApplyFloatingToolWindowStyles(_hwnd, noActivate: false);
-            Activate(); StandardView.FocusSearchInput();
+            if (!_isSearchFocused) { _isSearchFocused = true; Win32WindowStyles.ApplyFloatingToolWindowStyles(_hwnd, noActivate: false); Activate(); }
+            if (target is not null) target.Focus(); else StandardView.FocusSearchInput();
         }
-        else if (!focused) { _isSearchFocused = false; Win32WindowStyles.ApplyFloatingToolWindowStyles(_hwnd, noActivate: true); }
+        else if (_isSearchFocused) { _isSearchFocused = false; Win32WindowStyles.ApplyFloatingToolWindowStyles(_hwnd, noActivate: true); }
     }
 
     private void ShowToast(string message) { Controls.GripPetActivityBus.PulseReact(); ShowSoftToast(message); }
@@ -437,8 +418,8 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (!_allowRealClose) { e.Cancel = true; Hide(); return; }
-        _toastTimer.Stop(); _petGrowthCoordinator.Dispose(); _viewModel.Dispose(); _edgeDock.Dispose(); _hotkeys.Dispose(); _windowPinController.Dispose(); _keepAwakeService.Dispose();
+        if (!_allowRealClose) { e.Cancel = true; HideToTray(); return; }
+        _toastTimer.Stop(); _airDropController.Dispose(); _petGrowthCoordinator.Dispose(); _viewModel.Dispose(); _edgeDock.Dispose(); _hotkeys.Dispose(); _windowPinController.Dispose(); _keepAwakeService.Dispose();
         _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed); _layoutController.Dispose();
         _clipboardCoordinator.Stop(); _hwndSource?.RemoveHook(WndProc);
     }

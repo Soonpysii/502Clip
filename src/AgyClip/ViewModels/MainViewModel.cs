@@ -29,9 +29,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool _isPetCapsuleCollapsed;
     private bool _isKeepAwakeEnabled;
     private bool _isLockedExpanded;
+    private bool _isAirDropEnabled = true;
+    private bool _isAirDropActive;
+    private int _onlineAirDropPeerCount;
+    private string _airDropFooterSummary = string.Empty;
     private string _activeAppKey = AppProfile.GlobalKey;
     private string _activeProfileKey = AppProfile.GlobalKey;
-    private string _activeAppDisplayName = "全局通用";
+    private string _activeAppDisplayName = "全部记录";
     private BitmapImage? _activeAppIcon;
     private string _toastText = string.Empty;
     private bool _isToastVisible;
@@ -55,13 +59,17 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 _scopeMode = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsCurrentAppTab));
-                OnPropertyChanged(nameof(IsGlobalTab));
                 OnPropertyChanged(nameof(IsAllTab));
                 OnPropertyChanged(nameof(IsScreenshotHistoryTab));
+                OnPropertyChanged(nameof(IsAirDropTab));
                 OnPropertyChanged(nameof(IsClipboardScope));
+                OnPropertyChanged(nameof(IsSearchBarVisible));
+                OnPropertyChanged(nameof(IsClipboardActionBarVisible));
                 OnPropertyChanged(nameof(SaveButtonLabel));
                 if (_scopeMode == ViewScopeMode.ScreenshotHistory)
                     RefreshScreenshotCache();
+                else if (_scopeMode == ViewScopeMode.AirDrop)
+                    RefreshFooter();
                 else
                     RefreshItems();
             }
@@ -101,12 +109,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         set { if (value) ScopeMode = ViewScopeMode.CurrentApp; }
     }
 
-    public bool IsGlobalTab
-    {
-        get => _scopeMode == ViewScopeMode.GlobalSnippets;
-        set { if (value) ScopeMode = ViewScopeMode.GlobalSnippets; }
-    }
-
     public bool IsAllTab
     {
         get => _scopeMode == ViewScopeMode.AllHistory;
@@ -119,7 +121,63 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         set { if (value) ScopeMode = ViewScopeMode.ScreenshotHistory; }
     }
 
-    public bool IsClipboardScope => _scopeMode != ViewScopeMode.ScreenshotHistory;
+    public bool IsAirDropTab
+    {
+        get => _scopeMode == ViewScopeMode.AirDrop;
+        set { if (value) ScopeMode = ViewScopeMode.AirDrop; }
+    }
+
+    public bool IsClipboardScope => _scopeMode is ViewScopeMode.CurrentApp or ViewScopeMode.AllHistory;
+    public bool IsSearchBarVisible => _scopeMode != ViewScopeMode.AirDrop;
+    public bool IsClipboardActionBarVisible => _scopeMode != ViewScopeMode.AirDrop;
+
+    public bool IsAirDropEnabled
+    {
+        get => _isAirDropEnabled;
+        private set
+        {
+            if (_isAirDropEnabled != value)
+            {
+                _isAirDropEnabled = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public int OnlineAirDropPeerCount
+    {
+        get => _onlineAirDropPeerCount;
+        private set
+        {
+            if (_onlineAirDropPeerCount != value)
+            {
+                _onlineAirDropPeerCount = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasOnlineAirDropPeers));
+            }
+        }
+    }
+
+    public bool HasOnlineAirDropPeers => _isAirDropEnabled && _onlineAirDropPeerCount > 0;
+
+    public void SyncAirDropStatus(bool enabled, bool isActive, int peerCount)
+    {
+        bool changed = _isAirDropEnabled != enabled || _isAirDropActive != isActive || _onlineAirDropPeerCount != peerCount;
+        IsAirDropEnabled = enabled;
+        _isAirDropActive = isActive;
+        OnlineAirDropPeerCount = peerCount;
+        if (changed)
+            OnPropertyChanged(nameof(HasOnlineAirDropPeers));
+        _airDropFooterSummary = !enabled
+            ? AppLocalization.T("Str_AirDrop_DisabledShort")
+            : !isActive
+                ? AppLocalization.T("Str_AirDrop_StandbyShort")
+                : peerCount > 0
+                    ? AppLocalization.F("Str_AirDrop_OnlineCountFmt", peerCount)
+                    : AppLocalization.T("Str_AirDrop_NoPeers");
+        if (_scopeMode == ViewScopeMode.AirDrop)
+            RefreshFooter();
+    }
 
     public string ScreenshotCacheSummaryText
     {
@@ -181,9 +239,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public string SaveButtonLabel => _scopeMode == ViewScopeMode.GlobalSnippets
-        ? AppLocalization.T("Str_SaveClipGlobalBtn")
-        : AppLocalization.T("Str_SaveClipBtn");
+    public string SaveButtonLabel => AppLocalization.T("Str_SaveClipBtn");
 
     public ClipContentType? TypeFilter
     {
@@ -454,8 +510,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _isAutoCaptureEnabled = settings.AutoCaptureClipboard;
         _isAutoPasteEnabled = settings.AutoPasteOnClick;
         _isCompactAutoHidePetEnabled = settings.CompactStripAutoHideAsPet;
+        _isAirDropEnabled = settings.AirDropEnabled;
         _isLockedExpanded = !settings.AutoHideWhenDocked || settings.DefaultDockEdge == DockEdge.None;
-        _activeAppDisplayName = AppLocalization.T("Str_GlobalScope");
+        _activeAppDisplayName = AppLocalization.T("Str_AllRecords");
         _activeGripPet = gripPetCatalog?.GetActivePet(settings.GripPetId) ?? new GripPetDefinition();
         RefreshActiveGripPetLevel();
         AppThemeService.ThemeChanged += OnThemeChanged;
@@ -497,7 +554,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public void RefreshLocalization()
     {
         if (string.Equals(_activeAppKey, AppProfile.GlobalKey, StringComparison.OrdinalIgnoreCase))
-            ActiveAppDisplayName = AppLocalization.T("Str_GlobalScope");
+            ActiveAppDisplayName = AppLocalization.T("Str_AllRecords");
 
         OnPropertyChanged(nameof(SaveButtonLabel));
         OnPropertyChanged(nameof(AutoFollowTooltip));
@@ -505,6 +562,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(ScreenshotCacheEmptyHintText));
         OnPropertyChanged(nameof(EmptyTitleText));
         OnPropertyChanged(nameof(EmptyHintText));
+        SyncAirDropStatus(_isAirDropEnabled, _isAirDropActive, _onlineAirDropPeerCount);
         RefreshItems();
         RefreshScreenshotCache();
     }
@@ -532,9 +590,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public void TogglePinItem(ClipItemViewModel vm)
     {
-        var nextScope = vm.PinScope == PinScope.None
-            ? (ScopeMode == ViewScopeMode.GlobalSnippets ? PinScope.GlobalPinned : PinScope.AppPinned)
-            : PinScope.None;
+        var nextScope = vm.PinScope == PinScope.None ? PinScope.AppPinned : PinScope.None;
         _library.SetPinScope(vm.Id, nextScope);
         RefreshItems();
     }
@@ -648,6 +704,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             RefreshScreenshotCache();
             return;
         }
+        if (_scopeMode == ViewScopeMode.AirDrop)
+        {
+            RefreshFooter();
+            return;
+        }
 
         if (KnownApps.Count == 0)
             RefreshApps();
@@ -685,18 +746,20 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             FooterSummary = ScreenshotCacheSummaryText;
             return;
         }
+        if (_scopeMode == ViewScopeMode.AirDrop)
+        {
+            FooterSummary = _airDropFooterSummary;
+            return;
+        }
 
         var clickMode = _isAutoPasteEnabled
             ? AppLocalization.T("Str_FooterAutoPaste")
             : AppLocalization.T("Str_FooterCopyOnly");
         var scopeName = _isFavoritesOnly
             ? AppLocalization.T("Str_FavoritesScope")
-            : _scopeMode switch
-            {
-                ViewScopeMode.CurrentApp => ActiveAppDisplayName,
-                ViewScopeMode.GlobalSnippets => AppLocalization.T("Str_GlobalScope"),
-                _ => AppLocalization.T("Str_AllRecords")
-            };
+            : _scopeMode == ViewScopeMode.CurrentApp
+                ? ActiveAppDisplayName
+                : AppLocalization.T("Str_AllRecords");
         FooterSummary = AppLocalization.F("Str_FooterCountFormat", scopeName, Items.Count, clickMode);
     }
 

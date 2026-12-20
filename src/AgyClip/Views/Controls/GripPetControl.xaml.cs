@@ -65,6 +65,9 @@ public static class GripPetActivityBus
     public static event Action<GripPetGlowKind>? GlowTriggered;
     public static event Action<GripPetGlowKind>? MilestoneHoldKeepAlive;
     public static event Action? MilestoneHoldReleased;
+    public static event Action<bool>? TransferGlowChanged;
+
+    public static void SetTransferGlowActive(bool active) => TransferGlowChanged?.Invoke(active);
 
     public static void Pulse() => WakeIdle();
     public static void WakeIdle() => StateTriggered?.Invoke(GripPetState.Idle);

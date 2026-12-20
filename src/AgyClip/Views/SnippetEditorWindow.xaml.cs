@@ -64,7 +64,7 @@ public partial class SnippetEditorWindow : Window
     {
         var tag = scope switch
         {
-            PinScope.GlobalPinned => "GlobalPinned",
+            PinScope.GlobalPinned => "AppPinned",
             PinScope.AppPinned => "AppPinned",
             _ => "None"
         };
@@ -96,7 +96,6 @@ public partial class SnippetEditorWindow : Window
         var selectedTag = (ScopeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
         ResultPinScope = selectedTag switch
         {
-            "GlobalPinned" => PinScope.GlobalPinned,
             "AppPinned" => PinScope.AppPinned,
             _ => PinScope.None
         };

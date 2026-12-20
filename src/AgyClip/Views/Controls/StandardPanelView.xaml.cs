@@ -22,7 +22,7 @@ public partial class StandardPanelView : UserControl
     public event EventHandler? ScreenshotClicked;
     public event EventHandler? PinnedWindowsBadgeClicked;
     public event EventHandler? NewSnippetClicked;
-    public event EventHandler<bool>? SearchFocusChanged;
+    public event EventHandler<(bool Focused, UIElement? Target)>? TextInputFocusChanged;
     public event EventHandler<ClipContentType?>? TypeFilterChanged;
     public event EventHandler<ClipItemViewModel>? ItemClicked;
     public event EventHandler<(FrameworkElement Target, ClipItemViewModel Item)>? ItemContextMenuRequested;
@@ -42,12 +42,14 @@ public partial class StandardPanelView : UserControl
 
     private readonly ClipItemReorderHelper _reorderHelper;
 
-    public bool IsMouseOverSearchBox => SearchTextBox.IsMouseOver;
+    public bool IsMouseOverTextInput => SearchTextBox.IsMouseOver || AirDropView.IsMouseOverTextInput;
+    public AirDropPanelView AirDropPanel => AirDropView;
 
     public StandardPanelView()
     {
         InitializeComponent();
         _reorderHelper = new ClipItemReorderHelper(ClipListBox, isHorizontal: false, ids => ItemsReordered?.Invoke(this, ids));
+        AirDropView.TextInputFocusChanged += (_, args) => TextInputFocusChanged?.Invoke(this, args);
     }
 
     public void FocusSearchInput() => SearchTextBox.Focus();
@@ -80,8 +82,12 @@ public partial class StandardPanelView : UserControl
     private void Resize_DragDelta(object sender, DragDeltaEventArgs e) => ResizeDelta?.Invoke(this, (0, 0, e.HorizontalChange, e.VerticalChange));
     private void Resize_DragCompleted(object sender, DragCompletedEventArgs e) => ResizeCompleted?.Invoke(this, EventArgs.Empty);
 
-    private void SearchTextBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) => SearchFocusChanged?.Invoke(this, true);
-    private void SearchTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => SearchFocusChanged?.Invoke(this, false);
+    private void SearchTextBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) => TextInputFocusChanged?.Invoke(this, (true, SearchTextBox));
+    private void SearchTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (e.NewFocus is System.Windows.Controls.Primitives.TextBoxBase) return;
+        TextInputFocusChanged?.Invoke(this, (false, null));
+    }
 
     private void SearchTextBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
@@ -94,7 +100,7 @@ public partial class StandardPanelView : UserControl
         else
         {
             Keyboard.ClearFocus();
-            SearchFocusChanged?.Invoke(this, false);
+            TextInputFocusChanged?.Invoke(this, (false, null));
         }
         e.Handled = true;
     }

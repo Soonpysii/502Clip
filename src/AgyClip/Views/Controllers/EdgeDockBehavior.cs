@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
@@ -33,6 +34,10 @@ public sealed class EdgeDockBehavior : IDisposable
 
     private long _cursorLeftSinceTick;
     private int _petAnimGeneration;
+    private int _posAnimGeneration;
+    private int _opacityAnimGeneration;
+    private DispatcherTimer? _startupSettleTimer;
+    private bool _isDisposed;
     private bool _isPetTransitionRunning;
     private DockEdge _compactEdge = DockEdge.None;
     private bool _isPetCapsuleCollapsed;
@@ -90,6 +95,79 @@ public sealed class EdgeDockBehavior : IDisposable
         _hoverPollTimer.Tick += OnHoverPollTick;
 
         _window.MouseEnter += (_, _) => OnMouseEnter();
+        _window.DpiChanged += OnWindowDpiChanged;
+        SystemEvents.DisplaySettingsChanged += OnSystemDisplayOrWorkAreaChanged;
+        SystemEvents.UserPreferenceChanged += OnSystemUserPreferenceChanged;
+    }
+
+    private void OnWindowDpiChanged(object sender, System.Windows.DpiChangedEventArgs e) => ScheduleReclampDockedPosition();
+
+    private void OnSystemDisplayOrWorkAreaChanged(object? sender, EventArgs e) => ScheduleReclampDockedPosition();
+
+    private void OnSystemUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == UserPreferenceCategory.Desktop)
+            ScheduleReclampDockedPosition();
+    }
+
+    private void ScheduleReclampDockedPosition()
+    {
+        if (_isDisposed) return;
+        _window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ReclampDockedPositionToWorkArea));
+    }
+
+    private void ReclampDockedPositionToWorkArea()
+    {
+        if (_isDisposed || !_window.IsLoaded || !_window.IsVisible || _isPetTransitionRunning || _isInteractionBusy())
+            return;
+
+        var dpi = VisualTreeHelper.GetDpi(_window);
+        if (_isPetCapsuleCollapsed && IsCompactPetDocking)
+        {
+            var probe = new System.Windows.Point(_window.Left + _window.Width / 2, _window.Top + _window.Height / 2);
+            var wa = EdgeDockController.GetWorkAreaDipForPoint(probe, dpi.DpiScaleX, dpi.DpiScaleY);
+            var capsulePos = EdgeDockController.ComputePetCapsulePosition(
+                _compactEdge, wa, new Rect(_window.Left, _window.Top, PetCapsuleSize, PetCapsuleSize), PetCapsuleSize);
+            if (Math.Abs(capsulePos.X - _window.Left) > 0.5 ||
+                Math.Abs(capsulePos.Y - _window.Top) > 0.5 ||
+                Math.Abs(_window.Width - PetCapsuleSize) > 0.5 ||
+                Math.Abs(_window.Height - PetCapsuleSize) > 0.5)
+            {
+                SetWindowBoundsImmediate(capsulePos.X, capsulePos.Y, PetCapsuleSize, PetCapsuleSize);
+            }
+        }
+        else if (IsStandardDocking)
+        {
+            var probe = new System.Windows.Point(_window.Left + _window.Width / 2, _window.Top + _window.Height / 2);
+            var wa = EdgeDockController.GetWorkAreaDipForPoint(probe, dpi.DpiScaleX, dpi.DpiScaleY);
+            var target = EdgeDockController.ComputeTargetPosition(
+                CurrentEdge, wa, new System.Windows.Size(_window.Width, _window.Height),
+                _window.Left, _window.Top,
+                Math.Max(14, _settingsStore.Current.EdgeStripThickness),
+                IsCollapsed,
+                OuterShadowMargin);
+            if (Math.Abs(target.X - _window.Left) > 0.5 || Math.Abs(target.Y - _window.Top) > 0.5)
+                AnimatePosition(target, animate: false);
+        }
+    }
+
+    public void InitializeOnStartup(bool collapseImmediately)
+    {
+        SyncPolling(animateSnap: false, usePersistedPetAnchor: true, suppressStateNotify: collapseImmediately);
+        if (collapseImmediately && IsCompactPetDocking)
+            Collapse(animate: false);
+
+        if (IsActiveDocking)
+        {
+            _startupSettleTimer?.Stop();
+            _startupSettleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+            _startupSettleTimer.Tick += (_, _) =>
+            {
+                _startupSettleTimer?.Stop();
+                ReclampDockedPositionToWorkArea();
+            };
+            _startupSettleTimer.Start();
+        }
     }
 
     private bool IsStandardDocking => _canDockAndAutoHide() && CurrentEdge != DockEdge.None;
@@ -110,6 +188,10 @@ public sealed class EdgeDockBehavior : IDisposable
     public void ExitCollapsedStateForModeSwitch()
     {
         CancelPendingPetTransition();
+        _posAnimGeneration++;
+        _opacityAnimGeneration++;
+        _window.BeginAnimation(Window.LeftProperty, null);
+        _window.BeginAnimation(Window.TopProperty, null);
         _hoverPollTimer.Stop();
         _expandTimer.Stop();
         IsCollapsed = false;
@@ -136,7 +218,7 @@ public sealed class EdgeDockBehavior : IDisposable
         _hoverPollTimer.Start();
     }
 
-    public void SyncPolling()
+    public void SyncPolling(bool animateSnap = true, bool usePersistedPetAnchor = false, bool suppressStateNotify = false)
     {
         if (_isCompactStripMode())
         {
@@ -161,40 +243,69 @@ public sealed class EdgeDockBehavior : IDisposable
                 return;
             }
 
+            bool needsInitialSnap = !_wasCompactPetDockActive || _compactEdge == DockEdge.None;
             _wasCompactPetDockActive = true;
 
             // One-click instant edge dock: when toggled ON while floating, snap straight to nearest edge!
-            if (!_isPetCapsuleCollapsed && _window.IsLoaded)
+            if (!_isPetCapsuleCollapsed && _window.IsLoaded && needsInitialSnap)
             {
                 var dpi = VisualTreeHelper.GetDpi(_window);
                 var bounds = new Rect(_window.Left, _window.Top, _window.Width, _window.Height);
-                var wa = EdgeDockController.GetWorkAreaDipForPoint(
-                    new System.Windows.Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2),
-                    dpi.DpiScaleX, dpi.DpiScaleY);
+                Rect wa;
+                double anchorLeft;
+                double anchorTop;
 
-                var edge = EdgeDockController.DetectSnapEdge(bounds, wa, snapThreshold: 22.0);
-                if (edge == DockEdge.None)
-                    edge = EdgeDockController.DetectNearestEdge(bounds, wa);
+                if (usePersistedPetAnchor && _settingsStore.Current.CompactPetDockEdge is DockEdge savedEdge and (DockEdge.Left or DockEdge.Right or DockEdge.Top))
+                {
+                    double? savedL = AppSettingsStore.SanitizeCoord(_settingsStore.Current.CompactPetDockLeft);
+                    double? savedT = AppSettingsStore.SanitizeCoord(_settingsStore.Current.CompactPetDockTop);
+                    anchorLeft = savedL ?? bounds.Left;
+                    anchorTop = savedT ?? bounds.Top;
+                    wa = EdgeDockController.GetWorkAreaDipForPoint(
+                        new System.Windows.Point(anchorLeft + bounds.Width / 2, anchorTop + bounds.Height / 2),
+                        dpi.DpiScaleX, dpi.DpiScaleY);
+                    _compactEdge = savedEdge;
+                }
+                else
+                {
+                    anchorLeft = bounds.Left;
+                    anchorTop = bounds.Top;
+                    wa = EdgeDockController.GetWorkAreaDipForPoint(
+                        new System.Windows.Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2),
+                        dpi.DpiScaleX, dpi.DpiScaleY);
 
-                _compactEdge = edge;
+                    var edge = EdgeDockController.DetectSnapEdge(bounds, wa, snapThreshold: 22.0);
+                    if (edge == DockEdge.None)
+                        edge = EdgeDockController.DetectNearestEdge(bounds, wa);
+
+                    _compactEdge = edge;
+                }
+
                 var dockedPos = EdgeDockController.ComputeTargetPosition(
-                    _compactEdge, wa, bounds.Size, bounds.Left, bounds.Top,
+                    _compactEdge, wa, bounds.Size, anchorLeft, anchorTop,
                     stripThickness: 14, collapsed: false, outerShadowMargin: OuterShadowMargin);
-                if (Math.Abs(dockedPos.X - _window.Left) > 1.0 || Math.Abs(dockedPos.Y - _window.Top) > 1.0)
-                    AnimatePosition(dockedPos, animate: true, durationMs: 180);
+                if (Math.Abs(dockedPos.X - _window.Left) > 0.5 || Math.Abs(dockedPos.Y - _window.Top) > 0.5)
+                    AnimatePosition(dockedPos, animate: animateSnap, durationMs: 180);
+
+                if (!usePersistedPetAnchor)
+                    PersistCompactPetDockAnchor(_compactEdge, dockedPos.X, dockedPos.Y);
             }
 
             if (_compactEdge != DockEdge.None)
             {
-                _cursorLeftSinceTick = 0;
-                _hoverPollTimer.Start();
+                if (!_hoverPollTimer.IsEnabled)
+                {
+                    _cursorLeftSinceTick = 0;
+                    _hoverPollTimer.Start();
+                }
             }
             else
             {
                 _hoverPollTimer.Stop();
             }
 
-            NotifyStateChanged();
+            if (!suppressStateNotify)
+                NotifyStateChanged();
             return;
         }
 
@@ -241,6 +352,7 @@ public sealed class EdgeDockBehavior : IDisposable
                 target = EdgeDockController.ComputeTargetPosition(
                     _compactEdge, wa, bounds.Size, bounds.Left, bounds.Top,
                     stripThickness: 14, collapsed: false, outerShadowMargin: OuterShadowMargin);
+                PersistCompactPetDockAnchor(_compactEdge, target.X, target.Y);
             }
             else
             {
@@ -332,6 +444,7 @@ public sealed class EdgeDockBehavior : IDisposable
 
             // Fluid reverse liquid-morph: allocate full window ONCE, morph backdrop 44x44 -> expanded size
             // while brightening backdrop opacity (WindowOpacity -> 1.0) and smoothly revealing strip content.
+            _opacityAnimGeneration++;
             double collapsedOpacity = GetConfiguredCollapsedOpacity();
             SetWindowBoundsImmediate(target.X, target.Y, restoreW, restoreH);
             IsCollapsed = false;
@@ -614,6 +727,7 @@ public sealed class EdgeDockBehavior : IDisposable
     private void CommitPetCollapse(System.Windows.Point capsulePos, double collapsedOpacity, bool animatePetFadeIn)
     {
         _isPetTransitionRunning = false;
+        _opacityAnimGeneration++;
 
         // Hide strip views & show pet capsule FIRST, then restore StripViewsLayer opacity & swap window to 44x44
         // while ShellBackdrop stays locked at exact collapsedOpacity (100% pixel-identical across the swap, zero flash!).
@@ -629,13 +743,14 @@ public sealed class EdgeDockBehavior : IDisposable
         {
             if (animatePetFadeIn)
             {
+                int petGen = _petAnimGeneration;
                 SetOpacityImmediate(_collapsedHandleElement, 0.0);
                 var petIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180))
                 {
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                     FillBehavior = FillBehavior.HoldEnd
                 };
-                petIn.Completed += (_, _) => SetOpacityImmediate(_collapsedHandleElement, 1.0);
+                petIn.Completed += (_, _) => { if (petGen == _petAnimGeneration) SetOpacityImmediate(_collapsedHandleElement, 1.0); };
                 _collapsedHandleElement.BeginAnimation(UIElement.OpacityProperty, petIn);
             }
             else
@@ -648,6 +763,7 @@ public sealed class EdgeDockBehavior : IDisposable
     private void CancelPendingPetTransition()
     {
         _petAnimGeneration++;
+        _opacityAnimGeneration++;
         _isPetTransitionRunning = false;
         RestoreShellTransformImmediate();
         ResetBackdropToFullStretch(targetOpacity: _isPetCapsuleCollapsed ? GetConfiguredCollapsedOpacity() : 1.0);
@@ -658,6 +774,7 @@ public sealed class EdgeDockBehavior : IDisposable
     private void RestoreExpandedVisualsAfterCancel()
     {
         _petAnimGeneration++;
+        _opacityAnimGeneration++;
         _isPetTransitionRunning = false;
         RestoreShellTransformImmediate();
         ResetBackdropToFullStretch(targetOpacity: 1.0);
@@ -720,8 +837,30 @@ public sealed class EdgeDockBehavior : IDisposable
         }
     }
 
+    private void PersistCompactPetDockAnchor(DockEdge edge, double left, double top)
+    {
+        if (edge is not (DockEdge.Left or DockEdge.Right or DockEdge.Top))
+            return;
+
+        var s = _settingsStore.Current;
+        if (s.CompactPetDockEdge == edge &&
+            s.CompactPetDockLeft.HasValue && Math.Abs(s.CompactPetDockLeft.Value - left) < 0.5 &&
+            s.CompactPetDockTop.HasValue && Math.Abs(s.CompactPetDockTop.Value - top) < 0.5)
+        {
+            return;
+        }
+
+        _settingsStore.Update(cfg =>
+        {
+            cfg.CompactPetDockEdge = edge;
+            cfg.CompactPetDockLeft = left;
+            cfg.CompactPetDockTop = top;
+        });
+    }
+
     private void SetWindowBoundsImmediate(double left, double top, double width, double height)
     {
+        _posAnimGeneration++;
         _window.BeginAnimation(Window.LeftProperty, null);
         _window.BeginAnimation(Window.TopProperty, null);
         _window.BeginAnimation(Window.WidthProperty, null);
@@ -734,6 +873,7 @@ public sealed class EdgeDockBehavior : IDisposable
 
     private void AnimatePosition(System.Windows.Point target, bool animate, int durationMs = 240)
     {
+        int gen = ++_posAnimGeneration;
         _window.BeginAnimation(Window.LeftProperty, null);
         _window.BeginAnimation(Window.TopProperty, null);
 
@@ -754,7 +894,7 @@ public sealed class EdgeDockBehavior : IDisposable
                 EasingFunction = ease,
                 FillBehavior = FillBehavior.Stop
             };
-            animX.Completed += (_, _) => _window.Left = target.X;
+            animX.Completed += (_, _) => { if (gen == _posAnimGeneration) _window.Left = target.X; };
             _window.BeginAnimation(Window.LeftProperty, animX);
         }
         else
@@ -769,7 +909,7 @@ public sealed class EdgeDockBehavior : IDisposable
                 EasingFunction = ease,
                 FillBehavior = FillBehavior.Stop
             };
-            animY.Completed += (_, _) => _window.Top = target.Y;
+            animY.Completed += (_, _) => { if (gen == _posAnimGeneration) _window.Top = target.Y; };
             _window.BeginAnimation(Window.TopProperty, animY);
         }
         else
@@ -797,6 +937,7 @@ public sealed class EdgeDockBehavior : IDisposable
     {
         if (_isPetTransitionRunning) return;
         double configured = GetConfiguredCollapsedOpacity();
+        int opGen = ++_opacityAnimGeneration;
 
         double targetWindowOpacity = standardCollapsed ? configured : 1.0;
         if (Math.Abs(_window.Opacity - targetWindowOpacity) >= 0.01)
@@ -806,7 +947,7 @@ public sealed class EdgeDockBehavior : IDisposable
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.HoldEnd
             };
-            anim.Completed += (_, _) => SetOpacityImmediate(_window, targetWindowOpacity);
+            anim.Completed += (_, _) => { if (opGen == _opacityAnimGeneration) SetOpacityImmediate(_window, targetWindowOpacity); };
             _window.BeginAnimation(UIElement.OpacityProperty, anim);
         }
 
@@ -820,7 +961,7 @@ public sealed class EdgeDockBehavior : IDisposable
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                     FillBehavior = FillBehavior.HoldEnd
                 };
-                anim.Completed += (_, _) => SetOpacityImmediate(_backdropElement, targetBackdropOpacity);
+                anim.Completed += (_, _) => { if (opGen == _opacityAnimGeneration) SetOpacityImmediate(_backdropElement, targetBackdropOpacity); };
                 _backdropElement.BeginAnimation(UIElement.OpacityProperty, anim);
             }
         }
@@ -828,7 +969,12 @@ public sealed class EdgeDockBehavior : IDisposable
 
     public void Dispose()
     {
+        _isDisposed = true;
+        _startupSettleTimer?.Stop();
         _expandTimer.Stop();
         _hoverPollTimer.Stop();
+        _window.DpiChanged -= OnWindowDpiChanged;
+        SystemEvents.DisplaySettingsChanged -= OnSystemDisplayOrWorkAreaChanged;
+        SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;
     }
 }

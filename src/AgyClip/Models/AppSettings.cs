@@ -8,6 +8,16 @@ public sealed class AppSettings
     public string Theme { get; set; } = "glass-dark";
     public bool AutoHideWhenDocked { get; set; } = false;
     public bool CompactStripAutoHideAsPet { get; set; } = true;
+    public bool AirDropEnabled { get; set; } = true;
+    public string? AirDropDeviceId { get; set; }
+    public string? AirDropDeviceName { get; set; }
+    public string? AirDropSaveDirectory { get; set; }
+    public int AirDropMaxStreams { get; set; }
+    public List<string> AirDropTrustedDeviceIds { get; set; } = new();
+    public bool IsHiddenToTray { get; set; }
+    public DockEdge? CompactPetDockEdge { get; set; }
+    public double? CompactPetDockLeft { get; set; }
+    public double? CompactPetDockTop { get; set; }
     public int CollapseDelayMs { get; set; } = 350;
     public int ExpandDelayMs { get; set; } = 80;
     public int EdgeStripThickness { get; set; } = 14;

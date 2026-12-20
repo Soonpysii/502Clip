@@ -727,25 +727,18 @@ public sealed class ScreenshotController
 
     private void SaveCroppedToClipboardLibrary(Win32ScreenCapture.CroppedImageData cropped)
     {
-        bool toGlobal = _viewModel.ScopeMode == ViewScopeMode.GlobalSnippets;
-        var appKey = toGlobal ? AppProfile.GlobalKey : _viewModel.ActiveAppKey;
-        var profileKey = toGlobal ? AppProfile.GlobalKey : _viewModel.ActiveProfileKey;
-        var pinScope = toGlobal ? PinScope.GlobalPinned : PinScope.None;
-
         var saved = _clipboardCoordinator.SaveScreenshotToLibraryAndClipboard(
             cropped.PngBytes,
             cropped.DibBytes,
-            appKey,
-            profileKey,
-            pinScope);
+            _viewModel.ActiveAppKey,
+            _viewModel.ActiveProfileKey,
+            PinScope.None);
 
         if (saved is not null)
         {
             _viewModel.RefreshApps();
             _viewModel.RefreshItems();
-            _showToast(toGlobal
-                ? AppLocalization.T("Str_ToastShotSavedGlobal")
-                : AppLocalization.F("Str_ToastShotSavedApp", _viewModel.ActiveAppDisplayName));
+            _showToast(AppLocalization.F("Str_ToastShotSavedApp", _viewModel.ActiveAppDisplayName));
         }
         else
         {
@@ -761,18 +754,11 @@ public sealed class ScreenshotController
 
     private void SaveOcrTextToLibrary(string text)
     {
-        bool toGlobal = _viewModel.ScopeMode == ViewScopeMode.GlobalSnippets;
-        var appKey = toGlobal ? AppProfile.GlobalKey : _viewModel.ActiveAppKey;
-        var profileKey = toGlobal ? AppProfile.GlobalKey : _viewModel.ActiveProfileKey;
-        var pinScope = toGlobal ? PinScope.GlobalPinned : PinScope.None;
-
-        _library.CreateManualSnippet(text, title: null, note: "OCR", appKey, profileKey, pinScope);
+        _library.CreateManualSnippet(text, title: null, note: "OCR", _viewModel.ActiveAppKey, _viewModel.ActiveProfileKey, PinScope.None);
         _clipboardCoordinator.WritePlainTextToClipboard(text);
         _viewModel.RefreshApps();
         _viewModel.RefreshItems();
-        _showToast(toGlobal
-            ? AppLocalization.T("Str_ToastOcrSavedGlobal")
-            : AppLocalization.F("Str_ToastOcrSavedApp", _viewModel.ActiveAppDisplayName));
+        _showToast(AppLocalization.F("Str_ToastOcrSavedApp", _viewModel.ActiveAppDisplayName));
     }
 
     private ScreenshotTargetInfo CaptureTargetWindowInfo(IntPtr hostHwnd)

@@ -42,7 +42,6 @@
                           BorderBrush="{DynamicResource BorderSubtleBrush}"
                           FontSize="12.5">
                     <ComboBoxItem x:Name="CurrentAppScopeItem" Content="{DynamicResource Str_PinToApp}" Tag="AppPinned" />
-                    <ComboBoxItem Content="{DynamicResource Str_EditorScopeGlobal}" Tag="GlobalPinned" />
                     <ComboBoxItem Content="{DynamicResource Str_EditorScopeApp}" Tag="None" />
                 </ComboBox>
             </StackPanel>

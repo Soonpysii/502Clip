@@ -57,6 +57,7 @@ public partial class AppleGlowOverlayControl : UserControl
     private bool _isPlayingContinuousStep;
     private bool _isStepFadingOut;
     private bool _isPlayingMilestoneGlow;
+    private bool _isTransferGlowActive;
     private GripPetGlowKind? _activeSustainedMilestone;
     private bool _activeMilestoneIsWarm;
     private int _animationGeneration;
@@ -139,12 +140,17 @@ public partial class AppleGlowOverlayControl : UserControl
             GripPetActivityBus.MilestoneHoldKeepAlive += OnMilestoneKeepAlive;
             GripPetActivityBus.MilestoneHoldReleased -= OnMilestoneReleased;
             GripPetActivityBus.MilestoneHoldReleased += OnMilestoneReleased;
+            GripPetActivityBus.TransferGlowChanged -= OnTransferGlowChanged;
+            GripPetActivityBus.TransferGlowChanged += OnTransferGlowChanged;
+            if (_isTransferGlowActive && !_isPlayingMilestoneGlow)
+                StartTransferGlow();
         };
         Unloaded += (_, _) =>
         {
             GripPetActivityBus.GlowTriggered -= OnGlowTriggered;
             GripPetActivityBus.MilestoneHoldKeepAlive -= OnMilestoneKeepAlive;
             GripPetActivityBus.MilestoneHoldReleased -= OnMilestoneReleased;
+            GripPetActivityBus.TransferGlowChanged -= OnTransferGlowChanged;
             StopAndHide();
         };
     }
@@ -325,9 +331,71 @@ public partial class AppleGlowOverlayControl : UserControl
         _stepIdleTimer.Start();
     }
 
+    private void OnTransferGlowChanged(bool active)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => OnTransferGlowChanged(active));
+            return;
+        }
+        if (PresentationSource.FromVisual(this) is null)
+        {
+            _isTransferGlowActive = active;
+            return;
+        }
+
+        _isTransferGlowActive = active;
+        if (active)
+        {
+            if (!_isPlayingMilestoneGlow)
+                StartTransferGlow();
+        }
+        else if (!_isPlayingMilestoneGlow && !_isPlayingContinuousStep)
+        {
+            FadeOutTransferGlow();
+        }
+    }
+
+    private void StartTransferGlow()
+    {
+        _stepIdleTimer.Stop();
+        _animationGeneration++;
+        _isPlayingContinuousStep = false;
+        _isStepFadingOut = false;
+        ApplyBrush(_nebulaPrismBrush);
+        SyncClipAndSpread();
+        SyncLayerOpacitiesForTheme();
+        GlowRoot.Visibility = Visibility.Visible;
+        StartContinuousRotation(1600);
+        GlowRoot.BeginAnimation(OpacityProperty, new DoubleAnimation(0.94, TimeSpan.FromMilliseconds(260))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        });
+    }
+
+    private void FadeOutTransferGlow()
+    {
+        int gen = ++_animationGeneration;
+        var fade = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(520))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+        };
+        fade.Completed += (_, _) =>
+        {
+            if (gen == _animationGeneration && !_isTransferGlowActive && !_isPlayingMilestoneGlow && !_isPlayingContinuousStep)
+            {
+                _currentAngle = ReadLiveAngle();
+                _gradientRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+                GlowRoot.Visibility = Visibility.Collapsed;
+            }
+        };
+        GlowRoot.BeginAnimation(OpacityProperty, fade);
+    }
+
     private void FadeOutContinuousStepGlow()
     {
         if (!_isPlayingContinuousStep || _isPlayingMilestoneGlow) return;
+        if (_isTransferGlowActive) { StartTransferGlow(); return; }
         int gen = ++_animationGeneration;
         _isStepFadingOut = true;
 
@@ -538,6 +606,13 @@ public partial class AppleGlowOverlayControl : UserControl
         int gen = ++_animationGeneration;
         _isPlayingMilestoneGlow = false;
         _activeSustainedMilestone = null;
+
+        if (_isTransferGlowActive)
+        {
+            PetFxCanvas.Children.Clear();
+            StartTransferGlow();
+            return;
+        }
 
         var fade = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(1400))
         {

@@ -166,6 +166,81 @@ public sealed class AppSettingsStoreTests : IDisposable
             Win32WindowStyles.MOD_CONTROL | Win32WindowStyles.MOD_SHIFT, 0x71));
     }
 
+    [Fact]
+    public void TrayVisibilityAndCompactPetDockAnchor_PersistAndSanitize()
+    {
+        var store = new AppSettingsStore(_repo);
+        Assert.False(store.Current.IsHiddenToTray);
+        Assert.Null(store.Current.CompactPetDockEdge);
+        Assert.Null(store.Current.CompactPetDockLeft);
+        Assert.Null(store.Current.CompactPetDockTop);
+
+        store.Update(s =>
+        {
+            s.IsHiddenToTray = true;
+            s.CompactPetDockEdge = DockEdge.Left;
+            s.CompactPetDockLeft = 0;
+            s.CompactPetDockTop = 240.5;
+        });
+
+        var reloaded = new AppSettingsStore(_repo);
+        Assert.True(reloaded.Current.IsHiddenToTray);
+        Assert.Equal(DockEdge.Left, reloaded.Current.CompactPetDockEdge);
+        Assert.Equal(0, reloaded.Current.CompactPetDockLeft);
+        Assert.Equal(240.5, reloaded.Current.CompactPetDockTop);
+
+        reloaded.Update(s =>
+        {
+            s.IsHiddenToTray = false;
+            s.CompactPetDockEdge = DockEdge.None;
+            s.CompactPetDockLeft = double.NaN;
+            s.CompactPetDockTop = double.PositiveInfinity;
+        });
+
+        Assert.False(reloaded.Current.IsHiddenToTray);
+        Assert.Null(reloaded.Current.CompactPetDockEdge);
+        Assert.Null(reloaded.Current.CompactPetDockLeft);
+        Assert.Null(reloaded.Current.CompactPetDockTop);
+
+        var reloadedInvalid = new AppSettingsStore(_repo);
+        Assert.False(reloadedInvalid.Current.IsHiddenToTray);
+        Assert.Null(reloadedInvalid.Current.CompactPetDockEdge);
+        Assert.Null(reloadedInvalid.Current.CompactPetDockLeft);
+        Assert.Null(reloadedInvalid.Current.CompactPetDockTop);
+    }
+
+    [Fact]
+    public void AirDropSettings_DefaultsSanitizationAndPersistence()
+    {
+        var store = new AppSettingsStore(_repo);
+        Assert.True(store.Current.AirDropEnabled);
+        Assert.False(string.IsNullOrWhiteSpace(store.Current.AirDropDeviceId));
+        string initialDeviceId = store.Current.AirDropDeviceId!;
+
+        store.Update(s =>
+        {
+            s.AirDropEnabled = false;
+            s.AirDropDeviceName = "  Desk-PC  ";
+            s.AirDropSaveDirectory = @"  D:\AirDrop  ";
+            s.AirDropMaxStreams = 6; // invalid -> coerced to 0
+            s.AirDropTrustedDeviceIds = new List<string> { " devA ", "DEVA", "", "devB" };
+        });
+
+        Assert.False(store.Current.AirDropEnabled);
+        Assert.Equal("Desk-PC", store.Current.AirDropDeviceName);
+        Assert.Equal(@"D:\AirDrop", store.Current.AirDropSaveDirectory);
+        Assert.Equal(0, store.Current.AirDropMaxStreams);
+        Assert.Equal(new[] { "devA", "devB" }, store.Current.AirDropTrustedDeviceIds);
+
+        var reloaded = new AppSettingsStore(_repo);
+        Assert.False(reloaded.Current.AirDropEnabled);
+        Assert.Equal(initialDeviceId, reloaded.Current.AirDropDeviceId);
+        Assert.Equal("Desk-PC", reloaded.Current.AirDropDeviceName);
+        Assert.Equal(@"D:\AirDrop", reloaded.Current.AirDropSaveDirectory);
+        Assert.Equal(0, reloaded.Current.AirDropMaxStreams);
+        Assert.Equal(new[] { "devA", "devB" }, reloaded.Current.AirDropTrustedDeviceIds);
+    }
+
     public void Dispose()
     {
         _repo.Dispose();

@@ -230,7 +230,7 @@
         </Grid>
 
         <!-- Row 1: Action Bar -->
-        <Grid Grid.Row="1" Margin="0,0,0,10">
+        <Grid Grid.Row="1" Margin="0,0,0,10" Visibility="{Binding IsClipboardActionBarVisible, Converter={StaticResource BoolToVis}}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="6" />
@@ -272,18 +272,24 @@
             </Button>
         </Grid>
 
-        <!-- Row 2: macOS Segmented Control (4 tabs including Screenshot History) -->
+        <!-- Row 2: macOS Segmented Control (4 tabs: Current / All / Captures / AirDrop) -->
         <Border Grid.Row="2" Background="{DynamicResource BgSegmentedTrackBrush}" CornerRadius="9" Padding="2.5" Margin="0,0,0,9">
             <UniformGrid Columns="4">
                 <RadioButton Content="{DynamicResource Str_TabCurrentApp}" GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsCurrentAppTab}" />
-                <RadioButton Content="{DynamicResource Str_TabGlobal}" GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsGlobalTab}" />
                 <RadioButton Content="{DynamicResource Str_TabAll}" GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsAllTab}" />
                 <RadioButton Content="{DynamicResource Str_TabScreenshots}" GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsScreenshotHistoryTab}" />
+                <RadioButton GroupName="ScopeTabs" Style="{StaticResource ScopeTabRadioStyle}" IsChecked="{Binding IsAirDropTab}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource Str_TabAirDrop}" VerticalAlignment="Center" />
+                        <Ellipse Width="5.5" Height="5.5" Fill="{DynamicResource SuccessBrush}" Margin="3.5,0,0,0" VerticalAlignment="Center"
+                                 Visibility="{Binding HasOnlineAirDropPeers, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </RadioButton>
             </UniformGrid>
         </Border>
 
         <!-- Row 3: Search Box + Favorites Toggle + Minimalist Filter Pills -->
-        <StackPanel Grid.Row="3" Margin="0,0,0,9">
+        <StackPanel Grid.Row="3" Margin="0,0,0,9" Visibility="{Binding IsSearchBarVisible, Converter={StaticResource BoolToVis}}">
             <Grid Margin="0,0,0,7">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -727,6 +733,10 @@
                                Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" LineHeight="18" TextAlignment="Center" TextWrapping="Wrap" />
                 </StackPanel>
             </Grid>
+
+            <!-- LAN AirDrop HarmonyOS Pet Radar Panel -->
+            <controls:AirDropPanelView x:Name="AirDropView"
+                                       Visibility="{Binding IsAirDropTab, Converter={StaticResource BoolToVis}}" />
 
             <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,10"
                     Background="{DynamicResource PrimaryButtonGradientBrush}"

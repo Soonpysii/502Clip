@@ -57,6 +57,7 @@
                 CornerRadius="14"
                 Cursor="Hand"
                 Visibility="Collapsed"
+                MouseRightButtonUp="PetCollapsedCapsule_MouseRightButtonUp"
                 ToolTip="{DynamicResource Str_CollapseHandleTooltip}">
             <controls:GripPetControl Pet="{Binding ActiveGripPet}"
                                      IsHorizontalGrip="False"
@@ -75,6 +76,7 @@
                 CornerRadius="9,0,0,9"
                 Cursor="Hand"
                 Visibility="Collapsed"
+                MouseRightButtonUp="PetCollapsedCapsule_MouseRightButtonUp"
                 ToolTip="{DynamicResource Str_CollapseHandleTooltip}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Ellipse Style="{StaticResource EdgeHandleDotStyle}" Margin="0,0,0,8" />
@@ -92,6 +94,7 @@
                 CornerRadius="0,9,9,0"
                 Cursor="Hand"
                 Visibility="Collapsed"
+                MouseRightButtonUp="PetCollapsedCapsule_MouseRightButtonUp"
                 ToolTip="{DynamicResource Str_CollapseHandleTooltip}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Ellipse Style="{StaticResource EdgeHandleDotStyle}" Margin="0,0,0,8" />
@@ -109,6 +112,7 @@
                 CornerRadius="0,0,9,9"
                 Cursor="Hand"
                 Visibility="Collapsed"
+                MouseRightButtonUp="PetCollapsedCapsule_MouseRightButtonUp"
                 ToolTip="{DynamicResource Str_CollapseHandleTooltip}">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Ellipse Style="{StaticResource EdgeHandleDotStyle}" Margin="0,0,8,0" />

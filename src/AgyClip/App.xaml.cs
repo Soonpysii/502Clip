@@ -26,6 +26,7 @@ public partial class App : System.Windows.Application
     private IGripPetCatalogService? _gripPetCatalog;
     private IGripPetGrowthService? _gripPetGrowth;
     private AppIconCoordinator? _appIconCoordinator;
+    private AirDropService? _airDropService;
     private ForegroundTrackerService? _foregroundTracker;
     private ClipboardCoordinatorService? _clipboardCoordinator;
     private TrayIconController? _trayController;
@@ -62,21 +63,25 @@ public partial class App : System.Windows.Application
         _gripPetCatalog = new GripPetCatalogService(petsDir);
         _gripPetGrowth = new GripPetGrowthService(petsDir);
         _appIconCoordinator = new AppIconCoordinator(_gripPetCatalog, _gripPetGrowth, _settingsStore);
+        _airDropService = new AirDropService(_settingsStore);
         _foregroundTracker = new ForegroundTrackerService(_libraryService, _settingsStore);
         _clipboardCoordinator = new ClipboardCoordinatorService(_libraryService, _foregroundTracker, _settingsStore);
         var windowPinService = new WindowPinService(new Win32TopmostWindow());
 
-        _mainWindow = new MainWindow(_libraryService, _settingsStore, _foregroundTracker, _clipboardCoordinator, windowPinService, _screenshotCache, _gripPetCatalog, _gripPetGrowth, _appIconCoordinator);
+        _mainWindow = new MainWindow(_libraryService, _settingsStore, _foregroundTracker, _clipboardCoordinator, windowPinService, _screenshotCache, _gripPetCatalog, _gripPetGrowth, _appIconCoordinator, _airDropService);
         MainWindow = _mainWindow;
 
         _trayController = new TrayIconController(
             initialAutoCapture: _settingsStore.Current.AutoCaptureClipboard,
             initialAutoPaste: _settingsStore.Current.AutoPasteOnClick,
+            initialAirDropEnabled: _settingsStore.Current.AirDropEnabled,
             getDatabasePath: () => _libraryService.DatabasePath,
             onShowOrExpand: () => Dispatcher.BeginInvoke(() => _mainWindow.ShowAndExpand()),
             onToggleShow: () => Dispatcher.BeginInvoke(() => _mainWindow.ToggleShowOrExpand()),
             onQuickSave: () => Dispatcher.BeginInvoke(() => _mainWindow.CaptureCurrentClipboardIntoActiveView()),
             onScreenshot: () => Dispatcher.BeginInvoke(async () => await _mainWindow.StartScreenshotAsync()),
+            onOpenAirDrop: () => Dispatcher.BeginInvoke(() => _mainWindow.OpenAirDropTab()),
+            onToggleAirDrop: enabled => _airDropService.SetEnabled(enabled),
             onUnpinAllWindows: () => Dispatcher.BeginInvoke(() => _mainWindow.UnpinAllExternalWindows()),
             onSwitchDisplayMode: mode => Dispatcher.BeginInvoke(() =>
             {
@@ -89,9 +94,14 @@ public partial class App : System.Windows.Application
             onExit: () => Dispatcher.BeginInvoke(ExitApplication));
 
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => _trayController.SyncAutoCaptureChecked(enabled);
-        _settingsStore.SettingsChanged += (_, s) => _trayController.SyncAutoPasteChecked(s.AutoPasteOnClick);
+        _settingsStore.SettingsChanged += (_, s) => { _trayController.SyncAutoPasteChecked(s.AutoPasteOnClick); _trayController.SyncAirDropEnabledChecked(s.AirDropEnabled); };
+        _airDropService.EnabledChanged += (_, enabled) => Dispatcher.BeginInvoke(() => _trayController.SyncAirDropEnabledChecked(enabled));
         _appIconCoordinator.AttachTrayController(_trayController);
-        _mainWindow.Show();
+        SessionEnding += OnSessionEnding;
+        if (_settingsStore.Current.IsHiddenToTray)
+            _mainWindow.InitializeHiddenInTray();
+        else
+            _mainWindow.Show();
 
         // Trim one-time cold-start pages shortly after initial render completes
         var trimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
@@ -105,8 +115,35 @@ public partial class App : System.Windows.Application
 
     private void ExitApplication()
     {
+        if (_airDropService?.HasActiveTransfer == true)
+        {
+            var result = System.Windows.MessageBox.Show(
+                AppLocalization.T("Str_AirDrop_ExitConfirmMsg"),
+                AppLocalization.T("Str_PromptTitle"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (result != MessageBoxResult.Yes)
+                return;
+            _airDropService.CancelAllTransfers();
+        }
         _mainWindow?.ForceClose();
         Shutdown();
+    }
+
+    private void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
+    {
+        try
+        {
+            _mainWindow?.PrepareForSystemShutdown();
+            _airDropService?.StopWifiHotspot();
+            if (_settingsStore?.Current.UnpinWindowsOnExit == true)
+                _mainWindow?.UnpinAllExternalWindows();
+            _gripPetGrowth?.Flush();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("App.OnSessionEnding", ex);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -115,6 +152,7 @@ public partial class App : System.Windows.Application
         {
             PetSparkleOverlayWindow.Shutdown();
             RapidOcrProcessService.Shutdown();
+            _airDropService?.Dispose();
             _gripPetGrowth?.Flush();
             _foregroundTracker?.Dispose();
             _repository?.Dispose();

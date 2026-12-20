@@ -1,9 +1,13 @@
 using System.IO;
+using System.Threading;
 using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
 using AgyClip.Models;
 using AgyClip.Services;
 using AgyClip.Storage;
 using AgyClip.ViewModels;
+using AgyClip.Views.Controllers;
 using Xunit;
 
 namespace AgyClip.Tests;
@@ -138,5 +142,127 @@ public sealed class EdgeDockControllerTests
         Assert.Equal(DockEdge.Left, EdgeDockController.DetectNearestEdge(new Rect(200, 400, 100, 440), wa));
         Assert.Equal(DockEdge.Right, EdgeDockController.DetectNearestEdge(new Rect(1500, 400, 100, 440), wa));
         Assert.Equal(DockEdge.Top, EdgeDockController.DetectNearestEdge(new Rect(700, 20, 520, 46), wa));
+    }
+
+    [Fact]
+    public void EdgeDockBehavior_StartupPetCollapse_StaysFlushAgainstEdgeWithoutStaleAnimationDrift()
+    {
+        RunPetCollapseStaScenario(useStartupInit: true);
+        RunPetCollapseStaScenario(useStartupInit: false);
+    }
+
+    private static void RunPetCollapseStaScenario(bool useStartupInit)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "502Clip_sta_dock_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            Window? window = null;
+            EdgeDockBehavior? edgeDock = null;
+            SqliteClipRepository? repo = null;
+
+            try
+            {
+                repo = new SqliteClipRepository(Path.Combine(tempDir, "dock.db"));
+                repo.Initialize();
+                var store = new AppSettingsStore(repo);
+                store.Update(s =>
+                {
+                    s.DisplayMode = WindowDisplayMode.CompactHorizontal;
+                    s.CompactStripAutoHideAsPet = true;
+                    s.DefaultDockEdge = DockEdge.Right;
+                });
+
+                window = new Window
+                {
+                    Width = 614.4,
+                    Height = 46,
+                    Opacity = 0,
+                    ShowInTaskbar = false,
+                    WindowStyle = WindowStyle.None,
+                    AllowsTransparency = true,
+                    Background = System.Windows.Media.Brushes.Transparent
+                };
+
+                var dpi = VisualTreeHelper.GetDpi(window);
+                var wa = EdgeDockController.GetWorkAreaDipForPoint(new System.Windows.Point(100, 100), dpi.DpiScaleX, dpi.DpiScaleY);
+                window.Left = wa.Right - 614.4 - 32.8;
+                window.Top = wa.Top + 60;
+
+                edgeDock = new EdgeDockBehavior(
+                    window,
+                    store,
+                    canDockAndAutoHide: () => false,
+                    isInteractionBusy: () => false,
+                    isCompactStripMode: () => true);
+
+                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+                window.Loaded += (_, _) =>
+                {
+                    if (useStartupInit)
+                    {
+                        edgeDock.InitializeOnStartup(collapseImmediately: true);
+                    }
+                    else
+                    {
+                        edgeDock.SyncPolling(animateSnap: true);
+                        edgeDock.Collapse(animate: false);
+                    }
+                    timer.Start();
+                };
+
+                timer.Tick += (_, _) =>
+                {
+                    timer.Stop();
+                    try
+                    {
+                        var liveDpi = VisualTreeHelper.GetDpi(window);
+                        var liveWa = EdgeDockController.GetWorkAreaDipForPoint(
+                            new System.Windows.Point(window.Left + window.Width / 2, window.Top + window.Height / 2),
+                            liveDpi.DpiScaleX, liveDpi.DpiScaleY);
+
+                        Assert.True(edgeDock.IsCollapsed, $"Expected IsCollapsed=true (useStartupInit={useStartupInit})");
+                        Assert.True(edgeDock.IsPetCapsuleCollapsed, $"Expected IsPetCapsuleCollapsed=true (useStartupInit={useStartupInit})");
+                        Assert.Equal(44, window.Width, 1);
+                        Assert.Equal(44, window.Height, 1);
+                        Assert.True(
+                            Math.Abs((window.Left + window.Width) - liveWa.Right) <= 1.5,
+                            $"Pet drifted from right edge (useStartupInit={useStartupInit}): Left={window.Left}, Width={window.Width}, RightEdge={liveWa.Right}");
+                    }
+                    catch (Exception ex)
+                    {
+                        failure = ex;
+                    }
+                    finally
+                    {
+                        window.Close();
+                        Dispatcher.CurrentDispatcher.InvokeShutdown();
+                    }
+                };
+
+                window.Show();
+                Dispatcher.Run();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+            finally
+            {
+                edgeDock?.Dispose();
+                if (window is not null && window.IsLoaded)
+                    window.Close();
+                repo?.Dispose();
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "STA EdgeDockBehavior test timed out.");
+        if (failure is not null)
+            throw new Xunit.Sdk.XunitException(failure.ToString());
     }
 }

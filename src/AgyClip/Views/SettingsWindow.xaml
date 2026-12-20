@@ -177,6 +177,37 @@
 
                         <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,14" />
 
+                        <TextBlock Text="{DynamicResource Str_AirDrop_SectionTitle}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                        <CheckBox x:Name="AirDropEnabledCheckBox" Content="{DynamicResource Str_AirDrop_OptEnable}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Str_AirDrop_LabelDeviceName}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBox x:Name="AirDropDeviceNameBox" Grid.Column="1" Height="30" Padding="9,0" VerticalContentAlignment="Center" Style="{StaticResource AppleTextBoxStyle}" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Str_AirDrop_LabelSaveDir}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBox x:Name="AirDropSaveDirBox" Grid.Column="1" Height="30" Padding="9,0" VerticalContentAlignment="Center" Margin="0,0,8,0" Style="{StaticResource AppleTextBoxStyle}" />
+                            <Button Grid.Column="2" Content="{DynamicResource Str_AirDrop_BtnBrowse}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="30" Height="30" Padding="10,0" FontSize="12" Click="BrowseAirDropSaveDir_Click" />
+                        </Grid>
+
+                        <DockPanel Margin="130,0,0,14" LastChildFill="False">
+                            <TextBlock x:Name="AirDropTrustedCountText" DockPanel.Dock="Left" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                            <Button DockPanel.Dock="Right" Content="{DynamicResource Str_AirDrop_BtnClearTrusted}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Height="28" Padding="10,0" FontSize="11.5" Click="ClearAirDropTrusted_Click" />
+                        </DockPanel>
+
+                        <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,14" />
+
                         <TextBlock Text="{DynamicResource Str_SectionOcrEngine}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,8" Foreground="{DynamicResource TextPrimaryBrush}" />
 
                         <Border Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12">

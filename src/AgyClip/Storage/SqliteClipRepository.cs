@@ -613,10 +613,6 @@ public sealed class SqliteClipRepository : IClipRepository
                         cmd.Parameters.AddWithValue("$profileKey", profile);
                         break;
 
-                    case ViewScopeMode.GlobalSnippets:
-                        conditions.Add("pin_scope = 2");
-                        break;
-
                     case ViewScopeMode.AllHistory:
                         break;
                 }

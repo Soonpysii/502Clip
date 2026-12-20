@@ -30,6 +30,11 @@ public sealed class AppSettingsStore : IAppSettingsStore
         _repository = repository;
         var loaded = _repository.LoadSettings();
         bool needsPersist = MigrateDefaultsIfNeeded(loaded);
+        if (string.IsNullOrWhiteSpace(loaded.AirDropDeviceId))
+        {
+            loaded.AirDropDeviceId = Guid.NewGuid().ToString("N").Substring(0, 16);
+            needsPersist = true;
+        }
         _current = Sanitize(loaded);
         if (needsPersist)
             _repository.SaveSettings(_current);
@@ -77,10 +82,30 @@ public sealed class AppSettingsStore : IAppSettingsStore
         settings.CompactHorizontalTop = SanitizeCoord(settings.CompactHorizontalTop);
         settings.CompactVerticalLeft = SanitizeCoord(settings.CompactVerticalLeft);
         settings.CompactVerticalTop = SanitizeCoord(settings.CompactVerticalTop);
+        settings.CompactPetDockLeft = SanitizeCoord(settings.CompactPetDockLeft);
+        settings.CompactPetDockTop = SanitizeCoord(settings.CompactPetDockTop);
+        if (settings.CompactPetDockEdge is not (null or DockEdge.Left or DockEdge.Right or DockEdge.Top))
+            settings.CompactPetDockEdge = null;
         settings.Language = AppLocalization.NormalizeLanguage(settings.Language);
         settings.WindowOpacity = Net48Compat.Clamp(double.IsNaN(settings.WindowOpacity) ? 0.80 : settings.WindowOpacity, 0.05, 1.0);
         settings.EdgeStripThickness = Net48Compat.Clamp(settings.EdgeStripThickness, 10, 28);
         settings.ScreenshotCacheMaxMb = Net48Compat.Clamp(settings.ScreenshotCacheMaxMb, 10, 2048);
+        settings.AirDropDeviceId = string.IsNullOrWhiteSpace(settings.AirDropDeviceId)
+            ? Guid.NewGuid().ToString("N").Substring(0, 16)
+            : settings.AirDropDeviceId!.Trim();
+        settings.AirDropDeviceName = string.IsNullOrWhiteSpace(settings.AirDropDeviceName)
+            ? null
+            : settings.AirDropDeviceName!.Trim();
+        settings.AirDropSaveDirectory = string.IsNullOrWhiteSpace(settings.AirDropSaveDirectory)
+            ? null
+            : settings.AirDropSaveDirectory!.Trim();
+        if (settings.AirDropMaxStreams is not (0 or 4 or 8))
+            settings.AirDropMaxStreams = 0;
+        settings.AirDropTrustedDeviceIds = (settings.AirDropTrustedDeviceIds ?? new List<string>())
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         settings.IgnoredProcesses = (settings.IgnoredProcesses ?? new List<string>())
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Select(p => p.Trim())

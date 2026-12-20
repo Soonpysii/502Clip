@@ -71,4 +71,34 @@ public sealed class KeepAwakeServiceTests
         Assert.False(svc.IsEnabled);
         Assert.Equal([true], provider.Calls);
     }
+
+    [Fact]
+    public void TransferHold_ComposesCleanlyWithManualToggle()
+    {
+        var provider = new FakeExecutionStateProvider();
+        using (var svc = new KeepAwakeService(provider))
+        {
+            // Transfer hold acquires OS lock without flipping manual IsEnabled
+            svc.SetTransferHold(true);
+            Assert.False(svc.IsEnabled);
+            Assert.True(svc.IsOsKeepAwakeActive);
+            Assert.Equal([true], provider.Calls);
+
+            // Releasing transfer hold when manual is OFF releases OS lock
+            svc.SetTransferHold(false);
+            Assert.False(svc.IsOsKeepAwakeActive);
+            Assert.Equal([true, false], provider.Calls);
+
+            // Manual ON + Transfer hold ON -> releasing transfer keeps OS lock ON
+            Assert.True(svc.SetEnabled(true));
+            svc.SetTransferHold(true);
+            svc.SetTransferHold(false);
+            Assert.True(svc.IsEnabled);
+            Assert.True(svc.IsOsKeepAwakeActive);
+            Assert.Equal([true, false, true], provider.Calls);
+        }
+
+        // Dispose releases OS lock
+        Assert.Equal([true, false, true, false], provider.Calls);
+    }
 }

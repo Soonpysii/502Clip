@@ -1,0 +1,484 @@
+<UserControl x:Class="AgyClip.Views.Controls.AirDropPanelView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:AgyClip.Views.Controls"
+             Background="Transparent"
+             AllowDrop="True">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Compact Top Toolbar (Power Toggle + Editable Device Name + Wi-Fi Direct / History) -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource BgCardBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="6,5"
+                Margin="0,0,0,7">
+            <StackPanel>
+                <Grid Margin="0,0,0,5">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <ToggleButton x:Name="AirDropEnabledToggle"
+                                  Grid.Column="0"
+                                  Height="28"
+                                  Padding="9,0"
+                                  FontSize="11"
+                                  FontWeight="SemiBold"
+                                  Cursor="Hand"
+                                  Click="EnabledToggle_Click"
+                                  Style="{StaticResource CompactTogglePillStyle}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse x:Name="PowerDot" Width="6" Height="6" Fill="{DynamicResource SuccessBrush}" Margin="0,0,5,0" />
+                            <TextBlock x:Name="PowerLabel" Text="{DynamicResource Str_AirDrop_EnabledShort}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ToggleButton>
+
+                    <TextBox x:Name="DeviceNameBox"
+                             Grid.Column="2"
+                             Height="28"
+                             FontSize="11.5"
+                             Padding="8,0"
+                             VerticalContentAlignment="Center"
+                             Style="{StaticResource AppleTextBoxStyle}"
+                             ToolTip="{DynamicResource Str_AirDrop_DeviceNameTip}"
+                             PreviewMouseLeftButtonDown="TextInput_PreviewMouseLeftButtonDown"
+                             LostKeyboardFocus="TextInput_LostKeyboardFocus"
+                             TextChanged="DeviceNameBox_TextChanged"
+                             LostFocus="DeviceNameBox_LostFocus"
+                             KeyDown="DeviceNameBox_KeyDown" />
+                </Grid>
+
+                <UniformGrid Columns="2">
+                    <Button Content="{DynamicResource Str_AirDrop_BtnWifiDirect}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="28" Height="28" FontSize="11.5" Padding="8,0" Margin="0,0,3,0"
+                            Click="OpenWifiDirect_Click" />
+                    <Button Content="{DynamicResource Str_AirDrop_BtnHistory}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="28" Height="28" FontSize="11.5" Padding="8,0" Margin="3,0,0,0"
+                            Click="ToggleHistory_Click" />
+                </UniformGrid>
+            </StackPanel>
+        </Border>
+
+        <!-- Row 1: Staged Dropped Files Banner -->
+        <Border x:Name="StagedFilesBanner"
+                Grid.Row="1"
+                Visibility="Collapsed"
+                Background="{DynamicResource BrandOrangeSoftBrush}"
+                BorderBrush="{DynamicResource BrandOrangeBrush}"
+                BorderThickness="1"
+                CornerRadius="9"
+                Padding="8,5"
+                Margin="0,0,0,7">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StagedFilesText"
+                           Grid.Column="0"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource BrandOrangeBrush}"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+                <Button x:Name="SendStagedBtn"
+                        Grid.Column="1"
+                        Content="{DynamicResource Str_AirDrop_StagedSendNow}"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        MinHeight="24" Height="24" Padding="8,0" FontSize="10.5"
+                        Margin="6,0,4,0"
+                        Click="SendStaged_Click" />
+                <Button Grid.Column="2"
+                        Width="20" Height="20"
+                        Style="{StaticResource IconButtonStyle}"
+                        Click="ClearStaged_Click">
+                    <Path Data="{StaticResource IconCloseGeo}" Width="8" Height="8" Stretch="Uniform"
+                          Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.6"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- Row 2: HarmonyOS Circular Pet Radar Canvas + Seamless Sub-Panels -->
+        <Border Grid.Row="2"
+                Background="{DynamicResource BgCardBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                ClipToBounds="True">
+            <Grid>
+                <Canvas x:Name="OrbCanvas"
+                        Background="Transparent"
+                        ClipToBounds="True"
+                        AllowDrop="True"
+                        SizeChanged="OrbCanvas_SizeChanged"
+                        DragEnter="OrbCanvas_DragOver"
+                        DragOver="OrbCanvas_DragOver"
+                        DragLeave="OrbCanvas_DragLeave"
+                        Drop="OrbCanvas_Drop"
+                        MouseLeftButtonDown="OrbCanvas_MouseDown">
+
+                    <Ellipse x:Name="OrbitRingOuter" Stroke="{DynamicResource BorderSubtleBrush}" StrokeThickness="1" Opacity="0.9" IsHitTestVisible="False" />
+                    <Ellipse x:Name="OrbitRingInner" Stroke="{DynamicResource BorderSubtleBrush}" StrokeThickness="1" Opacity="0.55" IsHitTestVisible="False" />
+
+                    <Ellipse x:Name="SelfRipple1" Width="74" Height="74" RenderTransformOrigin="0.5,0.5"
+                             Stroke="{DynamicResource BrandOrangeBrush}" StrokeThickness="1" Opacity="0.22" IsHitTestVisible="False">
+                        <Ellipse.RenderTransform>
+                            <ScaleTransform x:Name="SelfRippleScale1" ScaleX="1" ScaleY="1" />
+                        </Ellipse.RenderTransform>
+                    </Ellipse>
+                    <Ellipse x:Name="SelfRipple2" Width="74" Height="74" RenderTransformOrigin="0.5,0.5"
+                             Stroke="{DynamicResource BrandOrangeBrush}" StrokeThickness="1" Opacity="0.14" IsHitTestVisible="False">
+                        <Ellipse.RenderTransform>
+                            <ScaleTransform x:Name="SelfRippleScale2" ScaleX="1" ScaleY="1" />
+                        </Ellipse.RenderTransform>
+                    </Ellipse>
+
+                    <Path x:Name="LinkArcHalo" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.14" Visibility="Collapsed" IsHitTestVisible="False" />
+                    <Path x:Name="LinkArcTrack" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" IsHitTestVisible="False" />
+                    <Path x:Name="LinkComet0" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" IsHitTestVisible="False" />
+                    <Path x:Name="LinkComet1" StrokeThickness="2.0" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" IsHitTestVisible="False" />
+
+                    <!-- Center Self Orb: Local Desktop Pet + Full LAN IP Underneath -->
+                    <StackPanel x:Name="SelfOrbGroup" Width="108" IsHitTestVisible="False">
+                        <Border x:Name="SelfOrb"
+                                Width="70" Height="70"
+                                CornerRadius="35"
+                                HorizontalAlignment="Center"
+                                Background="{DynamicResource BgElevatedBrush}"
+                                BorderBrush="{DynamicResource BrandOrangeBrush}"
+                                BorderThickness="1.8">
+                            <controls:GripPetControl x:Name="SelfPetControl"
+                                                     IsHorizontalGrip="False"
+                                                     PetSize="38"
+                                                     HorizontalAlignment="Center"
+                                                     VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock x:Name="SelfIpText"
+                                   FontSize="9.5"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   HorizontalAlignment="Center"
+                                   TextAlignment="Center"
+                                   Margin="0,4,0,0"
+                                   MaxWidth="104"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+
+                    <!-- Link Status / Speed Badge -->
+                    <Border x:Name="LinkBadge"
+                            Visibility="Collapsed"
+                            Panel.ZIndex="4"
+                            CornerRadius="10"
+                            Padding="7,2.5"
+                            Background="{DynamicResource BgElevatedBrush}"
+                            BorderBrush="{DynamicResource BorderStrongBrush}"
+                            BorderThickness="1"
+                            IsHitTestVisible="False">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="LinkGlyphText" Text="✓" FontSize="10.5" FontWeight="SemiBold" Margin="0,0,3,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="LinkBadgeText" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </Canvas>
+
+                <TextBlock x:Name="EmptyHintText"
+                           Text="{DynamicResource Str_AirDrop_NoPeers}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Bottom"
+                           Margin="12,0,12,10"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           IsHitTestVisible="False" />
+
+                <!-- Disabled State Overlay -->
+                <Border x:Name="DisabledOverlay"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource BgCardBrush}"
+                        Panel.ZIndex="10">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20">
+                        <Path Data="{StaticResource IconAirDropGeo}" Width="34" Height="34" Stretch="Uniform"
+                              Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.6"
+                              HorizontalAlignment="Center" Margin="0,0,0,10" />
+                        <TextBlock Text="{DynamicResource Str_AirDrop_DisabledShort}"
+                                   FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="{DynamicResource Str_AirDrop_DisabledHint}"
+                                   FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap" TextAlignment="Center"
+                                   Margin="0,5,0,14" />
+                        <Button Content="{DynamicResource Str_AirDrop_EnableBtn}"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                MinHeight="32" Height="32" Padding="16,0" FontSize="12"
+                                HorizontalAlignment="Center"
+                                Click="EnableFromOverlay_Click" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Offline Wi-Fi Direct Sub-Panel (Seamless inside Row 2, hides radar behind it) -->
+                <Border x:Name="OfflineWifiCard"
+                        Visibility="Collapsed"
+                        Panel.ZIndex="12"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Margin="0">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12,10" Focusable="False" FocusVisualStyle="{x:Null}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="{DynamicResource Str_AirDrop_WifiTitle}" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                <Button HorizontalAlignment="Right"
+                                        Style="{StaticResource IconButtonStyle}"
+                                        Width="24" Height="24"
+                                        ToolTip="{DynamicResource Str_Close}"
+                                        Click="CloseWifiDirect_Click">
+                                    <Path Data="{StaticResource IconCloseGeo}" Width="9" Height="9" Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                </Button>
+                            </Grid>
+
+                            <Border Background="{DynamicResource BgSegmentedTrackBrush}"
+                                    CornerRadius="8"
+                                    Padding="2.5"
+                                    Margin="0,0,0,10">
+                                <UniformGrid Columns="2">
+                                    <RadioButton x:Name="WifiTabHostRadio"
+                                                 Content="{DynamicResource Str_AirDrop_WifiTabHost}"
+                                                 GroupName="WifiDirectModeTabs"
+                                                 Style="{StaticResource ScopeTabRadioStyle}"
+                                                 FontSize="11.5"
+                                                 IsChecked="True"
+                                                 Checked="WifiTabMode_Checked" />
+                                    <RadioButton x:Name="WifiTabJoinRadio"
+                                                 Content="{DynamicResource Str_AirDrop_WifiTabJoin}"
+                                                 GroupName="WifiDirectModeTabs"
+                                                 Style="{StaticResource ScopeTabRadioStyle}"
+                                                 FontSize="11.5"
+                                                 Checked="WifiTabMode_Checked" />
+                                </UniformGrid>
+                            </Border>
+
+                            <StackPanel x:Name="PanelWifiHost">
+                                <TextBlock Text="{DynamicResource Str_AirDrop_WifiHostDesc}" FontSize="11.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                <Border x:Name="WifiTunNoticeBox"
+                                        Visibility="Collapsed"
+                                        CornerRadius="8"
+                                        Padding="9,7"
+                                        Margin="0,0,0,10"
+                                        Background="{DynamicResource BrandOrangeSoftBrush}"
+                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                        BorderThickness="1">
+                                    <TextBlock Text="{DynamicResource Str_AirDrop_WifiTunNotice}"
+                                               FontSize="10.5"
+                                               Foreground="{DynamicResource BrandOrangeBrush}"
+                                               TextWrapping="Wrap" />
+                                </Border>
+                                <Border x:Name="HotspotInfoBox" Visibility="Collapsed" CornerRadius="9" Padding="10,8" Margin="0,0,0,10"
+                                        Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource Str_AirDrop_WifiSsidLabel}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                        <TextBox x:Name="HotspotSsidBox" IsReadOnly="True" Height="28" Padding="8,0" VerticalContentAlignment="Center" FontFamily="Consolas" FontSize="11" FontWeight="SemiBold" Margin="0,2,0,6"
+                                                 Style="{StaticResource AppleTextBoxStyle}"
+                                                 PreviewMouseLeftButtonDown="TextInput_PreviewMouseLeftButtonDown"
+                                                 LostKeyboardFocus="TextInput_LostKeyboardFocus" />
+                                        <TextBlock Text="{DynamicResource Str_AirDrop_WifiPassLabel}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                        <TextBox x:Name="HotspotPassBox" IsReadOnly="True" Height="28" Padding="8,0" VerticalContentAlignment="Center" FontFamily="Consolas" FontSize="11" FontWeight="SemiBold" Margin="0,2,0,4"
+                                                 Style="{StaticResource AppleTextBoxStyle}"
+                                                 PreviewMouseLeftButtonDown="TextInput_PreviewMouseLeftButtonDown"
+                                                 LostKeyboardFocus="TextInput_LostKeyboardFocus" />
+                                        <TextBlock x:Name="HotspotIpText" FontSize="10.5" Foreground="{DynamicResource SuccessBrush}" />
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock x:Name="WifiHostStatusText" Visibility="Collapsed" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                                <UniformGrid x:Name="HostActionButtonsGrid" Columns="1">
+                                    <Button x:Name="CopyHotspotBtn" Content="{DynamicResource Str_AirDrop_WifiCopyBtn}"
+                                            Visibility="Collapsed" Style="{StaticResource SecondaryButtonStyle}"
+                                            MinHeight="32" Height="32" Padding="10,0" FontSize="11.5" Margin="0,0,4,0"
+                                            Click="CopyHotspot_Click" />
+                                    <Button x:Name="ToggleHotspotBtn" Content="{DynamicResource Str_AirDrop_WifiStartBtn}"
+                                            Style="{StaticResource PrimaryButtonStyle}"
+                                            MinHeight="32" Height="32" Padding="10,0" FontSize="12"
+                                            Click="ToggleHotspot_Click" />
+                                </UniformGrid>
+                            </StackPanel>
+
+                            <StackPanel x:Name="PanelWifiJoin" Visibility="Collapsed">
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="NearbyHotspotsCombo" Grid.Column="0" Height="30" FontSize="11.5" Padding="8,0,24,0"
+                                              DisplayMemberPath="DisplayText" Margin="0,0,6,0"
+                                              SelectionChanged="NearbyHotspots_SelectionChanged" />
+                                    <Button x:Name="ScanHotspotsBtn" Grid.Column="1" Content="{DynamicResource Str_AirDrop_WifiScanBtn}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            MinHeight="30" Height="30" Padding="10,0" FontSize="11.5"
+                                            Click="ScanHotspots_Click" />
+                                </Grid>
+                                <TextBlock Text="{DynamicResource Str_AirDrop_WifiSsidLabel}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                <TextBox x:Name="JoinSsidBox" Height="30" Padding="8,0" VerticalContentAlignment="Center" FontSize="11.5" Margin="0,2,0,8"
+                                         Style="{StaticResource AppleTextBoxStyle}"
+                                         PreviewMouseLeftButtonDown="TextInput_PreviewMouseLeftButtonDown"
+                                         LostKeyboardFocus="TextInput_LostKeyboardFocus" />
+                                <TextBlock Text="{DynamicResource Str_AirDrop_WifiPassLabel}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                <TextBox x:Name="JoinPassBox" Text="88888888" Height="30" Padding="8,0" VerticalContentAlignment="Center" FontSize="11.5" Margin="0,2,0,8"
+                                         Style="{StaticResource AppleTextBoxStyle}"
+                                         PreviewMouseLeftButtonDown="TextInput_PreviewMouseLeftButtonDown"
+                                         LostKeyboardFocus="TextInput_LostKeyboardFocus" />
+                                <TextBlock x:Name="WifiJoinStatusText" Visibility="Collapsed" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                <Button x:Name="ConnectHotspotBtn" Content="{DynamicResource Str_AirDrop_WifiJoinBtn}"
+                                        HorizontalAlignment="Stretch" Style="{StaticResource PrimaryButtonStyle}"
+                                        MinHeight="32" Height="32" Padding="14,0" FontSize="12"
+                                        Click="ConnectHotspot_Click" />
+                                <Button x:Name="RestoreWifiBtn" Content="{DynamicResource Str_AirDrop_WifiRestoreBtn}"
+                                        Visibility="Collapsed"
+                                        HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}"
+                                        MinHeight="30" Height="30" Padding="10,0" FontSize="11.5"
+                                        Margin="0,8,0,0"
+                                        Click="RestoreWifi_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- Inline Incoming Confirmation Card (with Sender Pet + IP) -->
+                <Border x:Name="IncomingCard"
+                        Visibility="Collapsed"
+                        Panel.ZIndex="14"
+                        VerticalAlignment="Top"
+                        Background="{DynamicResource BgElevatedBrush}"
+                        BorderBrush="{DynamicResource BrandOrangeBrush}"
+                        BorderThickness="1.2"
+                        CornerRadius="12"
+                        Margin="8"
+                        Padding="11">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="38" Height="38" CornerRadius="19" Margin="0,0,9,0"
+                                    Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BrandOrangeBrush}" BorderThickness="1">
+                                <Grid>
+                                    <controls:GripPetControl x:Name="IncomingPetControl" IsHorizontalGrip="False" PetSize="28" AlwaysAnimate="True" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <Image x:Name="IncomingAvatarImg" Width="28" Height="28" Stretch="Uniform" Visibility="Collapsed" RenderOptions.BitmapScalingMode="NearestNeighbor" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="IncomingTitleText" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="IncomingDetailText" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Grid>
+                        <CheckBox x:Name="IncomingTrustCheck" Content="{DynamicResource Str_AirDrop_PeerTrust}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,8,0,8" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="{DynamicResource Str_AirDrop_IncomingReject}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Height="28" Padding="10,0" FontSize="11.5" Margin="0,0,5,0" Click="RejectIncoming_Click" />
+                            <Button x:Name="IncomingAcceptAsBtn" Content="{DynamicResource Str_AirDrop_IncomingAcceptAs}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Height="28" Padding="8,0" FontSize="11.5" Margin="0,0,5,0" Click="AcceptAsIncoming_Click" />
+                            <Button Content="{DynamicResource Str_AirDrop_IncomingAccept}" Style="{StaticResource PrimaryButtonStyle}" MinHeight="28" Height="28" Padding="12,0" FontSize="11.5" Click="AcceptIncoming_Click" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Transfer History & Save Directory Sub-Panel (Seamless inside Row 2) -->
+                <Border x:Name="HistoryPanel"
+                        Visibility="Collapsed"
+                        Panel.ZIndex="12"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Margin="0"
+                        Padding="12,10">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                            <TextBlock Text="{DynamicResource Str_AirDrop_HistoryTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                            <Button HorizontalAlignment="Right"
+                                    Style="{StaticResource IconButtonStyle}"
+                                    Width="24" Height="24"
+                                    ToolTip="{DynamicResource Str_Close}"
+                                    Click="CloseHistory_Click">
+                                <Path Data="{StaticResource IconCloseGeo}" Width="9" Height="9" Stretch="Uniform"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </Button>
+                        </Grid>
+                        <UniformGrid Grid.Row="1" Columns="2" Margin="0,0,0,8">
+                            <Button Content="{DynamicResource Str_AirDrop_BtnSaveDir}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Height="28" Padding="8,0" FontSize="11.5" Margin="0,0,3,0" Click="PickSaveDir_Click" />
+                            <Button Content="{DynamicResource Str_AirDrop_BtnOpenDir}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Height="28" Padding="8,0" FontSize="11.5" Margin="3,0,0,0" Click="OpenSaveDir_Click" />
+                        </UniformGrid>
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Focusable="False" FocusVisualStyle="{x:Null}">
+                            <StackPanel x:Name="HistoryListPanel" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Row 3: Bottom Status & Action Bar -->
+        <Border Grid.Row="3"
+                Background="{DynamicResource BgCardBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="7,6"
+                Margin="0,7,0,0">
+            <StackPanel>
+                <Grid x:Name="TransferStatusRow" Visibility="Collapsed" Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="StatusText"
+                               Grid.Column="0"
+                               FontSize="11"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                    <Button x:Name="CancelTransferBtn"
+                            Grid.Column="1"
+                            Content="{DynamicResource Str_Cancel}"
+                            Visibility="Collapsed"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Foreground="{DynamicResource DangerBrush}"
+                            MinHeight="22" Height="22" Padding="8,0" FontSize="10.5"
+                            Margin="6,0,0,0"
+                            Click="CancelTransfer_Click" />
+                </Grid>
+
+                <UniformGrid Columns="3">
+                    <Button Content="{DynamicResource Str_AirDrop_BtnSendFiles}"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            MinHeight="30" Height="30" FontSize="11.5" Padding="6,0" Margin="0,0,3,0"
+                            Click="SendFiles_Click" />
+                    <Button Content="{DynamicResource Str_AirDrop_BtnSendFolder}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="30" Height="30" FontSize="11.5" Padding="6,0" Margin="2,0,2,0"
+                            Click="SendFolder_Click" />
+                    <Button Content="{DynamicResource Str_AirDrop_BtnSendClipboard}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="30" Height="30" FontSize="11.5" Padding="6,0" Margin="3,0,0,0"
+                            Click="SendClipboard_Click" />
+                </UniformGrid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

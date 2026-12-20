@@ -85,7 +85,7 @@ public sealed class ClipItemViewModel : INotifyPropertyChanged
 
     public string PinTooltip => Model.PinScope switch
     {
-        PinScope.GlobalPinned => AppLocalization.T("Str_PinGlobalUnpin"),
+        PinScope.GlobalPinned => AppLocalization.T("Str_PinAppUnpin"),
         PinScope.AppPinned => AppLocalization.T("Str_PinAppUnpin"),
         _ => AppLocalization.T("Str_PinToApp")
     };

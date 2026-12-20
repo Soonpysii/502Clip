@@ -38,15 +38,6 @@ public static class ClipContextMenuBuilder
         autoItem.Click += (_, _) => onEnableAutoFollow();
         menu.Items.Add(autoItem);
 
-        var globalViewItem = new MenuItem
-        {
-            Header = viewModel.ScopeMode == ViewScopeMode.GlobalSnippets
-                ? AppLocalization.T("Str_MenuGlobalChecked")
-                : AppLocalization.T("Str_GlobalScope")
-        };
-        globalViewItem.Click += (_, _) => onSelectScope(ViewScopeMode.GlobalSnippets);
-        menu.Items.Add(globalViewItem);
-
         var allViewItem = new MenuItem
         {
             Header = viewModel.ScopeMode == ViewScopeMode.AllHistory
@@ -81,7 +72,6 @@ public static class ClipContextMenuBuilder
         Action<ClipItemViewModel> onMoveToTop,
         Action<ClipItemViewModel> onMoveToBottom,
         Action<ClipItemViewModel> onEdit,
-        Action<ClipItemViewModel, PinScope> onToggleGlobal,
         Action<ClipItemViewModel> onDelete,
         Action<bool> onOpenStateChanged)
     {
@@ -124,15 +114,6 @@ public static class ClipContextMenuBuilder
         editItem.Click += (_, _) => onEdit(vm);
         menu.Items.Add(editItem);
 
-        var pinGlobal = new MenuItem
-        {
-            Header = vm.PinScope == PinScope.GlobalPinned
-                ? AppLocalization.T("Str_MenuRemoveFromGlobal")
-                : AppLocalization.T("Str_MenuAddToGlobal")
-        };
-        pinGlobal.Click += (_, _) => onToggleGlobal(vm, vm.PinScope == PinScope.GlobalPinned ? PinScope.None : PinScope.GlobalPinned);
-        menu.Items.Add(pinGlobal);
-
         menu.Items.Add(new Separator());
 
         // 4. Destructive action
@@ -149,8 +130,12 @@ public static class ClipContextMenuBuilder
         string activePetId,
         string? appIconPetId,
         bool isKeepAwakeEnabled,
+        bool isAirDropEnabled,
+        int onlineAirDropPeers,
         Action<string?> onToggleAppIcon,
         Action onToggleKeepAwake,
+        Action onOpenAirDrop,
+        Action onToggleAirDrop,
         Action onManagePets,
         Action onOpenSettings,
         Action<bool> onOpenStateChanged)
@@ -217,6 +202,22 @@ public static class ClipContextMenuBuilder
         };
         keepAwakeItem.Click += (_, _) => onToggleKeepAwake();
         menu.Items.Add(keepAwakeItem);
+
+        var openAirDropItem = new MenuItem
+        {
+            Header = onlineAirDropPeers > 0
+                ? AppLocalization.F("Str_AirDrop_MenuOpenOnlineFmt", onlineAirDropPeers)
+                : AppLocalization.T("Str_AirDrop_MenuOpen")
+        };
+        openAirDropItem.Click += (_, _) => onOpenAirDrop();
+        menu.Items.Add(openAirDropItem);
+
+        var toggleAirDropItem = new MenuItem
+        {
+            Header = AppLocalization.T(isAirDropEnabled ? "Str_AirDrop_MenuEnabledActive" : "Str_AirDrop_MenuDisabled")
+        };
+        toggleAirDropItem.Click += (_, _) => onToggleAirDrop();
+        menu.Items.Add(toggleAirDropItem);
 
         menu.Items.Add(new Separator());
         var manage = new MenuItem { Header = AppLocalization.T("Str_PetMenuManage") };

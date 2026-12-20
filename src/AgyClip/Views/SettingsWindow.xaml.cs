@@ -118,6 +118,13 @@ public partial class SettingsWindow : Window
             EnableShotCacheCheckBox.IsChecked = settings.EnableScreenshotCache;
             ShotCacheMaxMbBox.Text = settings.ScreenshotCacheMaxMb.ToString();
 
+            AirDropEnabledCheckBox.IsChecked = settings.AirDropEnabled;
+            AirDropDeviceNameBox.Text = string.IsNullOrWhiteSpace(settings.AirDropDeviceName) ? Environment.MachineName : settings.AirDropDeviceName;
+            AirDropSaveDirBox.Text = string.IsNullOrWhiteSpace(settings.AirDropSaveDirectory)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "502Clip")
+                : settings.AirDropSaveDirectory;
+            AirDropTrustedCountText.Text = AppLocalization.F("Str_AirDrop_TrustedCountFmt", settings.AirDropTrustedDeviceIds.Count);
+
             RefreshDbStats();
             RefreshShotCacheStats();
             RefreshOcrEngineUi();
@@ -235,6 +242,10 @@ public partial class SettingsWindow : Window
             if (int.TryParse(ShotCacheMaxMbBox.Text.Trim(), out int shotMaxMb) && shotMaxMb >= 10)
                 s.ScreenshotCacheMaxMb = Net48Compat.Clamp(shotMaxMb, 10, 2048);
 
+            s.AirDropEnabled = AirDropEnabledCheckBox.IsChecked == true;
+            s.AirDropDeviceName = string.IsNullOrWhiteSpace(AirDropDeviceNameBox.Text) ? null : AirDropDeviceNameBox.Text.Trim();
+            s.AirDropSaveDirectory = string.IsNullOrWhiteSpace(AirDropSaveDirBox.Text) ? null : AirDropSaveDirBox.Text.Trim();
+
             s.IgnoredProcesses = IgnoredProcessesBox.Text
                 .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(p => p.Trim())
@@ -279,6 +290,24 @@ public partial class SettingsWindow : Window
             AppLocalization.SetLanguage(_originalLanguage);
             AppThemeService.SetTheme(_originalTheme);
         }
+    }
+
+    private void BrowseAirDropSaveDir_Click(object sender, RoutedEventArgs e)
+    {
+        using var dlg = new System.Windows.Forms.FolderBrowserDialog
+        {
+            SelectedPath = Directory.Exists(AirDropSaveDirBox.Text)
+                ? AirDropSaveDirBox.Text
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+        };
+        if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+            AirDropSaveDirBox.Text = dlg.SelectedPath;
+    }
+
+    private void ClearAirDropTrusted_Click(object sender, RoutedEventArgs e)
+    {
+        _settingsStore.Update(s => s.AirDropTrustedDeviceIds.Clear());
+        AirDropTrustedCountText.Text = AppLocalization.F("Str_AirDrop_TrustedCountFmt", 0);
     }
 
     private void RepoHyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)

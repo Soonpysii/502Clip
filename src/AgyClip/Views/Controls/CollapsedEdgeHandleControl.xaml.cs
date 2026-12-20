@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Input;
 using AgyClip.Models;
 using UserControl = System.Windows.Controls.UserControl;
 
@@ -6,9 +7,20 @@ namespace AgyClip.Views.Controls;
 
 public partial class CollapsedEdgeHandleControl : UserControl
 {
+    public event EventHandler<UIElement>? GripPetContextMenuRequested;
+
     public CollapsedEdgeHandleControl()
     {
         InitializeComponent();
+    }
+
+    private void PetCollapsedCapsule_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is UIElement el)
+        {
+            GripPetContextMenuRequested?.Invoke(this, el);
+            e.Handled = true;
+        }
     }
 
     public void SetState(bool isCollapsed, DockEdge edge, bool isPetCapsule = false)

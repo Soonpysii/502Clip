@@ -54,7 +54,24 @@ public partial class AirDropIncomingWindow : Window
         {
             var preview = (args.Offer.ClipboardText ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
             if (preview.Length > 64) preview = preview.Substring(0, 64) + "…";
-            OfferSummaryText.Text = $"{AppLocalization.T("Str_AirDrop_ClipboardItem")}: {preview}";
+            if (!string.IsNullOrEmpty(preview))
+            {
+                OfferSummaryText.Text = $"{AppLocalization.T("Str_AirDrop_ClipboardItem")}: {preview}";
+            }
+            else if (!string.IsNullOrWhiteSpace(args.Offer.ClipboardTitle))
+            {
+                OfferSummaryText.Text = $"{AppLocalization.T("Str_AirDrop_ClipboardItem")}: {args.Offer.ClipboardTitle!.Trim()}";
+            }
+            else if (args.Offer.ClipboardFormats?.Any(f =>
+                         string.Equals(f.FormatName, "PNG", StringComparison.OrdinalIgnoreCase) ||
+                         f.FormatId is 8 or 17) == true)
+            {
+                OfferSummaryText.Text = AppLocalization.T("Str_AirDrop_ClipImageItem");
+            }
+            else
+            {
+                OfferSummaryText.Text = AppLocalization.T("Str_AirDrop_ClipboardItem");
+            }
             AcceptAsButton.Visibility = Visibility.Collapsed;
         }
         else

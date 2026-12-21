@@ -17,7 +17,10 @@ public static class AirDropConstants
     public const int StripeHeaderSize = 28;
     public const int SmallHeaderSize = 24;
     public const int ChunkSize = 4 * 1024 * 1024;
+    public const int ProgressSliceSize = 128 * 1024;
     public const long StripeThreshold = 4L * 1024 * 1024;
+    public const int WebDropDefaultPort = 46921;
+    public const int WebDropMaxPort = 46940;
     public const int MaxFramePayload = 16 * 1024 * 1024;
     public const int MaxDatagramSize = 1024;
     public const int MaxAvatarPayloadBytes = 32 * 1024;
@@ -250,22 +253,32 @@ public static class AirDropFraming
     {
         if (socket is null) return;
         try { socket.NoDelay = true; } catch { }
-        try { socket.SendBufferSize = 4 * 1024 * 1024; } catch { }
-        try { socket.ReceiveBufferSize = 4 * 1024 * 1024; } catch { }
+        try { socket.SendBufferSize = 512 * 1024; } catch { }
+        try { socket.ReceiveBufferSize = 512 * 1024; } catch { }
         try { socket.SendTimeout = 30000; } catch { }
         try { socket.ReceiveTimeout = 30000; } catch { }
     }
 
-    public static async Task ReadExactAsync(Stream stream, byte[] buffer, int offset, int count, CancellationToken ct)
+    public static Task ReadExactAsync(Stream stream, byte[] buffer, int offset, int count, CancellationToken ct) =>
+        ReadExactAsync(stream, buffer, offset, count, null, ct);
+
+    public static async Task ReadExactAsync(
+        Stream stream,
+        byte[] buffer,
+        int offset,
+        int count,
+        Action<int>? onBytesRead,
+        CancellationToken ct)
     {
         int read = 0;
         while (read < count)
         {
             ct.ThrowIfCancellationRequested();
+            int want = Math.Min(count - read, AirDropConstants.ProgressSliceSize);
             int n;
             try
             {
-                n = await stream.ReadAsync(buffer, offset + read, count - read, ct).ConfigureAwait(false);
+                n = await stream.ReadAsync(buffer, offset + read, want, ct).ConfigureAwait(false);
             }
             catch (IOException) when (ct.IsCancellationRequested)
             {
@@ -282,6 +295,26 @@ public static class AirDropFraming
                 throw new EndOfStreamException("Connection closed.");
             }
             read += n;
+            onBytesRead?.Invoke(n);
+        }
+    }
+
+    public static async Task WriteChunkedAsync(
+        Stream stream,
+        byte[] buffer,
+        int offset,
+        int count,
+        Action<int>? onBytesWritten,
+        CancellationToken ct)
+    {
+        int written = 0;
+        while (written < count)
+        {
+            ct.ThrowIfCancellationRequested();
+            int chunk = Math.Min(count - written, AirDropConstants.ProgressSliceSize);
+            await stream.WriteAsync(buffer, offset + written, chunk, ct).ConfigureAwait(false);
+            written += chunk;
+            onBytesWritten?.Invoke(chunk);
         }
     }
 
@@ -504,5 +537,83 @@ public static class SafePathSanitizer
             if (!File.Exists(candidate) && !Directory.Exists(candidate)) return candidate;
         }
         return Path.Combine(dir, $"{name}_{Guid.NewGuid():N}{ext}");
+    }
+}
+
+public sealed class AirDropSpeedEstimator
+{
+    private readonly object _lock = new();
+    private readonly double _windowSeconds;
+    private readonly double _emaAlpha;
+    private readonly double _peakWarmupSeconds;
+    private readonly Queue<(double ElapsedSec, long Bytes)> _samples = new();
+    private double _ema;
+    private bool _hasEma;
+    private double _peak;
+
+    public AirDropSpeedEstimator(
+        double windowSeconds = 2.0,
+        double emaAlpha = 0.30,
+        double peakWarmupSeconds = 0.8)
+    {
+        _windowSeconds = Math.Max(0.25, windowSeconds);
+        _emaAlpha = Math.Max(0.05, Math.Min(1.0, emaAlpha));
+        _peakWarmupSeconds = Math.Max(0.0, peakWarmupSeconds);
+    }
+
+    public double PeakBytesPerSec
+    {
+        get { lock (_lock) return _peak; }
+    }
+
+    public void Reset()
+    {
+        lock (_lock)
+        {
+            _samples.Clear();
+            _ema = 0;
+            _hasEma = false;
+            _peak = 0;
+        }
+    }
+
+    public double Update(double elapsedSec, long totalBytes)
+    {
+        elapsedSec = Math.Max(0.0, elapsedSec);
+        totalBytes = Math.Max(0L, totalBytes);
+
+        lock (_lock)
+        {
+            if (_samples.Count == 0 || elapsedSec >= _samples.Last().ElapsedSec)
+                _samples.Enqueue((elapsedSec, totalBytes));
+
+            while (_samples.Count > 2 && elapsedSec - _samples.Peek().ElapsedSec > _windowSeconds)
+                _samples.Dequeue();
+
+            var oldest = _samples.Peek();
+            double windowDt = elapsedSec - oldest.ElapsedSec;
+            double windowRate;
+            if (_samples.Count >= 2 && windowDt > 0.05)
+                windowRate = Math.Max(0.0, (totalBytes - oldest.Bytes) / windowDt);
+            else if (elapsedSec > 0.001)
+                windowRate = totalBytes / elapsedSec;
+            else
+                windowRate = 0.0;
+
+            if (!_hasEma)
+            {
+                _ema = windowRate;
+                _hasEma = true;
+            }
+            else
+            {
+                _ema = _emaAlpha * windowRate + (1.0 - _emaAlpha) * _ema;
+            }
+
+            if (elapsedSec >= _peakWarmupSeconds && _ema > _peak)
+                _peak = _ema;
+
+            return _ema;
+        }
     }
 }

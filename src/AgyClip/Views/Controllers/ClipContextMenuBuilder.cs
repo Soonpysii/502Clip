@@ -73,7 +73,8 @@ public static class ClipContextMenuBuilder
         Action<ClipItemViewModel> onMoveToBottom,
         Action<ClipItemViewModel> onEdit,
         Action<ClipItemViewModel> onDelete,
-        Action<bool> onOpenStateChanged)
+        Action<bool> onOpenStateChanged,
+        Action<ContextMenu, ClipItemViewModel>? onAppendExtraItems = null)
     {
         var menu = new ContextMenu();
         ContextMenuDismissHelper.AttachOutsideClickDismiss(menu);
@@ -95,6 +96,8 @@ public static class ClipContextMenuBuilder
         var updateFromClipboardItem = new MenuItem { Header = AppLocalization.T("Str_MenuUpdateFromClipboard") };
         updateFromClipboardItem.Click += (_, _) => onReplaceWithClipboard(vm);
         menu.Items.Add(updateFromClipboardItem);
+
+        onAppendExtraItems?.Invoke(menu, vm);
 
         menu.Items.Add(new Separator());
 

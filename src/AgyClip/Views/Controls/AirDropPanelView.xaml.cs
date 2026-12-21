@@ -91,11 +91,12 @@ public partial class AirDropPanelView : UserControl
 
     public bool IsMouseOverTextInput =>
         DeviceNameBox.IsMouseOver || JoinSsidBox.IsMouseOver || JoinPassBox.IsMouseOver ||
-        HotspotSsidBox.IsMouseOver || HotspotPassBox.IsMouseOver;
+        HotspotSsidBox.IsMouseOver || HotspotPassBox.IsMouseOver || PhoneUrlBox.IsMouseOver;
 
     public event EventHandler<(bool Focused, UIElement? Target)>? TextInputFocusChanged;
     public event EventHandler<string>? DeviceNameChangedRequested;
     public event EventHandler<string>? SaveDirectoryChangedRequested;
+    public event EventHandler<AirDropPeerNode>? SendCurrentClipboardRequested;
 
     public AirDropPanelView()
     {
@@ -130,6 +131,8 @@ public partial class AirDropPanelView : UserControl
         _showToast = showToast;
         _service.WifiDirect.StatusMessageChanged += msg =>
             Dispatcher.BeginInvoke(() => { SetStatusText(WifiHostStatusText, msg); UpdateHotspotButtons(); });
+        _service.WebDrop.SharedItemsChanged += () =>
+            Dispatcher.BeginInvoke(RefreshPhoneSharedList);
 
         UpdateLocalUi();
         RefreshEnabledState(_service.IsEnabled);
@@ -156,8 +159,10 @@ public partial class AirDropPanelView : UserControl
 
         if (!enabled)
         {
+            PhoneQrCard.Visibility = Visibility.Collapsed;
             OfflineWifiCard.Visibility = Visibility.Collapsed;
             HistoryPanel.Visibility = Visibility.Collapsed;
+            _service?.WebDrop.Stop();
         }
         SyncOverlayCanvasVisibility();
         UpdateTimerState();
@@ -644,9 +649,30 @@ public partial class AirDropPanelView : UserControl
         IncomingTitleText.Text = string.IsNullOrWhiteSpace(_currentIncoming.RemoteIp)
             ? AppLocalization.F("Str_AirDrop_IncomingFromFmt", o.SenderName)
             : $"{AppLocalization.F("Str_AirDrop_IncomingFromFmt", o.SenderName)} · {_currentIncoming.RemoteIp}";
-        IncomingDetailText.Text = o.IsClipboard
-            ? AppLocalization.T("Str_AirDrop_ClipboardItem")
-            : AppLocalization.F("Str_AirDrop_FilesCountFmt", o.FileCount, ClipContentHelper.FormatBytes(o.TotalBytes));
+        if (o.IsClipboard)
+        {
+            bool hasImage = o.ClipboardFormats?.Any(f =>
+                string.Equals(f.FormatName, "PNG", StringComparison.OrdinalIgnoreCase) ||
+                f.FormatId is 8 or 17) == true;
+            if (!string.IsNullOrWhiteSpace(o.ClipboardText))
+            {
+                var p = o.ClipboardText!.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (p.Length > 48) p = p.Substring(0, 48) + "…";
+                IncomingDetailText.Text = $"{AppLocalization.T("Str_AirDrop_ClipboardItem")}: {p}";
+            }
+            else if (!string.IsNullOrWhiteSpace(o.ClipboardTitle))
+            {
+                IncomingDetailText.Text = $"{AppLocalization.T("Str_AirDrop_ClipboardItem")}: {o.ClipboardTitle!.Trim()}";
+            }
+            else
+            {
+                IncomingDetailText.Text = AppLocalization.T(hasImage ? "Str_AirDrop_ClipImageItem" : "Str_AirDrop_ClipboardItem");
+            }
+        }
+        else
+        {
+            IncomingDetailText.Text = AppLocalization.F("Str_AirDrop_FilesCountFmt", o.FileCount, ClipContentHelper.FormatBytes(o.TotalBytes));
+        }
         IncomingAcceptAsBtn.Visibility = o.IsClipboard ? Visibility.Collapsed : Visibility.Visible;
         IncomingTrustCheck.IsChecked = false;
         IncomingCard.Visibility = Visibility.Visible;
@@ -667,9 +693,24 @@ public partial class AirDropPanelView : UserControl
             _ = SendPathsToPeerAsync(peer, new[] { dlg.SelectedPath });
     }
 
+    public Task SendClipboardItemToPeerAsync(
+        AirDropPeerNode peer,
+        string? title,
+        string? plainText,
+        IReadOnlyList<AirDropClipboardFormatPayload>? formats)
+    {
+        if (_service is null || _sending) return Task.CompletedTask;
+        return RunSendAsync(peer, (p, ct) => _service.SendClipboardItemAsync(peer, title, plainText, formats, p, ct));
+    }
+
     private void SendClipboardToPeer(AirDropPeerNode peer)
     {
         if (_service is null || _sending) return;
+        if (SendCurrentClipboardRequested is not null)
+        {
+            SendCurrentClipboardRequested.Invoke(this, peer);
+            return;
+        }
         string text = string.Empty;
         try { if (System.Windows.Clipboard.ContainsText()) text = System.Windows.Clipboard.GetText(); } catch { }
         if (string.IsNullOrEmpty(text)) { _showToast?.Invoke(AppLocalization.T("Str_ToastClipboardEmpty")); return; }
@@ -769,7 +810,9 @@ public partial class AirDropPanelView : UserControl
 
     private void SyncOverlayCanvasVisibility()
     {
-        bool overlayOpen = OfflineWifiCard.Visibility == Visibility.Visible || HistoryPanel.Visibility == Visibility.Visible;
+        bool overlayOpen = PhoneQrCard.Visibility == Visibility.Visible ||
+                           OfflineWifiCard.Visibility == Visibility.Visible ||
+                           HistoryPanel.Visibility == Visibility.Visible;
         OrbCanvas.Visibility = overlayOpen ? Visibility.Collapsed : Visibility.Visible;
         EmptyHintText.Visibility = !overlayOpen && _orbs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -866,8 +909,244 @@ public partial class AirDropPanelView : UserControl
     private void SendClipboard_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } SendClipboardToPeer(_selectedPeer); }
     private void CancelTransfer_Click(object sender, RoutedEventArgs e) => _activeSendCts?.Cancel();
 
+    private void TogglePhoneQr_Click(object sender, RoutedEventArgs e)
+    {
+        if (_service is null) return;
+        bool open = PhoneQrCard.Visibility != Visibility.Visible;
+        if (open)
+        {
+            OfflineWifiCard.Visibility = Visibility.Collapsed;
+            HistoryPanel.Visibility = Visibility.Collapsed;
+            PhoneQrCard.Visibility = Visibility.Visible;
+            EnsurePhoneQrStartedAndRendered();
+            RefreshPhoneSharedList();
+        }
+        else
+        {
+            PhoneQrCard.Visibility = Visibility.Collapsed;
+            StopWebDropIfIdle();
+        }
+        SyncOverlayCanvasVisibility();
+    }
+
+    private void ClosePhoneQr_Click(object sender, RoutedEventArgs e)
+    {
+        PhoneQrCard.Visibility = Visibility.Collapsed;
+        StopWebDropIfIdle();
+        SyncOverlayCanvasVisibility();
+    }
+
+    private void StopWebDropIfIdle()
+    {
+        if (_service is null || _service.WebDrop.HasActiveTransfer) return;
+        _service.WebDrop.Stop();
+    }
+
+    private void EnsurePhoneQrStartedAndRendered()
+    {
+        if (_service is null) return;
+        var eps = _service.GetLocalEndpoints();
+        if (eps.Count == 0)
+        {
+            PhoneQrImage.Source = null;
+            PhoneQrFrame.Visibility = Visibility.Collapsed;
+            PhoneUrlBox.Text = string.Empty;
+            PhoneQrHintText.Text = AppLocalization.T("Str_AirDrop_PhoneNoLanIp");
+            return;
+        }
+
+        try
+        {
+            _service.WebDrop.UpdateConfig(_service.GetEffectiveDeviceName(), _service.GetEffectiveSaveDirectory());
+            if (!_service.WebDrop.IsRunning)
+                _service.WebDrop.Start();
+            string url = _service.WebDrop.BuildUrl(eps[0].Ip);
+            PhoneUrlBox.Text = url;
+            PhoneQrHintText.Text = AppLocalization.T("Str_AirDrop_PhoneHint");
+            PhoneQrImage.Source = RenderQrBitmap(url);
+            PhoneQrFrame.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            PhoneQrImage.Source = null;
+            PhoneQrFrame.Visibility = Visibility.Collapsed;
+            PhoneQrHintText.Text = ex.Message;
+        }
+    }
+
+    private static BitmapSource RenderQrBitmap(string url)
+    {
+        bool[,] matrix = QrCodeEncoder.Encode(url);
+        int size = matrix.GetLength(0);
+        const int quiet = 4;
+        int dim = size + quiet * 2;
+        const int scale = 4;
+        int px = dim * scale;
+        int stride = px * 4;
+        byte[] pixels = new byte[stride * px];
+
+        // Fill white background
+        for (int i = 0; i < pixels.Length; i++) pixels[i] = 255;
+
+        for (int r = 0; r < size; r++)
+        {
+            for (int c = 0; c < size; c++)
+            {
+                if (!matrix[r, c]) continue;
+                int y0 = (r + quiet) * scale;
+                int x0 = (c + quiet) * scale;
+                for (int dy = 0; dy < scale; dy++)
+                {
+                    int rowBase = (y0 + dy) * stride;
+                    for (int dx = 0; dx < scale; dx++)
+                    {
+                        int off = rowBase + (x0 + dx) * 4;
+                        pixels[off] = 0;
+                        pixels[off + 1] = 0;
+                        pixels[off + 2] = 0;
+                        pixels[off + 3] = 255;
+                    }
+                }
+            }
+        }
+
+        var wb = new WriteableBitmap(px, px, 96, 96, PixelFormats.Bgr32, null);
+        wb.WritePixels(new Int32Rect(0, 0, px, px), pixels, stride, 0);
+        wb.Freeze();
+        return wb;
+    }
+
+    private void CopyPhoneUrl_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(PhoneUrlBox.Text)) return;
+        try
+        {
+            System.Windows.Clipboard.SetText(PhoneUrlBox.Text);
+            _showToast?.Invoke(AppLocalization.T("Str_AirDrop_PhoneUrlCopied"));
+        }
+        catch { }
+    }
+
+    private void AddPhoneFiles_Click(object sender, RoutedEventArgs e)
+    {
+        if (_service is null) return;
+        var dlg = new OpenFileDialog { Multiselect = true };
+        if (dlg.ShowDialog() == true && dlg.FileNames.Length > 0)
+        {
+            int added = _service.WebDrop.AddSharedFiles(dlg.FileNames);
+            if (added > 0)
+                _showToast?.Invoke(AppLocalization.F("Str_AirDrop_PhoneSharedToastFmt", added));
+        }
+    }
+
+    private void SharePhoneClip_Click(object sender, RoutedEventArgs e)
+    {
+        if (_service is null) return;
+        string text = string.Empty;
+        try { if (System.Windows.Clipboard.ContainsText()) text = System.Windows.Clipboard.GetText(); } catch { }
+        if (string.IsNullOrEmpty(text))
+        {
+            _showToast?.Invoke(AppLocalization.T("Str_ToastClipboardEmpty"));
+            return;
+        }
+        _service.WebDrop.SetSharedClipboardText(text);
+        _showToast?.Invoke(AppLocalization.T("Str_AirDrop_PhoneClipShared"));
+    }
+
+    private void PhoneQrCard_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+    }
+
+    private void PhoneQrCard_Drop(object sender, DragEventArgs e)
+    {
+        if (_service is null || !e.Data.GetDataPresent(DataFormats.FileDrop) ||
+            e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0) return;
+        int added = _service.WebDrop.AddSharedFiles(files);
+        if (added > 0)
+            _showToast?.Invoke(AppLocalization.F("Str_AirDrop_PhoneSharedToastFmt", added));
+        e.Handled = true;
+    }
+
+    private void RefreshPhoneSharedList()
+    {
+        if (_service is null) return;
+        PhoneSharedListPanel.Children.Clear();
+        var files = _service.WebDrop.GetSharedFiles();
+        PhoneSharedCountText.Text = files.Count == 0
+            ? AppLocalization.T("Str_AirDrop_PhoneDropHint")
+            : AppLocalization.F("Str_AirDrop_PhoneSharedCountFmt", files.Count);
+
+        foreach (var f in files)
+        {
+            var row = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(8, 4, 4, 4),
+                Margin = new Thickness(0, 0, 0, 4),
+                BorderThickness = new Thickness(1)
+            };
+            row.SetResourceReference(Border.BackgroundProperty, "BgPrimaryBrush");
+            row.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var name = new TextBlock
+            {
+                Text = $"{f.Name} · {ClipContentHelper.FormatBytes(f.Size)}",
+                FontSize = 10.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            name.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            Grid.SetColumn(name, 0);
+
+            grid.Children.Add(name);
+
+            if (f.DownloadedCount > 0)
+            {
+                var doneTag = new TextBlock
+                {
+                    Text = AppLocalization.T("Str_AirDrop_PhoneDownloadedTag"),
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(5, 0, 2, 0)
+                };
+                doneTag.SetResourceReference(TextBlock.ForegroundProperty, "SuccessBrush");
+                Grid.SetColumn(doneTag, 1);
+                grid.Children.Add(doneTag);
+            }
+
+            var removeBtn = new System.Windows.Controls.Button
+            {
+                Width = 20,
+                Height = 20,
+                Content = "×",
+                FontSize = 12,
+                Padding = new Thickness(0),
+                Style = (Style)FindResource("IconButtonStyle")
+            };
+            string id = f.Id;
+            removeBtn.Click += (_, _) => _service?.WebDrop.RemoveSharedItem(id);
+            Grid.SetColumn(removeBtn, 2);
+
+            grid.Children.Add(removeBtn);
+            row.Child = grid;
+            PhoneSharedListPanel.Children.Add(row);
+        }
+    }
+
     private void OpenWifiDirect_Click(object sender, RoutedEventArgs e)
     {
+        PhoneQrCard.Visibility = Visibility.Collapsed;
         HistoryPanel.Visibility = Visibility.Collapsed;
         bool open = OfflineWifiCard.Visibility != Visibility.Visible;
         OfflineWifiCard.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
@@ -956,7 +1235,7 @@ public partial class AirDropPanelView : UserControl
     private void AcceptAsIncoming_Click(object sender, RoutedEventArgs e) { if (_currentIncoming is null || _service is null) return; using var dlg = new Forms.FolderBrowserDialog { SelectedPath = _service.GetEffectiveSaveDirectory() }; if (dlg.ShowDialog() != Forms.DialogResult.OK || string.IsNullOrWhiteSpace(dlg.SelectedPath)) return; if (IncomingTrustCheck.IsChecked == true) _service.TrustDevice(_currentIncoming.Offer.SenderDeviceId); _currentIncoming.Complete(AirDropOfferDecision.Accept(dlg.SelectedPath)); IncomingCard.Visibility = Visibility.Collapsed; _currentIncoming = null; ShowNextIncomingIfIdle(); }
     private void RejectIncoming_Click(object sender, RoutedEventArgs e) { if (_currentIncoming is null) return; _currentIncoming.Complete(AirDropOfferDecision.Reject(AppLocalization.T("Str_AirDrop_StatusRejected"))); IncomingCard.Visibility = Visibility.Collapsed; _currentIncoming = null; ShowNextIncomingIfIdle(); }
 
-    private void ToggleHistory_Click(object sender, RoutedEventArgs e) { OfflineWifiCard.Visibility = Visibility.Collapsed; bool show = HistoryPanel.Visibility != Visibility.Visible; HistoryPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed; SyncOverlayCanvasVisibility(); if (show) RefreshHistoryList(); }
+    private void ToggleHistory_Click(object sender, RoutedEventArgs e) { PhoneQrCard.Visibility = Visibility.Collapsed; OfflineWifiCard.Visibility = Visibility.Collapsed; bool show = HistoryPanel.Visibility != Visibility.Visible; HistoryPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed; SyncOverlayCanvasVisibility(); if (show) RefreshHistoryList(); }
     private void CloseHistory_Click(object sender, RoutedEventArgs e) { HistoryPanel.Visibility = Visibility.Collapsed; SyncOverlayCanvasVisibility(); }
     private void PickSaveDir_Click(object sender, RoutedEventArgs e) { if (_service is null) return; using var dlg = new Forms.FolderBrowserDialog { SelectedPath = _service.GetEffectiveSaveDirectory() }; if (dlg.ShowDialog() == Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath)) SaveDirectoryChangedRequested?.Invoke(this, dlg.SelectedPath); }
     private void OpenSaveDir_Click(object sender, RoutedEventArgs e) { if (_service is not null) OpenPath(_service.GetEffectiveSaveDirectory()); }

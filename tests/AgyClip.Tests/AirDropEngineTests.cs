@@ -1,5 +1,7 @@
 using System.IO;
 using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.Json;
@@ -440,6 +442,333 @@ public sealed class AirDropEngineTests : IDisposable
         using var srv = new AirDropTransferServer("inst1", "OldName");
         srv.UpdateDeviceName("Studio-PC");
         srv.UpdateDeviceName("   ");
+    }
+
+    [Fact]
+    public void SpeedEstimator_ConstantThroughput_StaysSmoothWithoutWildOscillation()
+    {
+        var est = new AirDropSpeedEstimator();
+        const double bytesPerSec = 20.0 * 1024 * 1024;
+        var samples = new List<double>();
+        for (int i = 1; i <= 16; i++)
+        {
+            double t = i * 0.25;
+            long total = (long)(t * bytesPerSec);
+            double s = est.Update(t, total);
+            if (t >= 1.0) samples.Add(s);
+        }
+
+        Assert.NotEmpty(samples);
+        foreach (var s in samples)
+        {
+            Assert.InRange(s, bytesPerSec * 0.90, bytesPerSec * 1.10);
+        }
+        Assert.InRange(est.PeakBytesPerSec, bytesPerSec * 0.95, bytesPerSec * 1.10);
+    }
+
+    [Fact]
+    public void ComputeAutoStreams_CapsWifiAndScalesWired()
+    {
+        var small = new[] { new AirDropOfferFileEntry { Size = 1024 * 1024 } };
+        var med = new[] { new AirDropOfferFileEntry { Size = 16L * 1024 * 1024 } };
+        var large = new[] { new AirDropOfferFileEntry { Size = 128L * 1024 * 1024 } };
+        var huge = new[] { new AirDropOfferFileEntry { Size = 600L * 1024 * 1024 } };
+
+        Assert.Equal(1, AirDropTransferClient.ComputeAutoStreams(small, isWifi: false));
+        Assert.Equal(1, AirDropTransferClient.ComputeAutoStreams(small, isWifi: true));
+        Assert.Equal(2, AirDropTransferClient.ComputeAutoStreams(med, isWifi: false));
+        Assert.Equal(4, AirDropTransferClient.ComputeAutoStreams(large, isWifi: false));
+        Assert.Equal(6, AirDropTransferClient.ComputeAutoStreams(huge, isWifi: false));
+        Assert.Equal(2, AirDropTransferClient.ComputeAutoStreams(large, isWifi: true));
+        Assert.Equal(2, AirDropTransferClient.ComputeAutoStreams(huge, isWifi: true));
+    }
+
+    [Fact]
+    public void QrCodeEncoder_GeneratesValidMatrixAcrossVersions()
+    {
+        // Version 1 (<=14 bytes -> 21x21)
+        var v1 = QrCodeEncoder.Encode("hello");
+        Assert.Equal(21, v1.GetLength(0));
+        Assert.Equal(21, v1.GetLength(1));
+        AssertFinderPatterns(v1);
+
+        // Version 3-4 URL (~52 bytes -> 33x33)
+        var v4 = QrCodeEncoder.Encode("http://192.168.3.23:46921/?t=0123456789abcdef123456");
+        Assert.Equal(33, v4.GetLength(0));
+        AssertFinderPatterns(v4);
+
+        // Version 7 (120 bytes -> 45x45, includes version info blocks)
+        var v7 = QrCodeEncoder.Encode(new string('A', 120));
+        Assert.Equal(45, v7.GetLength(0));
+        AssertFinderPatterns(v7);
+
+        // Version 10 (213 bytes -> 57x57, 16-bit byte count indicator)
+        var v10 = QrCodeEncoder.Encode(new string('Z', 213));
+        Assert.Equal(57, v10.GetLength(0));
+        AssertFinderPatterns(v10);
+
+        Assert.Throws<ArgumentException>(() => QrCodeEncoder.Encode(new string('X', 214)));
+    }
+
+    private static void AssertFinderPatterns(bool[,] m)
+    {
+        int size = m.GetLength(0);
+        // Dark module at (size - 8, 8)
+        Assert.True(m[size - 8, 8]);
+        // Center 3x3 of all three finder patterns must be dark
+        foreach (var (r0, c0) in new[] { (0, 0), (0, size - 7), (size - 7, 0) })
+        {
+            Assert.True(m[r0, c0]);
+            Assert.True(m[r0, c0 + 6]);
+            Assert.True(m[r0 + 6, c0]);
+            Assert.False(m[r0 + 1, c0 + 1]);
+            Assert.True(m[r0 + 3, c0 + 3]);
+        }
+    }
+
+    [Fact]
+    public async Task WebDropService_HttpLoopback_Auth_Upload_Text_And_RangeDownload()
+    {
+        string saveDir = Path.Combine(_tempDir, "webdrop_recv");
+        string shareDir = Path.Combine(_tempDir, "webdrop_share");
+        Directory.CreateDirectory(saveDir);
+        Directory.CreateDirectory(shareDir);
+
+        string sharedFile = Path.Combine(shareDir, "样本文件.bin");
+        byte[] sharedBytes = new byte[4096];
+        new Random(123).NextBytes(sharedBytes);
+        File.WriteAllBytes(sharedFile, sharedBytes);
+
+        using var webDrop = new AirDropWebDropService();
+        webDrop.UpdateConfig("TestPC", saveDir);
+        int port = webDrop.Start();
+        Assert.InRange(port, AirDropConstants.WebDropDefaultPort, AirDropConstants.WebDropMaxPort);
+        string token = webDrop.Token;
+        Assert.Equal(12, token.Length);
+
+        string baseUrl = $"http://127.0.0.1:{port}";
+        string? receivedFile = null;
+        string? receivedText = null;
+        var fileDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var textDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        webDrop.FileReceived += (p, _) => { receivedFile = p; fileDone.TrySetResult(true); };
+        webDrop.ClipboardTextReceived += t => { receivedText = t; textDone.TrySetResult(true); };
+
+        webDrop.AddSharedFiles(new[] { sharedFile });
+        webDrop.SetSharedClipboardText("共享剪贴板内容");
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+
+        // 1. Bad token -> 403 Forbidden
+        var forbidden = await http.GetAsync($"{baseUrl}/?t=wrongtoken");
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+        // 2. GET / with valid token -> HTML page
+        var pageResp = await http.GetAsync($"{baseUrl}/?t={token}");
+        Assert.Equal(HttpStatusCode.OK, pageResp.StatusCode);
+        string html = await pageResp.Content.ReadAsStringAsync();
+        Assert.Contains("TestPC", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"banner\"", html, StringComparison.Ordinal);
+        Assert.Contains("recvCard", html, StringComparison.Ordinal);
+
+        // 3. POST /api/upload with Expect: 100-continue and 300 KB payload
+        byte[] uploadPayload = new byte[300 * 1024];
+        new Random(99).NextBytes(uploadPayload);
+        using (var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/upload?t={token}&name=" + Uri.EscapeDataString("照片.bin")))
+        {
+            req.Headers.Add("X-502Clip-Token", token);
+            req.Headers.ExpectContinue = true;
+            req.Content = new ByteArrayContent(uploadPayload);
+            req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            var upResp = await http.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, upResp.StatusCode);
+        }
+        Assert.True(await fileDone.Task);
+        Assert.NotNull(receivedFile);
+        Assert.Equal(uploadPayload, File.ReadAllBytes(receivedFile!));
+
+        // 4. POST /api/text UTF-8
+        using (var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/text?t={token}"))
+        {
+            req.Headers.Add("X-502Clip-Token", token);
+            req.Content = new StringContent("你好 502Clip 手机互传!", Encoding.UTF8, "text/plain");
+            var txtResp = await http.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, txtResp.StatusCode);
+        }
+        Assert.True(await textDone.Task);
+        Assert.Equal("你好 502Clip 手机互传!", receivedText);
+
+        // 5. GET /api/state
+        string stateJson = await http.GetStringAsync($"{baseUrl}/api/state?t={token}");
+        using var doc = JsonDocument.Parse(stateJson);
+        Assert.Equal("共享剪贴板内容", doc.RootElement.GetProperty("clipboardText").GetString());
+        var filesArr = doc.RootElement.GetProperty("files");
+        Assert.Equal(1, filesArr.GetArrayLength());
+        var fileEntry = filesArr[0];
+        string fileId = fileEntry.GetProperty("id").GetString()!;
+        Assert.True(fileEntry.GetProperty("addedAt").GetInt64() > 0);
+        Assert.Equal(0, fileEntry.GetProperty("downloadedCount").GetInt32());
+        Assert.Equal(0, fileEntry.GetProperty("lastDownloadedAt").GetInt64());
+
+        var dlDone = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        webDrop.FileDownloaded += (_, sz) => dlDone.TrySetResult(sz);
+
+        // 6. GET /api/download/{id} with Range: bytes=0-1023 -> 206 Partial Content (must NOT mark complete)
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/download/{fileId}?t={token}"))
+        {
+            req.Headers.Range = new RangeHeaderValue(0, 1023);
+            var dlResp = await http.SendAsync(req);
+            Assert.Equal(HttpStatusCode.PartialContent, dlResp.StatusCode);
+            byte[] slice = await dlResp.Content.ReadAsByteArrayAsync();
+            Assert.Equal(1024, slice.Length);
+            Assert.Equal(sharedBytes.Take(1024).ToArray(), slice);
+        }
+        using (var midDoc = JsonDocument.Parse(await http.GetStringAsync($"{baseUrl}/api/state?t={token}")))
+        {
+            Assert.Equal(0, midDoc.RootElement.GetProperty("files")[0].GetProperty("downloadedCount").GetInt32());
+        }
+
+        // 7. Full GET /api/download/{id} -> 200 OK, fires FileDownloaded, updates downloadedCount & lastDownloadedAt
+        using (var fullResp = await http.GetAsync($"{baseUrl}/api/download/{fileId}?t={token}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, fullResp.StatusCode);
+            byte[] fullBytes = await fullResp.Content.ReadAsByteArrayAsync();
+            Assert.Equal(sharedBytes, fullBytes);
+        }
+        Assert.Equal(sharedBytes.Length, await dlDone.Task);
+        using (var afterDoc = JsonDocument.Parse(await http.GetStringAsync($"{baseUrl}/api/state?t={token}")))
+        {
+            var afterFile = afterDoc.RootElement.GetProperty("files")[0];
+            Assert.Equal(1, afterFile.GetProperty("downloadedCount").GetInt32());
+            Assert.True(afterFile.GetProperty("lastDownloadedAt").GetInt64() > 0);
+        }
+    }
+
+    [Fact]
+    public async Task Transfer_LoopbackClipboardItem_PreservesTitleTextAndCustomFormats()
+    {
+        using var server = new AirDropTransferServer("srv_clip", "ServerPC");
+        AirDropTransferResult? received = null;
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.OfferReceived += args => args.Complete(AirDropOfferDecision.Accept(_tempDir));
+        server.SessionCompleted += r =>
+        {
+            if (r.IsClipboard)
+            {
+                received = r;
+                done.TrySetResult(true);
+            }
+        };
+        int port = server.Start();
+
+        var client = new AirDropTransferClient("cli_clip", "ClientPC");
+        var peer = new AirDropPeerNode
+        {
+            InstanceId = "srv_clip",
+            DeviceName = "ServerPC",
+            BestIp = "127.0.0.1",
+            TcpPort = port
+        };
+
+        byte[] fakePng = { 137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4 };
+        var payloads = new List<AirDropClipboardFormatPayload>
+        {
+            new()
+            {
+                FormatId = ClipboardFormatIds.UnicodeText,
+                FormatName = ClipboardFormatIds.ResolveStandardName(ClipboardFormatIds.UnicodeText),
+                IsCustom = false,
+                RawData = ClipContentHelper.EncodeUnicodeClipboardBytes("Hello rich clip")
+            },
+            new()
+            {
+                FormatId = 49152,
+                FormatName = "PNG",
+                IsCustom = true,
+                RawData = fakePng
+            }
+        };
+
+        var sendRes = await client.SendClipboardItemAsync(peer, "MySnippet", "Hello rich clip", payloads, null, CancellationToken.None);
+        Assert.True(sendRes.Success, sendRes.Error);
+        Assert.True(await done.Task);
+        Assert.NotNull(received);
+        Assert.True(received!.IsClipboard);
+        Assert.Equal("MySnippet", received.ClipboardTitle);
+        Assert.Equal("Hello rich clip", received.ClipboardText);
+        Assert.NotNull(received.ClipboardFormats);
+        Assert.Equal(2, received.ClipboardFormats!.Count);
+        var pngFmt = received.ClipboardFormats.Single(f => f.FormatName == "PNG");
+        Assert.True(pngFmt.IsCustom);
+        Assert.Equal(fakePng, pngFmt.RawData);
+    }
+
+    [Fact]
+    public void ClipboardCoordinator_SaveReceivedClipboardFormats_PersistsEvenWhenAutoCaptureDisabled()
+    {
+        using var repo = new SqliteClipRepository(Path.Combine(_tempDir, "clip_save.db"));
+        repo.Initialize();
+        var store = new AppSettingsStore(repo);
+        store.Update(s => s.AutoCaptureClipboard = false);
+        var library = new ClipLibraryService(repo, store);
+        using var tracker = new ForegroundTrackerService(library, store);
+        var coordinator = new ClipboardCoordinatorService(library, tracker, store);
+
+        ClipItem? capturedEventItem = null;
+        coordinator.ItemCaptured += (_, item) => capturedEventItem = item;
+
+        var payloads = new List<AirDropClipboardFormatPayload>
+        {
+            new()
+            {
+                FormatId = ClipboardFormatIds.UnicodeText,
+                FormatName = ClipboardFormatIds.ResolveStandardName(ClipboardFormatIds.UnicodeText),
+                IsCustom = false,
+                RawData = ClipContentHelper.EncodeUnicodeClipboardBytes("Received from peer")
+            },
+            new()
+            {
+                FormatId = 49200,
+                FormatName = "HTML Format",
+                IsCustom = true,
+                RawData = Encoding.UTF8.GetBytes("<b>Received from peer</b>")
+            }
+        };
+
+        var saved = coordinator.SaveReceivedClipboardFormats(
+            payloads,
+            fallbackText: "Received from peer",
+            title: "AirDrop Snippet",
+            note: "AirDrop · From PeerPC",
+            targetAppKey: AppProfile.GlobalKey,
+            targetProfileKey: AppProfile.GlobalKey);
+
+        Assert.NotNull(saved);
+        Assert.NotNull(capturedEventItem);
+        var items = library.QueryItems(ViewScopeMode.AllHistory, null);
+        Assert.Single(items);
+        Assert.Equal("AirDrop Snippet", items[0].Title);
+        Assert.Equal("AirDrop · From PeerPC", items[0].Note);
+        Assert.Equal("Received from peer", items[0].PlainText);
+    }
+
+    [Fact]
+    public void PrepareClipboardFormatsForTransfer_DropsHDropAndRespectsSizeBudget()
+    {
+        var formats = new List<ClipFormatData>
+        {
+            new() { FormatId = ClipboardFormatIds.HDrop, FormatName = "CF_HDROP", IsCustom = false, RawData = new byte[64] },
+            new() { FormatId = ClipboardFormatIds.Dib, FormatName = "CF_DIB", IsCustom = false, RawData = new byte[2048] },
+            new() { FormatId = 49152, FormatName = "PNG", IsCustom = true, RawData = new byte[512] },
+            new() { FormatId = ClipboardFormatIds.UnicodeText, FormatName = "CF_UNICODETEXT", IsCustom = false, RawData = new byte[32] }
+        };
+
+        var prepared = AirDropTransferClient.PrepareClipboardFormatsForTransfer(formats, maxTotalBytes: 1024);
+        Assert.DoesNotContain(prepared, f => !f.IsCustom && f.FormatId == ClipboardFormatIds.HDrop);
+        Assert.DoesNotContain(prepared, f => !f.IsCustom && f.FormatId == ClipboardFormatIds.Dib);
+        Assert.Contains(prepared, f => !f.IsCustom && f.FormatId == ClipboardFormatIds.UnicodeText);
+        Assert.Contains(prepared, f => f.IsCustom && f.FormatName == "PNG");
+        Assert.Equal(2, prepared.Count);
     }
 
     public void Dispose()

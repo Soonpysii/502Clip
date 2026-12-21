@@ -64,6 +64,14 @@ public sealed class AirDropOfferFileEntry
     public string? SourcePath { get; set; }
 }
 
+public sealed class AirDropClipboardFormatPayload
+{
+    public uint FormatId { get; set; }
+    public string FormatName { get; set; } = string.Empty;
+    public bool IsCustom { get; set; }
+    public byte[] RawData { get; set; } = Array.Empty<byte>();
+}
+
 public sealed class AirDropOffer
 {
     public string SessionId { get; set; } = string.Empty;
@@ -76,7 +84,9 @@ public sealed class AirDropOffer
     public int FileCount { get; set; }
     public int RecommendedStreams { get; set; }
     public bool IsClipboard { get; set; }
+    public string? ClipboardTitle { get; set; }
     public string? ClipboardText { get; set; }
+    public List<AirDropClipboardFormatPayload>? ClipboardFormats { get; set; }
     public List<AirDropOfferFileEntry> Files { get; set; } = new();
 }
 
@@ -263,7 +273,9 @@ public sealed class AirDropTransferResult
     public double AverageSpeed { get; set; }
     public double PeakSpeed { get; set; }
     public bool IsClipboard { get; set; }
+    public string? ClipboardTitle { get; set; }
     public string? ClipboardText { get; set; }
+    public List<AirDropClipboardFormatPayload>? ClipboardFormats { get; set; }
     public List<string> FilePaths { get; set; } = new();
 }
 

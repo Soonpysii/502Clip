@@ -560,7 +560,32 @@ public static class AppLocalization
         ["Str_AirDrop_LabelSaveDir"] = ("保存目录", "Save Folder"),
         ["Str_AirDrop_BtnBrowse"] = ("浏览…", "Browse…"),
         ["Str_AirDrop_TrustedCountFmt"] = ("已自动信任 {0} 台设备", "{0} trusted device(s)"),
-        ["Str_AirDrop_BtnClearTrusted"] = ("清空信任", "Clear Trusted")
+        ["Str_AirDrop_BtnClearTrusted"] = ("清空信任", "Clear Trusted"),
+        ["Str_AirDrop_BtnPhoneQr"] = ("手机扫码", "Phone QR"),
+        ["Str_AirDrop_PhoneTitle"] = ("手机扫码互传", "Phone QR Drop"),
+        ["Str_AirDrop_PhoneHint"] = ("同一 Wi-Fi 下用手机相机或微信扫码，免装 App 互传文件与文字", "Scan with Phone Camera on the same Wi-Fi — no app needed"),
+        ["Str_AirDrop_PhoneCopyUrl"] = ("复制链接", "Copy URL"),
+        ["Str_AirDrop_PhoneUrlCopied"] = ("已复制互传链接", "Transfer link copied"),
+        ["Str_AirDrop_PhoneAddFiles"] = ("选文件给手机", "Share Files"),
+        ["Str_AirDrop_PhoneShareClip"] = ("发剪贴板", "Share Clip"),
+        ["Str_AirDrop_PhoneClipShared"] = ("已共享当前剪贴板到手机", "Clipboard shared to phone"),
+        ["Str_AirDrop_PhoneDropHint"] = ("拖入文件到此卡片即可共享给手机下载", "Drop files here to share with phone"),
+        ["Str_AirDrop_PhoneFileRecvFmt"] = ("已从手机接收 · {0}", "Received from phone · {0}"),
+        ["Str_AirDrop_PhoneClipRecv"] = ("已收到手机发来的文本并写入剪贴板", "Phone text copied to clipboard"),
+        ["Str_AirDrop_PhoneNoLanIp"] = ("未检测到可用局域网 IP，请先连接 Wi-Fi", "No LAN IP detected — connect to Wi-Fi first"),
+        ["Str_AirDrop_PhonePeerLabel"] = ("手机网页", "Phone Web"),
+        ["Str_AirDrop_PhoneSharedCountFmt"] = ("已共享 {0} 个文件", "{0} file(s) shared"),
+        ["Str_AirDrop_PhoneSharedToastFmt"] = ("已共享 {0} 个文件，请在手机端查收下载", "Shared {0} file(s) — ready on phone"),
+        ["Str_AirDrop_PhoneFileDownloadedFmt"] = ("手机已接收 · {0}", "Phone downloaded · {0}"),
+        ["Str_AirDrop_PhoneDownloadedTag"] = ("✓ 已传完", "✓ Sent"),
+        ["Str_MenuAirDropSend"] = ("隔空快传给", "AirDrop To"),
+        ["Str_AirDrop_SendToPhoneWeb"] = ("手机扫码网页", "Phone QR Web"),
+        ["Str_AirDrop_OpenToDiscover"] = ("打开隔空快传发现设备…", "Open AirDrop to Discover…"),
+        ["Str_AirDrop_ClipSourceNoteFmt"] = ("隔空快传 · 来自 {0}", "AirDrop · From {0}"),
+        ["Str_AirDrop_SentClipDoneFmt"] = ("已将剪贴板内容发送至 {0}", "Clipboard sent to {0}"),
+        ["Str_AirDrop_IncomingClipSavedFmt"] = ("已收到 {0} 的剪贴板并存入记录", "Saved clipboard from {0}"),
+        ["Str_AirDrop_PhoneClipSaved"] = ("已收到手机文本并存入剪贴板记录", "Phone text saved to clipboard"),
+        ["Str_AirDrop_ClipImageItem"] = ("剪贴板图片", "Clipboard Image")
     };
 
     public static IReadOnlyCollection<string> AllKeys => Entries.Keys;

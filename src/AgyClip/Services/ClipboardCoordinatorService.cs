@@ -165,6 +165,141 @@ public sealed class ClipboardCoordinatorService
         return item;
     }
 
+    public List<ClipFormatData>? CaptureCurrentClipboardFormats()
+    {
+        var settings = _settingsStore.Current;
+        long maxBytes = settings.MaxItemSizeMb > 0
+            ? (long)settings.MaxItemSizeMb * 1024L * 1024L
+            : 0;
+
+        var captureResult = Win32Clipboard.CaptureCurrentClipboard(_listenerHwnd, maxBytes);
+        return captureResult is { Formats.Count: > 0 } ? captureResult.Formats : null;
+    }
+
+    public ClipItem? SaveReceivedClipboardText(
+        string text,
+        string? title,
+        string? note,
+        string targetAppKey,
+        string targetProfileKey)
+    {
+        if (string.IsNullOrEmpty(text))
+            return null;
+
+        var formats = new List<ClipFormatData>
+        {
+            new()
+            {
+                FormatId = ClipboardFormatIds.UnicodeText,
+                FormatName = ClipboardFormatIds.ResolveStandardName(ClipboardFormatIds.UnicodeText),
+                IsCustom = false,
+                RawData = ClipContentHelper.EncodeUnicodeClipboardBytes(text)
+            }
+        };
+
+        return SaveReceivedClipboardFormats(formats, title, note, targetAppKey, targetProfileKey);
+    }
+
+    public ClipItem? SaveReceivedClipboardFormats(
+        IReadOnlyList<AirDropClipboardFormatPayload>? remoteFormats,
+        string? fallbackText,
+        string? title,
+        string? note,
+        string targetAppKey,
+        string targetProfileKey)
+    {
+        var formats = new List<ClipFormatData>();
+        if (remoteFormats is { Count: > 0 })
+        {
+            foreach (var p in remoteFormats)
+            {
+                if (p is null || p.RawData is null || p.RawData.Length == 0) continue;
+                if (!p.IsCustom && p.FormatId == ClipboardFormatIds.HDrop) continue;
+
+                if (p.IsCustom)
+                {
+                    if (string.IsNullOrWhiteSpace(p.FormatName)) continue;
+                    uint localId = Win32Clipboard.RegisterClipboardFormat(p.FormatName);
+                    if (localId == 0) continue;
+                    formats.Add(new ClipFormatData
+                    {
+                        FormatId = localId,
+                        FormatName = p.FormatName,
+                        IsCustom = true,
+                        RawData = p.RawData
+                    });
+                }
+                else
+                {
+                    formats.Add(new ClipFormatData
+                    {
+                        FormatId = p.FormatId,
+                        FormatName = string.IsNullOrWhiteSpace(p.FormatName)
+                            ? ClipboardFormatIds.ResolveStandardName(p.FormatId)
+                            : p.FormatName,
+                        IsCustom = false,
+                        RawData = p.RawData
+                    });
+                }
+            }
+        }
+
+        if (formats.Count == 0 && !string.IsNullOrEmpty(fallbackText))
+        {
+            formats.Add(new ClipFormatData
+            {
+                FormatId = ClipboardFormatIds.UnicodeText,
+                FormatName = ClipboardFormatIds.ResolveStandardName(ClipboardFormatIds.UnicodeText),
+                IsCustom = false,
+                RawData = ClipContentHelper.EncodeUnicodeClipboardBytes(fallbackText!)
+            });
+        }
+
+        return formats.Count == 0
+            ? null
+            : SaveReceivedClipboardFormats(formats, title, note, targetAppKey, targetProfileKey);
+    }
+
+    private ClipItem? SaveReceivedClipboardFormats(
+        List<ClipFormatData> formats,
+        string? title,
+        string? note,
+        string targetAppKey,
+        string targetProfileKey)
+    {
+        _isWritingSelf = true;
+        try
+        {
+            bool ok = Win32Clipboard.WriteFormatsToClipboard(_listenerHwnd, formats);
+            if (ok)
+            {
+                _lastSelfWriteSeq = Win32Clipboard.GetClipboardSequenceNumber();
+                _lastSelfWriteTick = Net48Compat.TickCount64;
+            }
+        }
+        catch { }
+        finally
+        {
+            _isWritingSelf = false;
+        }
+
+        var appKey = string.IsNullOrWhiteSpace(targetAppKey) ? AppProfile.GlobalKey : targetAppKey.ToLowerInvariant();
+        var profileKey = string.IsNullOrWhiteSpace(targetProfileKey) ? appKey : targetProfileKey.ToLowerInvariant();
+
+        var item = ClipboardCaptureProcessor.BuildClipItem(formats, appKey, profileKey, truncatedOversized: false);
+        if (item is null)
+            return null;
+
+        if (!string.IsNullOrWhiteSpace(title))
+            item.Title = title!.Trim();
+        if (!string.IsNullOrWhiteSpace(note))
+            item.Note = note!.Trim();
+
+        _library.SaveCapturedItem(item, formats);
+        ItemCaptured?.Invoke(this, item);
+        return item;
+    }
+
     public bool WriteImageToClipboard(byte[] pngBytes, byte[]? dibBytes)
     {
         var formats = BuildImageFormats(pngBytes, dibBytes);

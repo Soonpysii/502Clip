@@ -16,11 +16,13 @@ public sealed class AirDropTransferPlan
 
 public sealed class AirDropTransferClient
 {
-    private sealed class StripeTask
+    private sealed class PreparedStripeChunk
     {
-        public AirDropOfferFileEntry File = new();
+        public int FileId;
         public long Offset;
         public int Length;
+        public ulong Hash;
+        public byte[] Buffer = null!;
     }
 
     private sealed class SendCounters
@@ -50,7 +52,7 @@ public sealed class AirDropTransferClient
         _petHash = petHash?.Trim() ?? string.Empty;
     }
 
-    public static int ComputeAutoStreams(IEnumerable<AirDropOfferFileEntry>? files)
+    public static int ComputeAutoStreams(IEnumerable<AirDropOfferFileEntry>? files, bool isWifi = false)
     {
         if (files is null) return 1;
         long largeBytes = 0;
@@ -64,6 +66,7 @@ public sealed class AirDropTransferClient
             }
         }
         if (!hasLarge) return 1;
+        if (isWifi) return 2;
         if (largeBytes < 32L * 1024 * 1024) return 2;
         if (largeBytes < 512L * 1024 * 1024) return 4;
         return 6;
@@ -194,14 +197,69 @@ public sealed class AirDropTransferClient
         }
     }
 
-    public async Task<AirDropTransferResult> SendClipboardTextAsync(
+    public static List<AirDropClipboardFormatPayload> PrepareClipboardFormatsForTransfer(
+        IReadOnlyList<ClipFormatData>? formats,
+        int maxTotalBytes = 10 * 1024 * 1024)
+    {
+        var result = new List<AirDropClipboardFormatPayload>();
+        if (formats is null || formats.Count == 0 || maxTotalBytes <= 0)
+            return result;
+
+        static int GetPriority(ClipFormatData f)
+        {
+            if (!f.IsCustom && f.FormatId == ClipboardFormatIds.UnicodeText) return 0;
+            if (string.Equals(f.FormatName, "PNG", StringComparison.OrdinalIgnoreCase)) return 1;
+            if (string.Equals(f.FormatName, "HTML Format", StringComparison.OrdinalIgnoreCase)) return 2;
+            if (string.Equals(f.FormatName, "Rich Text Format", StringComparison.OrdinalIgnoreCase)) return 3;
+            if (!f.IsCustom && f.FormatId == ClipboardFormatIds.Text) return 4;
+            if (!f.IsCustom && f.FormatId == ClipboardFormatIds.DibV5) return 5;
+            if (!f.IsCustom && f.FormatId == ClipboardFormatIds.Dib) return 6;
+            return 7;
+        }
+
+        long used = 0;
+        foreach (var f in formats.OrderBy(GetPriority))
+        {
+            if (f is null || f.RawData is null || f.RawData.Length == 0) continue;
+            if (!f.IsCustom && f.FormatId == ClipboardFormatIds.HDrop) continue;
+            if (used + f.RawData.Length > maxTotalBytes) continue;
+
+            used += f.RawData.Length;
+            result.Add(new AirDropClipboardFormatPayload
+            {
+                FormatId = f.FormatId,
+                FormatName = f.FormatName ?? string.Empty,
+                IsCustom = f.IsCustom,
+                RawData = f.RawData
+            });
+        }
+
+        return result;
+    }
+
+    public Task<AirDropTransferResult> SendClipboardTextAsync(
         AirDropPeerNode target,
         string text,
+        Action<AirDropTransferProgress>? onProgress,
+        CancellationToken ct) =>
+        SendClipboardItemAsync(target, title: null, plainText: text, formats: null, onProgress, ct);
+
+    public async Task<AirDropTransferResult> SendClipboardItemAsync(
+        AirDropPeerNode target,
+        string? title,
+        string? plainText,
+        IReadOnlyList<AirDropClipboardFormatPayload>? formats,
         Action<AirDropTransferProgress>? onProgress,
         CancellationToken ct)
     {
         if (target is null) throw new ArgumentNullException(nameof(target));
         string sessionId = Guid.NewGuid().ToString("N");
+        var payloadList = formats is { Count: > 0 } ? formats.ToList() : null;
+        string effectiveText = plainText ?? string.Empty;
+        long totalBytes = payloadList is not null
+            ? payloadList.Sum(f => (long)f.RawData.Length)
+            : AirDropConstants.Utf8NoBom.GetByteCount(effectiveText);
+
         var offer = new AirDropOffer
         {
             SessionId = sessionId,
@@ -210,11 +268,13 @@ public sealed class AirDropTransferClient
             SenderName = _deviceName,
             SenderPetId = _petId,
             SenderPetHash = _petHash,
-            TotalBytes = 0,
+            TotalBytes = totalBytes,
             FileCount = 0,
             RecommendedStreams = 1,
             IsClipboard = true,
-            ClipboardText = text ?? string.Empty
+            ClipboardTitle = title,
+            ClipboardText = effectiveText,
+            ClipboardFormats = payloadList
         };
 
         var sw = Stopwatch.StartNew();
@@ -231,6 +291,7 @@ public sealed class AirDropTransferClient
                 PeerInstanceId = target.InstanceId,
                 PeerName = target.DeviceName,
                 IsSending = true,
+                TotalBytes = totalBytes,
                 State = AirDropTransferState.WaitingForAccept
             });
 
@@ -253,6 +314,7 @@ public sealed class AirDropTransferClient
                         PeerInstanceId = target.InstanceId,
                         PeerName = target.DeviceName,
                         IsSending = true,
+                        TotalBytes = totalBytes,
                         State = AirDropTransferState.Rejected,
                         Message = reason
                     });
@@ -276,6 +338,8 @@ public sealed class AirDropTransferClient
                     PeerInstanceId = target.InstanceId,
                     PeerName = target.DeviceName,
                     IsSending = true,
+                    BytesTransferred = ok ? totalBytes : 0,
+                    TotalBytes = totalBytes,
                     State = ok ? AirDropTransferState.Completed : AirDropTransferState.Failed,
                     ElapsedMs = sw.ElapsedMilliseconds,
                     Message = done?.Error
@@ -287,8 +351,11 @@ public sealed class AirDropTransferClient
                     PeerName = target.DeviceName,
                     IsSending = true,
                     Success = ok,
+                    TotalBytes = totalBytes,
                     IsClipboard = true,
-                    ClipboardText = text,
+                    ClipboardTitle = title,
+                    ClipboardText = effectiveText,
+                    ClipboardFormats = payloadList,
                     ElapsedMs = sw.ElapsedMilliseconds,
                     Error = done?.Error
                 };
@@ -350,7 +417,7 @@ public sealed class AirDropTransferClient
         CancellationToken ct)
     {
         string sessionId = Guid.NewGuid().ToString("N");
-        int recommended = Math.Max(1, Math.Min(8, maxStreams > 0 ? maxStreams : ComputeAutoStreams(plan.Files)));
+        int recommended = Math.Max(1, Math.Min(8, maxStreams > 0 ? maxStreams : ComputeAutoStreams(plan.Files, target.IsWifi)));
         var offer = new AirDropOffer
         {
             SessionId = sessionId,
@@ -436,35 +503,33 @@ public sealed class AirDropTransferClient
             var bigFiles = plan.Files.Where(f => f.Size >= AirDropConstants.StripeThreshold).ToList();
             var smallFiles = plan.Files.Where(f => f.Size < AirDropConstants.StripeThreshold).ToList();
 
-            var stripeQueue = new ConcurrentQueue<StripeTask>();
-            foreach (var file in bigFiles)
-            {
-                for (long offset = 0; offset < file.Size; offset += chunkSize)
-                {
-                    stripeQueue.Enqueue(new StripeTask
-                    {
-                        File = file,
-                        Offset = offset,
-                        Length = (int)Math.Min(chunkSize, file.Size - offset)
-                    });
-                }
-            }
-
             int agreed = accept.AgreedStreams > 0 ? Math.Min(recommended, accept.AgreedStreams) : recommended;
             int stripeWorkers = bigFiles.Count > 0 ? Math.Max(1, Math.Min(8, agreed)) : 0;
+            BlockingCollection<PreparedStripeChunk>? preparedQueue = bigFiles.Count > 0
+                ? new BlockingCollection<PreparedStripeChunk>(Math.Min(6, stripeWorkers + 2))
+                : null;
 
             using var workerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var workerToken = workerCts.Token;
             var workers = new List<Task>();
 
-            for (int w = 0; w < stripeWorkers; w++)
+            if (preparedQueue is not null)
             {
-                int idx = w;
-                workers.Add(Task.Run(async () =>
+                workers.Add(Task.Run(() =>
                 {
-                    try { await StripeWorkerAsync(target, accept, idx, stripeQueue, counters, workerToken).ConfigureAwait(false); }
+                    try { PrefetchStripes(bigFiles, chunkSize, preparedQueue, workerToken); }
                     catch { try { workerCts.Cancel(); } catch { } throw; }
                 }, workerToken));
+
+                for (int w = 0; w < stripeWorkers; w++)
+                {
+                    int idx = w;
+                    workers.Add(Task.Run(async () =>
+                    {
+                        try { await StripeWorkerAsync(target, accept, idx, preparedQueue, counters, workerToken).ConfigureAwait(false); }
+                        catch { try { workerCts.Cancel(); } catch { } throw; }
+                    }, workerToken));
+                }
             }
 
             if (smallFiles.Count > 0)
@@ -479,26 +544,17 @@ public sealed class AirDropTransferClient
             bool finished = false;
             var progressTask = Task.Run(async () =>
             {
-                long lastTick = Stopwatch.GetTimestamp();
-                long lastBytes = 0;
+                var estimator = new AirDropSpeedEstimator();
                 while (!Volatile.Read(ref finished))
                 {
-                    try { await Task.Delay(200, workerToken).ConfigureAwait(false); }
+                    try { await Task.Delay(250, workerToken).ConfigureAwait(false); }
                     catch (OperationCanceledException) { break; }
 
-                    long nowTick = Stopwatch.GetTimestamp();
                     long bytes = Interlocked.Read(ref counters.BytesSent);
-                    double dt = (nowTick - lastTick) / (double)Stopwatch.Frequency;
-                    double inst = dt > 0.0001 ? Math.Max(0, (bytes - lastBytes) / dt) : 0;
-                    if (inst > peak)
-                    {
-                        peak = inst;
-                        Volatile.Write(ref counters.PeakSpeed, peak);
-                    }
-                    lastTick = nowTick;
-                    lastBytes = bytes;
                     double elapsed = sw.Elapsed.TotalSeconds;
-                    double speed = inst > 0 ? inst : (elapsed > 0.0001 ? bytes / elapsed : 0);
+                    double speed = estimator.Update(elapsed, bytes);
+                    peak = estimator.PeakBytesPerSec;
+                    Volatile.Write(ref counters.PeakSpeed, peak);
                     double eta = speed > 1 ? Math.Max(0, (plan.TotalBytes - bytes) / speed) : 0;
                     ReportProgress(onProgress, new AirDropTransferProgress
                     {
@@ -530,6 +586,7 @@ public sealed class AirDropTransferClient
                 Volatile.Write(ref finished, true);
                 try { workerCts.Cancel(); } catch { }
                 try { await progressTask.ConfigureAwait(false); } catch { }
+                try { await Task.WhenAll(workers).ConfigureAwait(false); } catch { }
                 if (ct.IsCancellationRequested)
                 {
                     await TrySendCancelAsync(controlStream, sessionId, "Canceled").ConfigureAwait(false);
@@ -554,6 +611,15 @@ public sealed class AirDropTransferClient
                 failed.ElapsedMs = sw.ElapsedMilliseconds;
                 failed.PeakSpeed = peak;
                 return failed;
+            }
+            finally
+            {
+                if (preparedQueue is not null)
+                {
+                    while (preparedQueue.TryTake(out var leftover))
+                        _pool.Return(leftover.Buffer);
+                    preparedQueue.Dispose();
+                }
             }
 
             var doneHeader = new byte[AirDropConstants.HeaderSize];
@@ -672,11 +738,63 @@ public sealed class AirDropTransferClient
         }
     }
 
+    private void PrefetchStripes(
+        List<AirDropOfferFileEntry> bigFiles,
+        int chunkSize,
+        BlockingCollection<PreparedStripeChunk> preparedQueue,
+        CancellationToken ct)
+    {
+        try
+        {
+            foreach (var file in bigFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                using var fs = new FileStream(
+                    file.SourcePath!,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite,
+                    256 * 1024,
+                    FileOptions.SequentialScan);
+
+                for (long offset = 0; offset < file.Size; offset += chunkSize)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int length = (int)Math.Min(chunkSize, file.Size - offset);
+                    byte[] buffer = _pool.Rent();
+                    bool queued = false;
+                    try
+                    {
+                        ReadFileExact(fs, buffer, length);
+                        ulong hash = XxHash64.Compute(buffer, 0, length);
+                        preparedQueue.Add(new PreparedStripeChunk
+                        {
+                            FileId = file.FileId,
+                            Offset = offset,
+                            Length = length,
+                            Hash = hash,
+                            Buffer = buffer
+                        }, ct);
+                        queued = true;
+                    }
+                    finally
+                    {
+                        if (!queued) _pool.Return(buffer);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            preparedQueue.CompleteAdding();
+        }
+    }
+
     private async Task StripeWorkerAsync(
         AirDropPeerNode target,
         AirDropAccept accept,
         int workerIndex,
-        ConcurrentQueue<StripeTask> queue,
+        BlockingCollection<PreparedStripeChunk> queue,
         SendCounters counters,
         CancellationToken ct)
     {
@@ -691,50 +809,33 @@ public sealed class AirDropTransferClient
                 WorkerIndex = workerIndex
             }, ct).ConfigureAwait(false);
 
-            var handles = new Dictionary<int, FileStream>();
             var combinedHeader = new byte[AirDropConstants.HeaderSize + AirDropConstants.StripeHeaderSize];
             Buffer.BlockCopy(AirDropConstants.FrameMagic, 0, combinedHeader, 0, 4);
             combinedHeader[4] = (byte)AirDropCommand.StripeChunk;
 
-            try
+            foreach (var chunk in queue.GetConsumingEnumerable(ct))
             {
-                while (queue.TryDequeue(out var task))
+                try
                 {
                     ct.ThrowIfCancellationRequested();
-                    int fileId = task.File.FileId;
-                    if (!handles.TryGetValue(fileId, out var fs))
-                    {
-                        fs = new FileStream(task.File.SourcePath!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, FileOptions.SequentialScan);
-                        handles[fileId] = fs;
-                    }
-
-                    byte[] buffer = _pool.Rent();
-                    try
-                    {
-                        fs.Seek(task.Offset, SeekOrigin.Begin);
-                        ReadFileExact(fs, buffer, task.Length);
-                        ulong hash = XxHash64.Compute(buffer, 0, task.Length);
-                        AirDropFraming.WriteInt32(combinedHeader, 5, AirDropConstants.StripeHeaderSize + task.Length);
-                        AirDropFraming.WriteInt32(combinedHeader, AirDropConstants.HeaderSize + 0, fileId);
-                        AirDropFraming.WriteInt64(combinedHeader, AirDropConstants.HeaderSize + 4, task.Offset);
-                        AirDropFraming.WriteInt32(combinedHeader, AirDropConstants.HeaderSize + 12, task.Length);
-                        AirDropFraming.WriteUInt64(combinedHeader, AirDropConstants.HeaderSize + 16, hash);
-                        AirDropFraming.WriteInt32(combinedHeader, AirDropConstants.HeaderSize + 24, 0);
-                        await stream.WriteAsync(combinedHeader, 0, combinedHeader.Length, ct).ConfigureAwait(false);
-                        await stream.WriteAsync(buffer, 0, task.Length, ct).ConfigureAwait(false);
-                        Interlocked.Add(ref counters.BytesSent, task.Length);
-                    }
-                    finally
-                    {
-                        _pool.Return(buffer);
-                    }
+                    AirDropFraming.WriteInt32(combinedHeader, 5, AirDropConstants.StripeHeaderSize + chunk.Length);
+                    AirDropFraming.WriteInt32(combinedHeader, AirDropConstants.HeaderSize + 0, chunk.FileId);
+                    AirDropFraming.WriteInt64(combinedHeader, AirDropConstants.HeaderSize + 4, chunk.Offset);
+                    AirDropFraming.WriteInt32(combinedHeader, AirDropConstants.HeaderSize + 12, chunk.Length);
+                    AirDropFraming.WriteUInt64(combinedHeader, AirDropConstants.HeaderSize + 16, chunk.Hash);
+                    AirDropFraming.WriteInt32(combinedHeader, AirDropConstants.HeaderSize + 24, 0);
+                    await stream.WriteAsync(combinedHeader, 0, combinedHeader.Length, ct).ConfigureAwait(false);
+                    await AirDropFraming.WriteChunkedAsync(
+                        stream,
+                        chunk.Buffer,
+                        0,
+                        chunk.Length,
+                        n => Interlocked.Add(ref counters.BytesSent, n),
+                        ct).ConfigureAwait(false);
                 }
-            }
-            finally
-            {
-                foreach (var kv in handles)
+                finally
                 {
-                    try { kv.Value.Dispose(); } catch { }
+                    _pool.Return(chunk.Buffer);
                 }
             }
         }
@@ -814,8 +915,13 @@ public sealed class AirDropTransferClient
                         AirDropFraming.WriteInt64(combinedHeader, AirDropConstants.HeaderSize + 4, size);
                         AirDropFraming.WriteUInt64(combinedHeader, AirDropConstants.HeaderSize + 12, hash);
                         await stream.WriteAsync(combinedHeader, 0, headerLen, ct).ConfigureAwait(false);
-                        await stream.WriteAsync(buffer, 0, size, ct).ConfigureAwait(false);
-                        Interlocked.Add(ref counters.BytesSent, size);
+                        await AirDropFraming.WriteChunkedAsync(
+                            stream,
+                            buffer,
+                            0,
+                            size,
+                            n => Interlocked.Add(ref counters.BytesSent, n),
+                            ct).ConfigureAwait(false);
                     }
                 }
             }

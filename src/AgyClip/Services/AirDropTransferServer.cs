@@ -23,6 +23,14 @@ internal sealed class AirDropIncomingFilePlan
     public int[]? ChunkFlags;
 }
 
+internal sealed class PendingDiskChunk
+{
+    public AirDropIncomingFilePlan Plan = null!;
+    public long Offset;
+    public int Length;
+    public byte[] Buffer = null!;
+}
+
 internal sealed class AirDropIncomingSessionState
 {
     private readonly AirDropTransferServer _server;
@@ -33,15 +41,18 @@ internal sealed class AirDropIncomingSessionState
     private readonly TaskCompletionSource<bool> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _ioCts = new();
     private readonly Stopwatch _stopwatch = new();
+    private readonly AirDropSpeedEstimator _speedEstimator = new();
     private readonly object _progressLock = new();
     private readonly object _workerLock = new();
+    private BlockingCollection<PendingDiskChunk>? _diskQueue;
+    private Task? _diskWriterTask;
+    private FixedBufferPool? _diskPool;
     private TaskCompletionSource<bool>? _workersDrained;
     private int _activeWorkers;
-    private long _receivedBytes;
+    private long _networkBytesReceived;
+    private long _diskBytesWritten;
     private int _completedFiles;
     private long _lastEmitTick;
-    private long _lastSampleTick;
-    private long _lastSampleBytes;
     private double _peakSpeed;
     private int _aborted;
     private int _finalizing;
@@ -52,7 +63,6 @@ internal sealed class AirDropIncomingSessionState
         Offer = offer;
         Token = token;
         SaveDirectory = saveDirectory;
-        _lastSampleTick = Stopwatch.GetTimestamp();
     }
 
     public AirDropOffer Offer { get; }
@@ -74,7 +84,40 @@ internal sealed class AirDropIncomingSessionState
     public void BeginTransfer()
     {
         _stopwatch.Start();
-        _lastSampleTick = Stopwatch.GetTimestamp();
+        _speedEstimator.Reset();
+    }
+
+    public void AddNetworkBytes(int count)
+    {
+        if (count <= 0) return;
+        Interlocked.Add(ref _networkBytesReceived, count);
+    }
+
+    public void StartDiskWriter(FixedBufferPool pool)
+    {
+        if (_diskQueue is not null) return;
+        _diskPool = pool;
+        _diskQueue = new BlockingCollection<PendingDiskChunk>(8);
+        _diskWriterTask = Task.Run(DiskWriterLoop);
+    }
+
+    public async Task StopAndDrainDiskWriterAsync()
+    {
+        var queue = _diskQueue;
+        var task = _diskWriterTask;
+        if (queue is null) return;
+        try { queue.CompleteAdding(); } catch { }
+        if (task is not null)
+            await Task.WhenAny(task, Task.Delay(15000)).ConfigureAwait(false);
+        DrainLeftoverDiskQueue();
+    }
+
+    private void DrainLeftoverDiskQueue()
+    {
+        var queue = _diskQueue;
+        if (queue is null) return;
+        while (queue.TryTake(out var chunk))
+            _diskPool?.Return(chunk.Buffer);
     }
 
     public void AddPlan(AirDropIncomingFilePlan plan)
@@ -151,7 +194,7 @@ internal sealed class AirDropIncomingSessionState
             await Task.WhenAny(waitTask, Task.Delay(timeoutMs)).ConfigureAwait(false);
     }
 
-    public void WriteStripeChunk(int fileId, long offset, byte[] buffer, int length, Dictionary<int, FileStream> localHandles)
+    public void EnqueueStripeWrite(int fileId, long offset, byte[] buffer, int length)
     {
         if (IsAborted || IsFinalizing) throw new OperationCanceledException();
         if (!_plans.TryGetValue(fileId, out var plan)) throw new InvalidDataException("Unknown file id.");
@@ -165,14 +208,151 @@ internal sealed class AirDropIncomingSessionState
         if (Interlocked.CompareExchange(ref plan.ChunkFlags[chunkIndex], 1, 0) != 0)
             throw new InvalidDataException("Duplicate stripe chunk.");
 
-        if (!localHandles.TryGetValue(fileId, out var fs))
+        var queue = _diskQueue ?? throw new InvalidOperationException("Disk writer not started.");
+        queue.Add(new PendingDiskChunk
         {
-            fs = new FileStream(plan.PartPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 65536, FileOptions.None);
-            localHandles[fileId] = fs;
-            RegisterStream(fs);
+            Plan = plan,
+            Offset = offset,
+            Length = length,
+            Buffer = buffer
+        }, TokenIo);
+    }
+
+    private void DiskWriterLoop()
+    {
+        var queue = _diskQueue;
+        if (queue is null) return;
+
+        var handles = new Dictionary<int, FileStream>();
+        var nextExpectedOffsets = new Dictionary<int, long>();
+        var reorderBuffers = new Dictionary<int, SortedDictionary<long, PendingDiskChunk>>();
+        var spilledOffsets = new Dictionary<int, HashSet<long>>();
+
+        FileStream GetOrOpen(AirDropIncomingFilePlan plan)
+        {
+            if (!handles.TryGetValue(plan.FileId, out var fs))
+            {
+                fs = new FileStream(plan.PartPath, FileMode.Open, FileAccess.Write, FileShare.None, 256 * 1024, FileOptions.None);
+                handles[plan.FileId] = fs;
+                RegisterStream(fs);
+            }
+            return fs;
         }
-        fs.Seek(offset, SeekOrigin.Begin);
-        fs.Write(buffer, 0, length);
+
+        void FlushChunk(PendingDiskChunk c)
+        {
+            try
+            {
+                var fs = GetOrOpen(c.Plan);
+                if (fs.Position != c.Offset)
+                    fs.Seek(c.Offset, SeekOrigin.Begin);
+                fs.Write(c.Buffer, 0, c.Length);
+                OnStripeBytesWritten(c.Plan, c.Length);
+            }
+            finally
+            {
+                _diskPool?.Return(c.Buffer);
+            }
+        }
+
+        try
+        {
+            foreach (var chunk in queue.GetConsumingEnumerable(TokenIo))
+            {
+                if (IsAborted)
+                {
+                    _diskPool?.Return(chunk.Buffer);
+                    continue;
+                }
+
+                int fileId = chunk.Plan.FileId;
+                if (!nextExpectedOffsets.TryGetValue(fileId, out long nextOffset))
+                    nextOffset = 0;
+
+                if (!reorderBuffers.TryGetValue(fileId, out var reorder))
+                {
+                    reorder = new SortedDictionary<long, PendingDiskChunk>();
+                    reorderBuffers[fileId] = reorder;
+                }
+
+                if (chunk.Offset == nextOffset)
+                {
+                    FlushChunk(chunk);
+                    nextOffset += chunk.Length;
+
+                    while (true)
+                    {
+                        if (spilledOffsets.TryGetValue(fileId, out var spilled) && spilled.Remove(nextOffset))
+                        {
+                            nextOffset += AirDropConstants.ChunkSize;
+                            continue;
+                        }
+                        if (reorder.TryGetValue(nextOffset, out var ready))
+                        {
+                            reorder.Remove(nextOffset);
+                            FlushChunk(ready);
+                            nextOffset += ready.Length;
+                            continue;
+                        }
+                        break;
+                    }
+                    nextExpectedOffsets[fileId] = nextOffset;
+                }
+                else if (chunk.Offset > nextOffset)
+                {
+                    if (reorder.Count >= 4)
+                    {
+                        FlushChunk(chunk);
+                        if (!spilledOffsets.TryGetValue(fileId, out var spilled))
+                        {
+                            spilled = new HashSet<long>();
+                            spilledOffsets[fileId] = spilled;
+                        }
+                        spilled.Add(chunk.Offset);
+                    }
+                    else
+                    {
+                        reorder[chunk.Offset] = chunk;
+                    }
+                }
+                else
+                {
+                    FlushChunk(chunk);
+                }
+            }
+
+            if (!IsAborted)
+            {
+                foreach (var kv in reorderBuffers)
+                {
+                    foreach (var pending in kv.Value.Values)
+                        FlushChunk(pending);
+                    kv.Value.Clear();
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!IsAborted && !IsFinalizing)
+                Fail(ex.Message);
+        }
+        finally
+        {
+            foreach (var kv in reorderBuffers)
+            {
+                foreach (var pending in kv.Value.Values)
+                    _diskPool?.Return(pending.Buffer);
+                kv.Value.Clear();
+            }
+            DrainLeftoverDiskQueue();
+            foreach (var kv in handles)
+            {
+                UnregisterStream(kv.Value);
+                try { kv.Value.Flush(); } catch { }
+                try { kv.Value.Dispose(); } catch { }
+            }
+        }
     }
 
     public void OnStripeBytesWritten(AirDropIncomingFilePlan plan, int length)
@@ -180,23 +360,23 @@ internal sealed class AirDropIncomingSessionState
         long now = Interlocked.Add(ref plan.ReceivedBytes, length);
         if (now > plan.Size) throw new InvalidDataException("Received bytes overflow.");
         int doneChunks = Interlocked.Increment(ref plan.CompletedChunks);
-        Interlocked.Add(ref _receivedBytes, length);
+        Interlocked.Add(ref _diskBytesWritten, length);
         if (doneChunks == plan.TotalChunks && now == plan.Size && Interlocked.Exchange(ref plan.DoneFlag, 1) == 0)
             Interlocked.Increment(ref _completedFiles);
         TryComplete();
-        UpdateProgress(false);
     }
 
     public bool MarkSmallFileCompleted(AirDropIncomingFilePlan plan, long size)
     {
         if (Interlocked.Exchange(ref plan.DoneFlag, 1) != 0) return false;
         Interlocked.Exchange(ref plan.ReceivedBytes, size);
-        Interlocked.Add(ref _receivedBytes, size);
+        Interlocked.Add(ref _diskBytesWritten, size);
         Interlocked.Increment(ref _completedFiles);
         TryComplete();
-        UpdateProgress(false);
         return true;
     }
+
+    public void EmitPeriodicProgress() => UpdateProgressInternal(false, AirDropTransferState.Transferring, null);
 
     public void RaiseProgressForce(AirDropTransferState state, string? message) =>
         UpdateProgressInternal(true, state, message);
@@ -204,7 +384,7 @@ internal sealed class AirDropIncomingSessionState
     private void TryComplete()
     {
         if (IsAborted) return;
-        if (_completedFiles >= _plans.Count && Interlocked.Read(ref _receivedBytes) >= ExpectedBytes)
+        if (_completedFiles >= _plans.Count && Interlocked.Read(ref _diskBytesWritten) >= ExpectedBytes)
             _completion.TrySetResult(true);
     }
 
@@ -240,6 +420,9 @@ internal sealed class AirDropIncomingSessionState
         Fault ??= reason;
         CancelWorkerIo();
         CloseWorkerSockets();
+        try { _diskQueue?.CompleteAdding(); } catch { }
+        try { _diskWriterTask?.Wait(1500); } catch { }
+        DrainLeftoverDiskQueue();
         CloseAllStreams();
         CleanupParts();
         _completion.TrySetResult(false);
@@ -251,6 +434,7 @@ internal sealed class AirDropIncomingSessionState
         if (canceled) Canceled = true;
         Fault ??= reason;
         await DrainWorkersAsync(2000).ConfigureAwait(false);
+        await StopAndDrainDiskWriterAsync().ConfigureAwait(false);
         CloseAllStreams();
         CleanupParts();
         _completion.TrySetResult(false);
@@ -336,8 +520,6 @@ internal sealed class AirDropIncomingSessionState
         return true;
     }
 
-    private void UpdateProgress(bool force) => UpdateProgressInternal(force, AirDropTransferState.Transferring, null);
-
     private void UpdateProgressInternal(bool force, AirDropTransferState state, string? message)
     {
         long nowTick = Stopwatch.GetTimestamp();
@@ -355,15 +537,12 @@ internal sealed class AirDropIncomingSessionState
         AirDropTransferProgress snapshot;
         lock (_progressLock)
         {
-            long bytes = Interlocked.Read(ref _receivedBytes);
-            double dt = (nowTick - _lastSampleTick) / (double)Stopwatch.Frequency;
-            double inst = dt > 0.0001 ? Math.Max(0, (bytes - _lastSampleBytes) / dt) : 0;
-            if (inst > _peakSpeed) _peakSpeed = inst;
-            _lastSampleTick = nowTick;
-            _lastSampleBytes = bytes;
+            long netBytes = Math.Min(ExpectedBytes, Interlocked.Read(ref _networkBytesReceived));
+            long bytes = state == AirDropTransferState.Completed ? ExpectedBytes : netBytes;
             double elapsed = _stopwatch.Elapsed.TotalSeconds;
             double avg = elapsed > 0.0001 ? bytes / elapsed : 0;
-            double speed = state == AirDropTransferState.Completed ? avg : (inst > 0 ? inst : avg);
+            double speed = state == AirDropTransferState.Completed ? avg : _speedEstimator.Update(elapsed, bytes);
+            _peakSpeed = _speedEstimator.PeakBytesPerSec;
             double eta = speed > 1 ? Math.Max(0, (ExpectedBytes - bytes) / speed) : 0;
             snapshot = new AirDropTransferProgress
             {
@@ -400,7 +579,7 @@ public sealed class AirDropTransferServer : IDisposable
         out ulong lpTotalNumberOfFreeBytes);
 
     internal static readonly object FinalizeSync = new();
-    private readonly FixedBufferPool _pool = new(24);
+    private readonly FixedBufferPool _pool = new(32);
     private readonly ConcurrentDictionary<string, AirDropIncomingSessionState> _sessions = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _instanceId;
     private string _deviceName;
@@ -760,9 +939,12 @@ public sealed class AirDropTransferServer : IDisposable
         }
         NotifyActiveTransfersChanged();
 
+        bool hasBigFiles = !offer.IsClipboard && session.Plans.Any(p => p.Size >= AirDropConstants.StripeThreshold);
         int agreedStreams = Math.Max(2, Math.Min(8, offer.RecommendedStreams > 0 ? offer.RecommendedStreams : 2));
-        if (offer.IsClipboard || !session.Plans.Any(p => p.Size >= AirDropConstants.StripeThreshold))
+        if (!hasBigFiles)
             agreedStreams = 1;
+        else
+            session.StartDiskWriter(_pool);
 
         var accept = new AirDropAccept
         {
@@ -780,7 +962,7 @@ public sealed class AirDropTransferServer : IDisposable
         {
             _sessions.TryRemove(offer.SessionId, out _);
             NotifyActiveTransfersChanged();
-            session.AbortAndCleanup("Failed to send accept", canceled: false);
+            await session.AbortAndCleanupAsync("Failed to send accept", canceled: false).ConfigureAwait(false);
             return;
         }
 
@@ -800,8 +982,11 @@ public sealed class AirDropTransferServer : IDisposable
                 Success = true,
                 SaveDirectory = saveDir,
                 ElapsedMs = session.ElapsedMs,
+                TotalBytes = offer.TotalBytes,
                 IsClipboard = true,
-                ClipboardText = offer.ClipboardText
+                ClipboardTitle = offer.ClipboardTitle,
+                ClipboardText = offer.ClipboardText,
+                ClipboardFormats = offer.ClipboardFormats
             });
             try
             {
@@ -818,8 +1003,21 @@ public sealed class AirDropTransferServer : IDisposable
 
         session.RaiseProgressForce(AirDropTransferState.Transferring, null);
 
+        using var tickerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var tickerTask = Task.Run(async () =>
+        {
+            while (!tickerCts.Token.IsCancellationRequested)
+            {
+                try { await Task.Delay(250, tickerCts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
+                session.EmitPeriodicProgress();
+            }
+        });
+
         var controlReadTask = ReadControlFrameAsync(stream, ct);
         var winner = await Task.WhenAny(session.Completion, controlReadTask).ConfigureAwait(false);
+        try { tickerCts.Cancel(); } catch { }
+        try { await tickerTask.ConfigureAwait(false); } catch { }
 
         if (winner == session.Completion)
         {
@@ -827,6 +1025,7 @@ public sealed class AirDropTransferServer : IDisposable
             if (ok)
             {
                 await session.DrainWorkersAsync(5000, graceful: true).ConfigureAwait(false);
+                await session.StopAndDrainDiskWriterAsync().ConfigureAwait(false);
                 bool finalized = session.FinalizeFiles(out string? finalError);
                 try
                 {
@@ -933,8 +1132,7 @@ public sealed class AirDropTransferServer : IDisposable
         if (!string.Equals(session.Token, auth.Token, StringComparison.Ordinal)) return;
         if (!session.TryEnterWorker(socket)) return;
 
-        var localHandles = new Dictionary<int, FileStream>();
-        byte[] buffer = _pool.Rent();
+        byte[]? buffer = null;
         var header = new byte[AirDropConstants.HeaderSize];
         var stripeMeta = new byte[AirDropConstants.StripeHeaderSize];
 
@@ -967,13 +1165,19 @@ public sealed class AirDropTransferServer : IDisposable
                     if (length < 0 || length > FixedBufferPool.BlockSize || payloadLen != AirDropConstants.StripeHeaderSize + length)
                         throw new InvalidDataException("Invalid stripe payload length.");
 
-                    await AirDropFraming.ReadExactAsync(stream, buffer, 0, length, linked.Token).ConfigureAwait(false);
+                    buffer ??= _pool.Rent();
+                    await AirDropFraming.ReadExactAsync(
+                        stream,
+                        buffer,
+                        0,
+                        length,
+                        n => session.AddNetworkBytes(n),
+                        linked.Token).ConfigureAwait(false);
                     ulong actualHash = XxHash64.Compute(buffer, 0, length);
                     if (actualHash != expectedHash) throw new InvalidDataException("Stripe checksum mismatch.");
 
-                    session.WriteStripeChunk(fileId, offset, buffer, length, localHandles);
-                    if (session.TryGetPlan(fileId, out var plan) && plan is not null)
-                        session.OnStripeBytesWritten(plan, length);
+                    session.EnqueueStripeWrite(fileId, offset, buffer, length);
+                    buffer = null; // Ownership transferred to disk writer
                 }
             }
         }
@@ -985,13 +1189,7 @@ public sealed class AirDropTransferServer : IDisposable
         }
         finally
         {
-            foreach (var kv in localHandles)
-            {
-                session.UnregisterStream(kv.Value);
-                try { kv.Value.Flush(); } catch { }
-                try { kv.Value.Dispose(); } catch { }
-            }
-            _pool.Return(buffer);
+            if (buffer is not null) _pool.Return(buffer);
             session.ExitWorker(socket);
         }
     }
@@ -1039,7 +1237,13 @@ public sealed class AirDropTransferServer : IDisposable
 
                     int intSize = (int)size;
                     if (intSize > 0)
-                        await AirDropFraming.ReadExactAsync(stream, buffer, 0, intSize, linked.Token).ConfigureAwait(false);
+                        await AirDropFraming.ReadExactAsync(
+                            stream,
+                            buffer,
+                            0,
+                            intSize,
+                            n => session.AddNetworkBytes(n),
+                            linked.Token).ConfigureAwait(false);
 
                     ulong actualHash = XxHash64.Compute(buffer, 0, intSize);
                     if (actualHash != expectedHash)

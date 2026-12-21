@@ -4,12 +4,15 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AgyClip.Models;
+using AgyClip.Native;
 using AgyClip.Services;
 using AgyClip.ViewModels;
 using AgyClip.Views.Controls;
+using ContextMenu = System.Windows.Controls.ContextMenu;
 using DataFormats = System.Windows.DataFormats;
 using DragDropEffects = System.Windows.DragDropEffects;
 using DragEventArgs = System.Windows.DragEventArgs;
+using MenuItem = System.Windows.Controls.MenuItem;
 
 namespace AgyClip.Views.Controllers;
 
@@ -22,6 +25,8 @@ public sealed class AirDropWindowController : IDisposable
     private readonly Window _hostWindow;
     private readonly AirDropService _airDropService;
     private readonly KeepAwakeService _keepAwakeService;
+    private readonly ClipboardCoordinatorService _clipboardCoordinator;
+    private readonly IClipLibraryService _library;
     private readonly MainViewModel _viewModel;
     private readonly IGripPetCatalogService _petCatalog;
     private readonly IGripPetGrowthService _petGrowth;
@@ -41,6 +46,8 @@ public sealed class AirDropWindowController : IDisposable
         Window hostWindow,
         AirDropService airDropService,
         KeepAwakeService keepAwakeService,
+        ClipboardCoordinatorService clipboardCoordinator,
+        IClipLibraryService library,
         MainViewModel viewModel,
         IGripPetCatalogService petCatalog,
         IGripPetGrowthService petGrowth,
@@ -52,6 +59,8 @@ public sealed class AirDropWindowController : IDisposable
         _hostWindow = hostWindow;
         _airDropService = airDropService;
         _keepAwakeService = keepAwakeService;
+        _clipboardCoordinator = clipboardCoordinator;
+        _library = library;
         _viewModel = viewModel;
         _petCatalog = petCatalog;
         _petGrowth = petGrowth;
@@ -65,6 +74,7 @@ public sealed class AirDropWindowController : IDisposable
         _panelView.Initialize(_airDropService, ResolvePeerPetVisual, _showToast);
         _panelView.DeviceNameChangedRequested += (_, name) => _settingsStore.Update(s => s.AirDropDeviceName = name);
         _panelView.SaveDirectoryChangedRequested += (_, dir) => _settingsStore.Update(s => s.AirDropSaveDirectory = dir);
+        _panelView.SendCurrentClipboardRequested += OnSendCurrentClipboardRequested;
 
         _airDropService.EnabledChanged += OnEnabledChanged;
         _airDropService.ActiveStateChanged += OnActiveStateChanged;
@@ -76,6 +86,9 @@ public sealed class AirDropWindowController : IDisposable
         _airDropService.ProgressChanged += OnProgressChanged;
         _airDropService.SessionCompleted += OnSessionCompleted;
         _airDropService.StatusErrorOccurred += OnStatusErrorOccurred;
+        _airDropService.WebDrop.ClipboardTextReceived += OnWebDropClipboardTextReceived;
+        _airDropService.WebDrop.FileReceived += OnWebDropFileReceived;
+        _airDropService.WebDrop.FileDownloaded += OnWebDropFileDownloaded;
 
         _petCatalog.CatalogChanged += OnPetCatalogChanged;
 
@@ -297,6 +310,155 @@ public sealed class AirDropWindowController : IDisposable
                 popup.UpdateProgress(progress);
         });
 
+    public void AppendClipItemAirDropMenu(ContextMenu menu, ClipItemViewModel vm)
+    {
+        menu.Items.Add(new System.Windows.Controls.Separator());
+        var sendRoot = new MenuItem { Header = AppLocalization.T("Str_MenuAirDropSend") };
+
+        var peers = _airDropService.GetPeers();
+        foreach (var peer in peers)
+        {
+            var captured = peer;
+            var label = string.IsNullOrWhiteSpace(captured.BestIp)
+                ? captured.DeviceName
+                : $"{captured.DeviceName} ({captured.BestIp})";
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) => _ = SendSavedClipItemToPeerAsync(vm.Id, captured);
+            sendRoot.Items.Add(item);
+        }
+
+        if (_airDropService.WebDrop.IsRunning)
+        {
+            var phoneItem = new MenuItem { Header = AppLocalization.T("Str_AirDrop_SendToPhoneWeb") };
+            phoneItem.Click += (_, _) => SendSavedClipItemToPhoneWeb(vm.Id);
+            sendRoot.Items.Add(phoneItem);
+        }
+
+        if (sendRoot.Items.Count == 0)
+        {
+            var discoverItem = new MenuItem { Header = AppLocalization.T("Str_AirDrop_OpenToDiscover") };
+            discoverItem.Click += (_, _) => _openAirDropTab();
+            sendRoot.Items.Add(discoverItem);
+        }
+
+        menu.Items.Add(sendRoot);
+    }
+
+    private void OnSendCurrentClipboardRequested(object? sender, AirDropPeerNode peer)
+    {
+        var formats = _clipboardCoordinator.CaptureCurrentClipboardFormats();
+        string? plainText = null;
+        var unicodeFmt = formats?.FirstOrDefault(f => !f.IsCustom && f.FormatId == ClipboardFormatIds.UnicodeText);
+        if (unicodeFmt is { RawData.Length: > 0 })
+            plainText = ClipContentHelper.DecodeUnicodeClipboardBytes(unicodeFmt.RawData);
+        if (string.IsNullOrEmpty(plainText))
+        {
+            try { if (System.Windows.Clipboard.ContainsText()) plainText = System.Windows.Clipboard.GetText(); } catch { }
+        }
+
+        var payloads = AirDropTransferClient.PrepareClipboardFormatsForTransfer(formats);
+        if (payloads.Count == 0 && string.IsNullOrEmpty(plainText))
+        {
+            _showToast(AppLocalization.T("Str_ToastClipboardEmpty"));
+            return;
+        }
+
+        _ = _panelView.SendClipboardItemToPeerAsync(peer, title: null, plainText, payloads);
+    }
+
+    private async Task SendSavedClipItemToPeerAsync(long itemId, AirDropPeerNode peer)
+    {
+        var item = _library.GetItemById(itemId);
+        if (item is null) return;
+        var formats = _library.GetFormatsForItem(itemId);
+
+        if (item.ContentType == ClipContentType.Files)
+        {
+            var dropFmt = formats.FirstOrDefault(f => !f.IsCustom && f.FormatId == ClipboardFormatIds.HDrop);
+            var paths = dropFmt is null
+                ? new List<string>()
+                : Win32Clipboard.ParseDropFilesBytes(dropFmt.RawData)
+                    .Where(p => File.Exists(p) || Directory.Exists(p))
+                    .ToList();
+            if (paths.Count == 0)
+            {
+                _showToast(AppLocalization.T("Str_AirDrop_StatusFailed"));
+                return;
+            }
+            var fileRes = await _airDropService.SendPathsAsync(peer, paths, null, CancellationToken.None);
+            _airDropService.RecordHistory(new AirDropHistoryEntry
+            {
+                IsSending = true,
+                PeerName = peer.DeviceName,
+                Summary = AppLocalization.F("Str_AirDrop_FilesCountFmt", Math.Max(1, fileRes.FileCount), ClipContentHelper.FormatBytes(fileRes.TotalBytes)),
+                StatusText = AppLocalization.T(fileRes.Success ? "Str_AirDrop_StatusDone" : (fileRes.Rejected ? "Str_AirDrop_StatusRejected" : "Str_AirDrop_StatusFailed")),
+                SpeedText = fileRes.AverageSpeed > 1 ? $"{ClipContentHelper.FormatBytes((long)fileRes.AverageSpeed)}/s" : string.Empty,
+                TimeText = DateTime.Now.ToString("HH:mm"),
+                Success = fileRes.Success,
+                IsClipboard = false
+            });
+            _ = _dispatcher.BeginInvoke(() =>
+                _showToast(fileRes.Success
+                    ? AppLocalization.F("Str_AirDrop_SentDoneFmt", peer.DeviceName)
+                    : (fileRes.Error ?? AppLocalization.T("Str_AirDrop_StatusFailed"))));
+            return;
+        }
+
+        var payloads = AirDropTransferClient.PrepareClipboardFormatsForTransfer(formats);
+        if (payloads.Count == 0 && string.IsNullOrEmpty(item.PlainText))
+        {
+            _showToast(AppLocalization.T("Str_ToastClipboardEmpty"));
+            return;
+        }
+
+        var res = await _airDropService.SendClipboardItemAsync(peer, item.Title, item.PlainText, payloads, null, CancellationToken.None);
+        _airDropService.RecordHistory(new AirDropHistoryEntry
+        {
+            IsSending = true,
+            PeerName = peer.DeviceName,
+            Summary = AppLocalization.T("Str_AirDrop_ClipboardItem"),
+            StatusText = AppLocalization.T(res.Success ? "Str_AirDrop_StatusDone" : (res.Rejected ? "Str_AirDrop_StatusRejected" : "Str_AirDrop_StatusFailed")),
+            TimeText = DateTime.Now.ToString("HH:mm"),
+            ClipboardText = item.PlainText,
+            Success = res.Success,
+            IsClipboard = true
+        });
+        _ = _dispatcher.BeginInvoke(() =>
+            _showToast(res.Success
+                ? AppLocalization.F("Str_AirDrop_SentClipDoneFmt", peer.DeviceName)
+                : (res.Error ?? AppLocalization.T("Str_AirDrop_StatusFailed"))));
+    }
+
+    private void SendSavedClipItemToPhoneWeb(long itemId)
+    {
+        var item = _library.GetItemById(itemId);
+        if (item is null) return;
+        if (item.ContentType == ClipContentType.Files)
+        {
+            var dropFmt = _library.GetFormatsForItem(itemId)
+                .FirstOrDefault(f => !f.IsCustom && f.FormatId == ClipboardFormatIds.HDrop);
+            var files = dropFmt is null
+                ? new List<string>()
+                : Win32Clipboard.ParseDropFilesBytes(dropFmt.RawData).Where(File.Exists).ToList();
+            if (files.Count > 0)
+            {
+                int added = _airDropService.WebDrop.AddSharedFiles(files);
+                if (added > 0) _showToast(AppLocalization.F("Str_AirDrop_PhoneSharedToastFmt", added));
+            }
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(item.PlainText))
+        {
+            _airDropService.WebDrop.SetSharedClipboardText(item.PlainText);
+            _showToast(AppLocalization.T("Str_AirDrop_PhoneClipShared"));
+        }
+        else
+        {
+            _showToast(AppLocalization.T("Str_ToastClipboardEmpty"));
+        }
+    }
+
     private void OnSessionCompleted(object? sender, AirDropTransferResult result) =>
         _dispatcher.BeginInvoke(() =>
         {
@@ -304,18 +466,58 @@ public sealed class AirDropWindowController : IDisposable
             if (!string.IsNullOrEmpty(result.SessionId) && _incomingPopups.TryGetValue(result.SessionId!, out var popup))
                 popup.MarkCompleted(result);
 
-            if (result.Success && !result.IsSending)
+            if (result.Success && !result.IsSending &&
+                !string.Equals(result.PeerInstanceId, "webdrop", StringComparison.OrdinalIgnoreCase))
             {
-                if (result.IsClipboard && result.ClipboardText is not null)
+                if (result.IsClipboard)
                 {
-                    try { System.Windows.Clipboard.SetText(result.ClipboardText); } catch { }
-                    _showToast(AppLocalization.F("Str_AirDrop_IncomingClipDoneFmt", result.PeerName ?? string.Empty));
+                    string note = AppLocalization.F("Str_AirDrop_ClipSourceNoteFmt", result.PeerName ?? string.Empty);
+                    _clipboardCoordinator.SaveReceivedClipboardFormats(
+                        result.ClipboardFormats,
+                        result.ClipboardText,
+                        result.ClipboardTitle,
+                        note,
+                        _viewModel.ActiveAppKey,
+                        _viewModel.ActiveProfileKey);
+                    _showToast(AppLocalization.F("Str_AirDrop_IncomingClipSavedFmt", result.PeerName ?? string.Empty));
                 }
                 else
                 {
                     _showToast(AppLocalization.F("Str_AirDrop_IncomingDoneFmt", result.PeerName ?? string.Empty, Math.Max(1, result.FileCount)));
                 }
             }
+        });
+
+    private void OnWebDropFileReceived(string filePath, long size) =>
+        _dispatcher.BeginInvoke(() =>
+            _showToast(AppLocalization.F("Str_AirDrop_PhoneFileRecvFmt", Path.GetFileName(filePath))));
+
+    private void OnWebDropFileDownloaded(string filePath, long size) =>
+        _dispatcher.BeginInvoke(() =>
+            _showToast(AppLocalization.F("Str_AirDrop_PhoneFileDownloadedFmt", Path.GetFileName(filePath))));
+
+    private void OnWebDropClipboardTextReceived(string text) =>
+        _dispatcher.BeginInvoke(() =>
+        {
+            string peerLabel = AppLocalization.T("Str_AirDrop_PhonePeerLabel");
+            _clipboardCoordinator.SaveReceivedClipboardText(
+                text,
+                title: null,
+                note: AppLocalization.F("Str_AirDrop_ClipSourceNoteFmt", peerLabel),
+                targetAppKey: _viewModel.ActiveAppKey,
+                targetProfileKey: _viewModel.ActiveProfileKey);
+            _airDropService.RecordHistory(new AirDropHistoryEntry
+            {
+                IsSending = false,
+                PeerName = peerLabel,
+                Summary = AppLocalization.T("Str_AirDrop_ClipboardItem"),
+                StatusText = AppLocalization.T("Str_AirDrop_StatusDone"),
+                TimeText = DateTime.Now.ToString("HH:mm"),
+                ClipboardText = text,
+                Success = true,
+                IsClipboard = true
+            });
+            _showToast(AppLocalization.T("Str_AirDrop_PhoneClipSaved"));
         });
 
     private void OnStatusErrorOccurred(object? sender, string message) =>
@@ -335,6 +537,10 @@ public sealed class AirDropWindowController : IDisposable
         _airDropService.ProgressChanged -= OnProgressChanged;
         _airDropService.SessionCompleted -= OnSessionCompleted;
         _airDropService.StatusErrorOccurred -= OnStatusErrorOccurred;
+        _airDropService.WebDrop.ClipboardTextReceived -= OnWebDropClipboardTextReceived;
+        _airDropService.WebDrop.FileReceived -= OnWebDropFileReceived;
+        _airDropService.WebDrop.FileDownloaded -= OnWebDropFileDownloaded;
+        _panelView.SendCurrentClipboardRequested -= OnSendCurrentClipboardRequested;
         _petCatalog.CatalogChanged -= OnPetCatalogChanged;
         _hostWindow.PreviewDragOver -= OnHostPreviewDragOver;
         _hostWindow.Drop -= OnHostDrop;

@@ -27,6 +27,7 @@ public sealed class AirDropService : IDisposable
     private AirDropDiscoveryService? _discovery;
     private AirDropTransferClient? _client;
     private readonly AirDropWifiDirectService _wifiDirect = new();
+    private readonly AirDropWebDropService _webDrop = new();
     private CancellationTokenSource _transferCancelCts = new();
     private System.Threading.Timer? _idleTimer;
     private bool _isUiOpen;
@@ -41,9 +42,13 @@ public sealed class AirDropService : IDisposable
     public bool IsActive => _server?.IsRunning == true;
     public bool IsRunning => IsActive;
     public bool IsEnabled => _settingsStore.Current.AirDropEnabled;
-    public bool HasActiveTransfer => Volatile.Read(ref _activeSendCount) > 0 || (_server?.HasActiveTransfers == true);
+    public bool HasActiveTransfer =>
+        Volatile.Read(ref _activeSendCount) > 0 ||
+        (_server?.HasActiveTransfers == true) ||
+        _webDrop.HasActiveTransfer;
     public int ListeningPort => _server?.ListeningPort ?? 0;
     public AirDropWifiDirectService WifiDirect => _wifiDirect;
+    public AirDropWebDropService WebDrop => _webDrop;
     public string DeviceId => _settingsStore.Current.AirDropDeviceId ?? _instanceId;
 
     public event EventHandler<bool>? EnabledChanged;
@@ -63,6 +68,10 @@ public sealed class AirDropService : IDisposable
         _settingsStore.SettingsChanged += OnSettingsChanged;
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
         _wifiDirect.StatusMessageChanged += _ => { if (!_wifiDirect.IsRunning) ScheduleIdleDeactivateIfEligible(); };
+        _webDrop.UpdateConfig(GetEffectiveDeviceName(), GetEffectiveSaveDirectory());
+        _webDrop.TransferActivityChanged += OnWebDropTransferActivityChanged;
+        _webDrop.FileReceived += OnWebDropFileReceived;
+        _webDrop.FileDownloaded += OnWebDropFileDownloaded;
     }
 
     public string GetEffectiveDeviceName() =>
@@ -210,6 +219,7 @@ public sealed class AirDropService : IDisposable
         _server?.UpdateDeviceName(name);
         _client?.UpdateLocalIdentity(name, id.PetId, id.PetHash);
         _discovery?.UpdateLocalIdentity(name, id.PetId, id.PetLevel, id.PetHash);
+        _webDrop.UpdateConfig(name, GetEffectiveSaveDirectory());
     }
 
     public void RefreshNetworkAndAnnounce() => _discovery?.RejoinAndAnnounce();
@@ -249,9 +259,18 @@ public sealed class AirDropService : IDisposable
         }
     }
 
-    public async Task<AirDropTransferResult> SendClipboardTextAsync(
+    public Task<AirDropTransferResult> SendClipboardTextAsync(
         AirDropPeerNode target,
         string text,
+        Action<AirDropTransferProgress>? onProgress,
+        CancellationToken ct) =>
+        SendClipboardItemAsync(target, title: null, plainText: text, formats: null, onProgress, ct);
+
+    public async Task<AirDropTransferResult> SendClipboardItemAsync(
+        AirDropPeerNode target,
+        string? title,
+        string? plainText,
+        IReadOnlyList<AirDropClipboardFormatPayload>? formats,
         Action<AirDropTransferProgress>? onProgress,
         CancellationToken ct)
     {
@@ -265,7 +284,7 @@ public sealed class AirDropService : IDisposable
         NotifyTransferActivityChanged();
         try
         {
-            return await client.SendClipboardTextAsync(target, text, onProgress, linked.Token).ConfigureAwait(false);
+            return await client.SendClipboardItemAsync(target, title, plainText, formats, onProgress, linked.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -300,7 +319,7 @@ public sealed class AirDropService : IDisposable
         lock (_lifecycleLock)
         {
             CancelIdleTimerLocked();
-            if (_disposed || _server is null || _isUiOpen || HasActiveTransfer || _wifiDirect.IsRunning)
+            if (_disposed || _server is null || _isUiOpen || HasActiveTransfer || _wifiDirect.IsRunning || _webDrop.IsRunning)
                 return;
             _idleTimer = new System.Threading.Timer(OnIdleTimerElapsed, null, IdleDeactivateTimeout, Timeout.InfiniteTimeSpan);
         }
@@ -308,7 +327,7 @@ public sealed class AirDropService : IDisposable
 
     private void OnIdleTimerElapsed(object? _)
     {
-        if (_disposed || !IsActive || _isUiOpen || HasActiveTransfer || _wifiDirect.IsRunning)
+        if (_disposed || !IsActive || _isUiOpen || HasActiveTransfer || _wifiDirect.IsRunning || _webDrop.IsRunning)
             return;
         Deactivate();
     }
@@ -420,6 +439,7 @@ public sealed class AirDropService : IDisposable
         }
 
         _wifiDirect.Stop();
+        _webDrop.Stop();
 
         if (discovery is not null)
         {
@@ -559,6 +579,47 @@ public sealed class AirDropService : IDisposable
     private void OnServerProgressChanged(AirDropTransferProgress progress) =>
         ProgressChanged?.Invoke(this, progress);
 
+    private void OnWebDropTransferActivityChanged(bool _)
+    {
+        NotifyTransferActivityChanged();
+        if (!HasActiveTransfer)
+            ScheduleIdleDeactivateIfEligible();
+    }
+
+    private void OnWebDropFileReceived(string filePath, long size)
+    {
+        var result = new AirDropTransferResult
+        {
+            SessionId = "webdrop-" + Guid.NewGuid().ToString("N").Substring(0, 8),
+            PeerInstanceId = "webdrop",
+            PeerName = AppLocalization.T("Str_AirDrop_PhonePeerLabel"),
+            IsSending = false,
+            Success = true,
+            SaveDirectory = Path.GetDirectoryName(filePath),
+            FileCount = 1,
+            TotalBytes = size,
+            FilePaths = new List<string> { filePath }
+        };
+        OnServerSessionCompleted(result);
+    }
+
+    private void OnWebDropFileDownloaded(string filePath, long size)
+    {
+        var result = new AirDropTransferResult
+        {
+            SessionId = "webdrop-dl-" + Guid.NewGuid().ToString("N").Substring(0, 8),
+            PeerInstanceId = "webdrop",
+            PeerName = AppLocalization.T("Str_AirDrop_PhonePeerLabel"),
+            IsSending = true,
+            Success = true,
+            SaveDirectory = Path.GetDirectoryName(filePath),
+            FileCount = 1,
+            TotalBytes = size,
+            FilePaths = new List<string> { filePath }
+        };
+        OnServerSessionCompleted(result);
+    }
+
     private void OnServerSessionCompleted(AirDropTransferResult result)
     {
         string summary = result.IsClipboard
@@ -588,10 +649,14 @@ public sealed class AirDropService : IDisposable
         _disposed = true;
         _settingsStore.SettingsChanged -= OnSettingsChanged;
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
+        _webDrop.TransferActivityChanged -= OnWebDropTransferActivityChanged;
+        _webDrop.FileReceived -= OnWebDropFileReceived;
+        _webDrop.FileDownloaded -= OnWebDropFileDownloaded;
         CancelIdleTimer();
         CancelAllTransfers();
         StopCore();
         _transferCancelCts.Dispose();
         _wifiDirect.Dispose();
+        _webDrop.Dispose();
     }
 }

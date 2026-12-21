@@ -89,7 +89,7 @@ public partial class MainWindow : Window
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _viewModel.HideToast(); };
         _petGrowthCoordinator = new GripPetGrowthCoordinator(_gripPetCatalog, _gripPetGrowth, _settingsStore, _viewModel, Dispatcher, ShowSoftToast, ShowPersistentSoftToast, ClearSoftToast);
-        _airDropController = new AirDropWindowController(this, airDropService, _keepAwakeService, _viewModel, _gripPetCatalog, _gripPetGrowth, _settingsStore, StandardView.AirDropPanel, ShowSoftToast, OpenAirDropTab);
+        _airDropController = new AirDropWindowController(this, airDropService, _keepAwakeService, _clipboardCoordinator, _library, _viewModel, _gripPetCatalog, _gripPetGrowth, _settingsStore, StandardView.AirDropPanel, ShowSoftToast, OpenAirDropTab);
         CollapsedHandleControl.GripPetContextMenuRequested += (_, target) => ShowGripPetMenu(target);
         WireChildViews();
 
@@ -314,7 +314,8 @@ public partial class MainWindow : Window
             onMoveToBottom: item => { _viewModel.MoveItemToBottom(item); ShowSoftToast(AppLocalization.T("Str_ToastMovedToBottom")); },
             onEdit: OpenEditDialog,
             onDelete: _viewModel.DeleteItem,
-            onOpenStateChanged: open => _isContextMenuOpen = open);
+            onOpenStateChanged: open => _isContextMenuOpen = open,
+            onAppendExtraItems: _airDropController.AppendClipItemAirDropMenu);
         menu.PlacementTarget = placementTarget; menu.IsOpen = true;
     }
 

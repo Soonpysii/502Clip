@@ -73,6 +73,7 @@ public partial class AirDropPanelView : UserControl
     private readonly Queue<AirDropIncomingOfferEventArgs> _incomingQueue = new();
     private readonly DispatcherTimer _animTimer;
     private readonly DispatcherTimer _nameDebounceTimer;
+    private readonly DispatcherTimer _phoneProgressHideTimer;
 
     private AirDropService? _service;
     private Func<string?, string?, (GripPetDefinition? BuiltInPet, BitmapSource? CustomAvatar)>? _petResolver;
@@ -105,6 +106,8 @@ public partial class AirDropPanelView : UserControl
         _animTimer.Tick += OnAnimTick;
         _nameDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _nameDebounceTimer.Tick += (_, _) => { _nameDebounceTimer.Stop(); ApplyDeviceName(); };
+        _phoneProgressHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+        _phoneProgressHideTimer.Tick += (_, _) => { _phoneProgressHideTimer.Stop(); PhoneTransferProgressCard.Visibility = Visibility.Collapsed; };
 
         IsVisibleChanged += (_, _) =>
         {
@@ -133,6 +136,10 @@ public partial class AirDropPanelView : UserControl
             Dispatcher.BeginInvoke(() => { SetStatusText(WifiHostStatusText, msg); UpdateHotspotButtons(); });
         _service.WebDrop.SharedItemsChanged += () =>
             Dispatcher.BeginInvoke(RefreshPhoneSharedList);
+        _service.WebDrop.TransferProgressChanged += p =>
+            Dispatcher.BeginInvoke(() => OnPhoneTransferProgress(p));
+        _service.WebDrop.ReceivedItemsChanged += () =>
+            Dispatcher.BeginInvoke(RefreshPhoneReceivedList);
 
         UpdateLocalUi();
         RefreshEnabledState(_service.IsEnabled);
@@ -920,6 +927,7 @@ public partial class AirDropPanelView : UserControl
             PhoneQrCard.Visibility = Visibility.Visible;
             EnsurePhoneQrStartedAndRendered();
             RefreshPhoneSharedList();
+            RefreshPhoneReceivedList();
         }
         else
         {
@@ -1144,6 +1152,134 @@ public partial class AirDropPanelView : UserControl
         }
     }
 
+    private void OnPhoneTransferProgress(WebDropTransferProgress p)
+    {
+        _phoneProgressHideTimer.Stop();
+        PhoneTransferProgressCard.Visibility = Visibility.Visible;
+        double pct = Math.Round(p.Progress * 100.0);
+        PhoneTransferProgressBar.Value = pct;
+        string speed = p.SpeedBytesPerSec > 1 ? $" · {ClipContentHelper.FormatBytes((long)p.SpeedBytesPerSec)}/s" : string.Empty;
+
+        if (p.IsFailed)
+        {
+            PhoneProgressTitleText.Text = AppLocalization.F("Str_AirDrop_PhoneTransferFailedFmt", p.FileName);
+            PhoneProgressMetaText.Text = $"{pct:0}%";
+            PhoneTransferProgressBar.SetResourceReference(System.Windows.Controls.Primitives.RangeBase.ForegroundProperty, "DangerBrush");
+            PhoneProgressMetaText.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+            _phoneProgressHideTimer.Start();
+        }
+        else if (p.IsCompleted)
+        {
+            PhoneProgressTitleText.Text = AppLocalization.F(
+                p.IsUploadFromPhone ? "Str_AirDrop_PhoneUploadDoneFmt" : "Str_AirDrop_PhoneDownloadDoneFmt",
+                p.FileName);
+            PhoneProgressMetaText.Text = $"100%{speed}";
+            PhoneTransferProgressBar.Value = 100;
+            PhoneTransferProgressBar.SetResourceReference(System.Windows.Controls.Primitives.RangeBase.ForegroundProperty, "SuccessBrush");
+            PhoneProgressMetaText.SetResourceReference(TextBlock.ForegroundProperty, "SuccessBrush");
+            _phoneProgressHideTimer.Start();
+        }
+        else
+        {
+            PhoneProgressTitleText.Text = AppLocalization.F(
+                p.IsUploadFromPhone ? "Str_AirDrop_PhoneUploadingFmt" : "Str_AirDrop_PhoneDownloadingFmt",
+                p.FileName);
+            PhoneProgressMetaText.Text = $"{pct:0}%{speed}";
+            PhoneTransferProgressBar.SetResourceReference(System.Windows.Controls.Primitives.RangeBase.ForegroundProperty, "BrandOrangeBrush");
+            PhoneProgressMetaText.SetResourceReference(TextBlock.ForegroundProperty, "BrandOrangeBrush");
+        }
+    }
+
+    private void RefreshPhoneReceivedList()
+    {
+        if (_service is null) return;
+        PhoneReceivedListPanel.Children.Clear();
+        var items = _service.WebDrop.GetReceivedItems();
+        if (items.Count == 0)
+        {
+            PhoneReceivedSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        PhoneReceivedSection.Visibility = Visibility.Visible;
+        PhoneReceivedHeaderText.Text = AppLocalization.F("Str_AirDrop_PhoneReceivedTitleFmt", items.Count);
+
+        foreach (var item in items)
+        {
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(8, 5, 8, 5),
+                Margin = new Thickness(0, 0, 0, 4),
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand
+            };
+            card.SetResourceReference(Border.BackgroundProperty, "BgPrimaryBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var check = new TextBlock
+            {
+                Text = "✓",
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0)
+            };
+            check.SetResourceReference(TextBlock.ForegroundProperty, "SuccessBrush");
+            Grid.SetColumn(check, 0);
+
+            string titleStr = item.IsText
+                ? $"[{AppLocalization.T("Str_AirDrop_PhoneTextBadge")}] {item.Title}"
+                : item.Title;
+            var name = new TextBlock
+            {
+                Text = titleStr,
+                FontSize = 10.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            name.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+            Grid.SetColumn(name, 1);
+
+            string metaStr = item.IsText
+                ? item.TimeText
+                : $"{ClipContentHelper.FormatBytes(item.Size)} · {item.TimeText}";
+            var meta = new TextBlock
+            {
+                Text = metaStr,
+                FontSize = 9.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            meta.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+            Grid.SetColumn(meta, 2);
+
+            grid.Children.Add(check);
+            grid.Children.Add(name);
+            grid.Children.Add(meta);
+            card.Child = grid;
+
+            var captured = item;
+            card.MouseLeftButtonUp += (_, _) =>
+            {
+                if (captured.IsText && !string.IsNullOrEmpty(captured.TextContent))
+                {
+                    try { System.Windows.Clipboard.SetText(captured.TextContent); _showToast?.Invoke(AppLocalization.T("Str_ToastCopied")); } catch { }
+                }
+                else if (!string.IsNullOrEmpty(captured.FilePath))
+                {
+                    OpenPath(captured.FilePath!);
+                }
+            };
+            PhoneReceivedListPanel.Children.Add(card);
+        }
+    }
+
     private void OpenWifiDirect_Click(object sender, RoutedEventArgs e)
     {
         PhoneQrCard.Visibility = Visibility.Collapsed;
@@ -1176,6 +1312,17 @@ public partial class AirDropPanelView : UserControl
             UpdateHotspotButtons();
             _service.RefreshNetworkAndAnnounce();
             return;
+        }
+        if (AirDropWifiDirectService.HasActiveTunOrVpnAdapter())
+        {
+            var confirm = System.Windows.MessageBox.Show(
+                AppLocalization.T("Str_AirDrop_WifiTunConfirmMsg"),
+                AppLocalization.T("Str_PromptTitle"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+            if (confirm != MessageBoxResult.Yes)
+                return;
         }
         ToggleHotspotBtn.IsEnabled = false;
         SetStatusText(WifiHostStatusText, AppLocalization.T("Str_AirDrop_WifiStarting"));

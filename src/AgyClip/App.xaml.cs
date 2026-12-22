@@ -75,6 +75,7 @@ public partial class App : System.Windows.Application
             initialAutoCapture: _settingsStore.Current.AutoCaptureClipboard,
             initialAutoPaste: _settingsStore.Current.AutoPasteOnClick,
             initialAirDropEnabled: _settingsStore.Current.AirDropEnabled,
+            initialKeepAwake: false,
             getDatabasePath: () => _libraryService.DatabasePath,
             onShowOrExpand: () => Dispatcher.BeginInvoke(() => _mainWindow.ShowAndExpand()),
             onToggleShow: () => Dispatcher.BeginInvoke(() => _mainWindow.ToggleShowOrExpand()),
@@ -83,6 +84,7 @@ public partial class App : System.Windows.Application
             onOpenAirDrop: () => Dispatcher.BeginInvoke(() => _mainWindow.OpenAirDropTab()),
             onToggleAirDrop: enabled => _airDropService.SetEnabled(enabled),
             onUnpinAllWindows: () => Dispatcher.BeginInvoke(() => _mainWindow.UnpinAllExternalWindows()),
+            onToggleKeepAwake: enabled => Dispatcher.BeginInvoke(() => _mainWindow.SetKeepAwake(enabled)),
             onSwitchDisplayMode: mode => Dispatcher.BeginInvoke(() =>
             {
                 _mainWindow.ShowAndExpand();
@@ -96,6 +98,7 @@ public partial class App : System.Windows.Application
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => _trayController.SyncAutoCaptureChecked(enabled);
         _settingsStore.SettingsChanged += (_, s) => { _trayController.SyncAutoPasteChecked(s.AutoPasteOnClick); _trayController.SyncAirDropEnabledChecked(s.AirDropEnabled); };
         _airDropService.EnabledChanged += (_, enabled) => Dispatcher.BeginInvoke(() => _trayController.SyncAirDropEnabledChecked(enabled));
+        _mainWindow.KeepAwakeChanged += (_, enabled) => Dispatcher.BeginInvoke(() => _trayController.SyncKeepAwakeChecked(enabled));
         _appIconCoordinator.AttachTrayController(_trayController);
         SessionEnding += OnSessionEnding;
         if (_settingsStore.Current.IsHiddenToTray)

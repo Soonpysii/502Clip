@@ -266,7 +266,7 @@
                                     Padding="6"
                                     Margin="0,0,0,8">
                                 <Image x:Name="PhoneQrImage"
-                                       Width="148" Height="148"
+                                       Width="132" Height="132"
                                        Stretch="Uniform"
                                        RenderOptions.BitmapScalingMode="NearestNeighbor" />
                             </Border>
@@ -323,6 +323,59 @@
                                        Margin="0,0,0,5" />
 
                             <StackPanel x:Name="PhoneSharedListPanel" />
+
+                            <Border x:Name="PhoneTransferProgressCard"
+                                    Visibility="Collapsed"
+                                    CornerRadius="9"
+                                    Padding="9,7"
+                                    Margin="0,7,0,2"
+                                    Background="{DynamicResource BrandOrangeSoftBrush}"
+                                    BorderBrush="{DynamicResource BrandOrangeBrush}"
+                                    BorderThickness="1">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="PhoneProgressTitleText"
+                                                   Grid.Column="0"
+                                                   FontSize="10.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="PhoneProgressMetaText"
+                                                   Grid.Column="1"
+                                                   FontSize="10"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource BrandOrangeBrush}"
+                                                   Margin="6,0,0,0" />
+                                    </Grid>
+                                    <ProgressBar x:Name="PhoneTransferProgressBar"
+                                                 Height="5"
+                                                 Minimum="0"
+                                                 Maximum="100"
+                                                 Foreground="{DynamicResource BrandOrangeBrush}"
+                                                 Background="{DynamicResource BgPrimaryBrush}"
+                                                 BorderThickness="0" />
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel x:Name="PhoneReceivedSection" Visibility="Collapsed" Margin="0,8,0,0">
+                                <Grid Margin="0,0,0,4">
+                                    <TextBlock x:Name="PhoneReceivedHeaderText"
+                                               FontSize="10.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                    <Button HorizontalAlignment="Right"
+                                            Content="{DynamicResource Str_AirDrop_BtnOpenDir}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            MinHeight="22" Height="22" Padding="7,0" FontSize="10"
+                                            Click="OpenSaveDir_Click" />
+                                </Grid>
+                                <StackPanel x:Name="PhoneReceivedListPanel" />
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                 </Border>

@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     private bool _isContextMenuOpen;
     private bool _isSearchFocused;
     private bool _allowRealClose, _expandOnFirstLoad;
+    public event EventHandler<bool>? KeepAwakeChanged;
 
     private AppSettings Settings => _settingsStore.Current;
 
@@ -216,6 +217,8 @@ public partial class MainWindow : Window
 
     public Task StartScreenshotAsync() => _screenshotController.StartCaptureAsync();
     public void UnpinAllExternalWindows() => _windowPinController.UnpinAll();
+    public void SetKeepAwake(bool enabled) { bool on = _keepAwakeService.SetEnabled(enabled); _viewModel.IsKeepAwakeEnabled = on; ShowToast(AppLocalization.T(on ? "Str_ToastKeepAwakeOn" : "Str_ToastKeepAwakeOff")); KeepAwakeChanged?.Invoke(this, on); }
+    public void ToggleKeepAwake() => SetKeepAwake(!_keepAwakeService.IsEnabled);
 
     private void RestoreAfterScreenshot(bool wasVisible)
     {
@@ -298,7 +301,7 @@ public partial class MainWindow : Window
     {
         var menu = ClipContextMenuBuilder.BuildGripPetMenu(_gripPetCatalog, _gripPetGrowth, Settings.GripPetId, Settings.AppIconPetId, _keepAwakeService.IsEnabled, _airDropController.IsEnabled, _airDropController.OnlinePeerCount,
             onToggleAppIcon: petId => { if (_appIconCoordinator.TrySetAppIconPet(petId, out var msg) && !string.IsNullOrEmpty(msg)) ShowSoftToast(msg!); },
-            onToggleKeepAwake: () => { bool on = _keepAwakeService.Toggle(); _viewModel.IsKeepAwakeEnabled = on; ShowToast(AppLocalization.T(on ? "Str_ToastKeepAwakeOn" : "Str_ToastKeepAwakeOff")); },
+            onToggleKeepAwake: ToggleKeepAwake,
             onOpenAirDrop: OpenAirDropTab, onToggleAirDrop: _airDropController.ToggleEnabled,
             onManagePets: OpenGripPetManagerDialog, onOpenSettings: OpenSettingsDialog, onOpenStateChanged: open => _isContextMenuOpen = open);
         menu.PlacementTarget = placementTarget; menu.IsOpen = true;

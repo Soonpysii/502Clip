@@ -22,6 +22,7 @@ public sealed class TrayIconController : IDisposable
     private readonly Forms.ToolStripMenuItem _airDropOpenItem;
     private readonly Forms.ToolStripMenuItem _airDropToggleItem;
     private readonly Forms.ToolStripMenuItem _unpinAllItem;
+    private readonly Forms.ToolStripMenuItem _keepAwakeItem;
     private readonly Forms.ToolStripMenuItem _modeMenu;
     private readonly Forms.ToolStripMenuItem _stdMode;
     private readonly Forms.ToolStripMenuItem _hMode;
@@ -36,6 +37,7 @@ public sealed class TrayIconController : IDisposable
         bool initialAutoCapture,
         bool initialAutoPaste,
         bool initialAirDropEnabled,
+        bool initialKeepAwake,
         Func<string> getDatabasePath,
         Action onShowOrExpand,
         Action onToggleShow,
@@ -44,6 +46,7 @@ public sealed class TrayIconController : IDisposable
         Action onOpenAirDrop,
         Action<bool> onToggleAirDrop,
         Action onUnpinAllWindows,
+        Action<bool> onToggleKeepAwake,
         Action<WindowDisplayMode> onSwitchDisplayMode,
         Action<bool> onToggleAutoCapture,
         Action<bool> onToggleAutoPaste,
@@ -76,6 +79,10 @@ public sealed class TrayIconController : IDisposable
         _unpinAllItem = new Forms.ToolStripMenuItem();
         _unpinAllItem.Click += (_, _) => onUnpinAllWindows();
         menu.Items.Add(_unpinAllItem);
+
+        _keepAwakeItem = new Forms.ToolStripMenuItem { CheckOnClick = true, Checked = initialKeepAwake };
+        _keepAwakeItem.Click += (_, _) => onToggleKeepAwake(_keepAwakeItem.Checked);
+        menu.Items.Add(_keepAwakeItem);
 
         _modeMenu = new Forms.ToolStripMenuItem();
         _stdMode = new Forms.ToolStripMenuItem();
@@ -152,6 +159,7 @@ public sealed class TrayIconController : IDisposable
         _airDropOpenItem.Text = AppLocalization.T("Str_AirDrop_MenuOpen");
         _airDropToggleItem.Text = AppLocalization.T("Str_AirDrop_MenuDisabled");
         _unpinAllItem.Text = AppLocalization.T("Str_TrayUnpinAll");
+        _keepAwakeItem.Text = AppLocalization.T("Str_PetMenuKeepAwake");
         _modeMenu.Text = AppLocalization.T("Str_TrayDisplayMode");
         _stdMode.Text = AppLocalization.T("Str_ModeStandard");
         _hMode.Text = AppLocalization.T("Str_ModeHorizontal");
@@ -166,6 +174,7 @@ public sealed class TrayIconController : IDisposable
     public void SyncAutoCaptureChecked(bool enabled) => _autoCaptureItem.Checked = enabled;
     public void SyncAutoPasteChecked(bool enabled) => _autoPasteItem.Checked = enabled;
     public void SyncAirDropEnabledChecked(bool enabled) => _airDropToggleItem.Checked = enabled;
+    public void SyncKeepAwakeChecked(bool enabled) => _keepAwakeItem.Checked = enabled;
 
     public void SetCustomIcon(Icon? customIcon, string? tooltipSuffix = null)
     {

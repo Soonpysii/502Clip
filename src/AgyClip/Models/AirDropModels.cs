@@ -37,6 +37,9 @@ public sealed class AirDropEndpointInfo
     public string Mask { get; set; } = string.Empty;
     public int SpeedMbps { get; set; }
     public bool IsWifi { get; set; }
+
+    [JsonIgnore]
+    public int InterfaceIndex { get; set; }
 }
 
 public sealed class AirDropBeacon

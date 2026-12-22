@@ -69,6 +69,7 @@ public sealed class AirDropService : IDisposable
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
         _wifiDirect.StatusMessageChanged += _ => { if (!_wifiDirect.IsRunning) ScheduleIdleDeactivateIfEligible(); };
         _webDrop.UpdateConfig(GetEffectiveDeviceName(), GetEffectiveSaveDirectory());
+        _webDrop.LocalEndpointsProvider = () => GetLocalEndpoints();
         _webDrop.TransferActivityChanged += OnWebDropTransferActivityChanged;
         _webDrop.FileReceived += OnWebDropFileReceived;
         _webDrop.FileDownloaded += OnWebDropFileDownloaded;
@@ -372,7 +373,8 @@ public sealed class AirDropService : IDisposable
                     return string.Equals(cur.PetHash, reqHash, StringComparison.OrdinalIgnoreCase)
                         ? cur.AvatarPng
                         : null;
-                }
+                },
+                LocalEndpointsProvider = () => GetLocalEndpoints()
             };
             server.OfferReceived += OnServerOfferReceived;
             server.ProgressChanged += OnServerProgressChanged;
@@ -391,7 +393,10 @@ public sealed class AirDropService : IDisposable
                 return false;
             }
 
-            var client = new AirDropTransferClient(_instanceId, name, deviceId);
+            var client = new AirDropTransferClient(_instanceId, name, deviceId)
+            {
+                LocalEndpointsProvider = () => GetLocalEndpoints()
+            };
             client.UpdateLocalIdentity(name, id.PetId, id.PetHash);
 
             var discovery = new AirDropDiscoveryService(

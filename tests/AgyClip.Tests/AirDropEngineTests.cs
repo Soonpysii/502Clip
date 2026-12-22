@@ -551,6 +551,8 @@ public sealed class AirDropEngineTests : IDisposable
         string? receivedText = null;
         var fileDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var textDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var uploadProgress = new List<WebDropTransferProgress>();
+        webDrop.TransferProgressChanged += p => { if (p.IsUploadFromPhone) lock (uploadProgress) uploadProgress.Add(p); };
         webDrop.FileReceived += (p, _) => { receivedFile = p; fileDone.TrySetResult(true); };
         webDrop.ClipboardTextReceived += t => { receivedText = t; textDone.TrySetResult(true); };
 
@@ -642,6 +644,47 @@ public sealed class AirDropEngineTests : IDisposable
             Assert.Equal(1, afterFile.GetProperty("downloadedCount").GetInt32());
             Assert.True(afterFile.GetProperty("lastDownloadedAt").GetInt64() > 0);
         }
+
+        // 8. Progress events & received items list for PC PhoneQrCard
+        lock (uploadProgress)
+        {
+            Assert.Contains(uploadProgress, p => p.IsCompleted && p.BytesTransferred == uploadPayload.Length);
+        }
+        var recvItems = webDrop.GetReceivedItems();
+        Assert.Equal(2, recvItems.Count);
+        Assert.Contains(recvItems, i => !i.IsText && i.FilePath == receivedFile && i.Size == uploadPayload.Length);
+        Assert.Contains(recvItems, i => i.IsText && i.TextContent == "你好 502Clip 手机互传!");
+    }
+
+    [Fact]
+    public void PhysicalLanRouting_ResolvesSameSubnetAndIgnoresTunAndPublicIps()
+    {
+        var locals = new List<AirDropEndpointInfo>
+        {
+            new() { Ip = "192.168.3.23", Mask = "255.255.255.0", SpeedMbps = 866, IsWifi = true, InterfaceIndex = 14 },
+            new() { Ip = "10.20.0.5", Mask = "255.255.0.0", SpeedMbps = 1000, IsWifi = false, InterfaceIndex = 9 }
+        };
+
+        var sameSub = AirDropDiscoveryService.ResolvePhysicalOutboundEndpoint(IPAddress.Parse("192.168.3.88"), locals);
+        Assert.NotNull(sameSub);
+        Assert.Equal("192.168.3.23", sameSub!.Ip);
+        Assert.Equal(14, sameSub.InterfaceIndex);
+
+        var otherSub = AirDropDiscoveryService.ResolvePhysicalOutboundEndpoint(IPAddress.Parse("10.20.1.9"), locals);
+        Assert.NotNull(otherSub);
+        Assert.Equal("10.20.0.5", otherSub!.Ip);
+        Assert.Equal(9, otherSub.InterfaceIndex);
+
+        var crossRfc1918 = AirDropDiscoveryService.ResolvePhysicalOutboundEndpoint(IPAddress.Parse("192.168.137.1"), locals);
+        Assert.NotNull(crossRfc1918);
+        Assert.Equal("192.168.3.23", crossRfc1918!.Ip);
+
+        Assert.Null(AirDropDiscoveryService.ResolvePhysicalOutboundEndpoint(IPAddress.Loopback, locals));
+        Assert.Null(AirDropDiscoveryService.ResolvePhysicalOutboundEndpoint(IPAddress.Parse("198.18.0.1"), locals));
+        Assert.Null(AirDropDiscoveryService.ResolvePhysicalOutboundEndpoint(IPAddress.Parse("8.8.8.8"), locals));
+
+        Assert.Equal(14, AirDropDiscoveryService.ResolveInterfaceIndexForLocalIp(IPAddress.Parse("192.168.3.23"), locals));
+        Assert.Equal(0, AirDropDiscoveryService.ResolveInterfaceIndexForLocalIp(IPAddress.Parse("198.18.0.1"), locals));
     }
 
     [Fact]

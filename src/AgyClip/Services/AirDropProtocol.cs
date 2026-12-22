@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -249,6 +250,56 @@ public sealed class FixedBufferPool
 
 public static class AirDropFraming
 {
+    private const int IpUnicastIfOption = 31;
+
+    public static bool TryPinSocketToInterface(Socket? socket, int interfaceIndex)
+    {
+        if (socket is null || interfaceIndex <= 0) return false;
+        try
+        {
+            byte[] value = BitConverter.GetBytes(IPAddress.HostToNetworkOrder(interfaceIndex));
+            socket.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)IpUnicastIfOption, value);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool TryBindPhysicalLanInterface(
+        Socket? socket,
+        IPAddress? targetAddr,
+        IReadOnlyList<AirDropEndpointInfo>? localEndpoints,
+        bool bindLocalEndpoint = true)
+    {
+        if (socket is null || targetAddr is null || IPAddress.IsLoopback(targetAddr))
+            return false;
+
+        var ep = AirDropDiscoveryService.ResolvePhysicalOutboundEndpoint(targetAddr, localEndpoints);
+        if (ep is null)
+            return false;
+
+        bool pinned = TryPinSocketToInterface(socket, ep.InterfaceIndex);
+        bool bound = false;
+        if (bindLocalEndpoint && IPAddress.TryParse(ep.Ip, out var localIp))
+        {
+            try
+            {
+                socket.Bind(new IPEndPoint(localIp, 0));
+                bound = true;
+            }
+            catch { }
+        }
+        return pinned || bound;
+    }
+
+    public static void GracefulShutdown(Socket? socket)
+    {
+        if (socket is null) return;
+        try { socket.Shutdown(SocketShutdown.Both); } catch { }
+    }
+
     public static void ConfigureHighThroughputSocket(Socket? socket)
     {
         if (socket is null) return;

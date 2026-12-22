@@ -158,20 +158,14 @@ public sealed class AirDropDiscoveryService : IDisposable
         {
             var group = IPAddress.Parse(AirDropConstants.MulticastGroup);
             var endpoints = GetLocalEndpoints();
-            bool joinedAny = false;
             foreach (var ep in endpoints)
             {
                 try
                 {
                     sock.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.AddMembership,
                         new MulticastOption(group, IPAddress.Parse(ep.Ip)));
-                    joinedAny = true;
                 }
                 catch { }
-            }
-            if (!joinedAny)
-            {
-                try { sock.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.AddMembership, new MulticastOption(group, IPAddress.Any)); } catch { }
             }
         }
         catch { }
@@ -316,6 +310,75 @@ public sealed class AirDropDiscoveryService : IDisposable
         return new List<AirDropEndpointInfo>(result);
     }
 
+    public static List<AirDropEndpointInfo> QueryLocalEndpointsSnapshot() => QueryLocalEndpoints();
+
+    public static AirDropEndpointInfo? ResolvePhysicalOutboundEndpoint(
+        IPAddress targetAddr,
+        IReadOnlyList<AirDropEndpointInfo>? localEndpoints)
+    {
+        if (targetAddr.AddressFamily != AddressFamily.InterNetwork ||
+            IPAddress.IsLoopback(targetAddr) ||
+            IsNonLanIpv4(targetAddr))
+        {
+            return null;
+        }
+
+        IReadOnlyList<AirDropEndpointInfo> locals = localEndpoints is { Count: > 0 }
+            ? localEndpoints
+            : QueryLocalEndpoints();
+        if (locals.Count == 0) return null;
+
+        uint target = ToUInt32(targetAddr);
+        foreach (var ep in locals)
+        {
+            if (ep is null || string.IsNullOrWhiteSpace(ep.Ip) || string.IsNullOrWhiteSpace(ep.Mask)) continue;
+            if (!IPAddress.TryParse(ep.Ip, out var epIp) || !IPAddress.TryParse(ep.Mask, out var epMask)) continue;
+            if (IsNonLanIpv4(epIp)) continue;
+            uint m = ToUInt32(epMask);
+            if ((target & m) == (ToUInt32(epIp) & m))
+                return ep;
+        }
+
+        if (IsPrivateRfc1918(targetAddr))
+        {
+            foreach (var ep in locals)
+            {
+                if (ep is not null && IPAddress.TryParse(ep.Ip, out var epIp) && !IsNonLanIpv4(epIp))
+                    return ep;
+            }
+        }
+
+        return null;
+    }
+
+    public static int ResolveInterfaceIndexForLocalIp(
+        IPAddress? localAddr,
+        IReadOnlyList<AirDropEndpointInfo>? localEndpoints)
+    {
+        if (localAddr is null || localAddr.AddressFamily != AddressFamily.InterNetwork)
+            return 0;
+
+        string targetIp = localAddr.ToString();
+        IReadOnlyList<AirDropEndpointInfo> locals = localEndpoints is { Count: > 0 }
+            ? localEndpoints
+            : QueryLocalEndpoints();
+        foreach (var ep in locals)
+        {
+            if (ep is not null && string.Equals(ep.Ip, targetIp, StringComparison.OrdinalIgnoreCase))
+                return ep.InterfaceIndex;
+        }
+        return 0;
+    }
+
+    private static bool IsPrivateRfc1918(IPAddress addr)
+    {
+        byte[] b = addr.GetAddressBytes();
+        return b.Length == 4 &&
+               ((b[0] == 192 && b[1] == 168) ||
+                b[0] == 10 ||
+                (b[0] == 172 && b[1] >= 16 && b[1] <= 31));
+    }
+
     private static List<AirDropEndpointInfo> QueryLocalEndpoints()
     {
         var scored = new List<(AirDropEndpointInfo Info, int Score)>();
@@ -326,6 +389,8 @@ public sealed class AirDropDiscoveryService : IDisposable
                 if (nic.OperationalStatus != OperationalStatus.Up) continue;
                 if (IsVirtualOrNonLanInterface(nic.Name, nic.Description, nic.NetworkInterfaceType)) continue;
                 var props = nic.GetIPProperties();
+                int ifIndex = 0;
+                try { ifIndex = props.GetIPv4Properties()?.Index ?? 0; } catch { }
                 bool isWifiDirect = ContainsAny(nic.Name, "wi-fi direct", "wifi direct") ||
                                     ContainsAny(nic.Description, "wi-fi direct", "wifi direct");
                 bool isWifi = isWifiDirect ||
@@ -355,7 +420,8 @@ public sealed class AirDropDiscoveryService : IDisposable
                             Ip = ua.Address.ToString(),
                             Mask = ua.IPv4Mask.ToString(),
                             SpeedMbps = speedMbps,
-                            IsWifi = isWifi
+                            IsWifi = isWifi,
+                            InterfaceIndex = ifIndex
                         },
                         ScoreLocalEndpoint(ua.Address, isWifi, isWifiDirect, hasGateway, speedMbps)));
                 }
@@ -457,54 +523,38 @@ public sealed class AirDropDiscoveryService : IDisposable
         Buffer.BlockCopy(AirDropConstants.DiscoveryMagic, 0, datagram, 0, 4);
         Buffer.BlockCopy(jsonBytes, 0, datagram, 4, jsonBytes.Length);
 
-        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        // Same-machine loopback only — NEVER send to 255.255.255.255 (which leaks into VPN/TUN adapters).
+        try
         {
-            "127.0.0.1:" + _discoveryPort,
-            "127.255.255.255:" + _discoveryPort,
-            "255.255.255.255:" + _discoveryPort
-        };
+            sock.SendTo(datagram, new IPEndPoint(IPAddress.Loopback, _discoveryPort));
+        }
+        catch { }
 
+        var mcastEp = new IPEndPoint(IPAddress.Parse(AirDropConstants.MulticastGroup), _discoveryPort);
         foreach (var ep in endpoints)
         {
-            if (IPAddress.TryParse(ep.Ip, out var ip) && IPAddress.TryParse(ep.Mask, out var mask))
-            {
-                uint bcast = (ToUInt32(ip) & ToUInt32(mask)) | ~ToUInt32(mask);
-                targets.Add(FromUInt32(bcast) + ":" + _discoveryPort);
-            }
-        }
+            if (!IPAddress.TryParse(ep.Ip, out var ifAddr) || !IPAddress.TryParse(ep.Mask, out var mask))
+                continue;
 
-        foreach (var target in targets)
-        {
             try
             {
-                int colon = target.LastIndexOf(':');
-                if (IPAddress.TryParse(target.Substring(0, colon), out var addr))
-                    sock.SendTo(datagram, new IPEndPoint(addr, _discoveryPort));
+                if (ep.InterfaceIndex > 0)
+                    AirDropFraming.TryPinSocketToInterface(sock, ep.InterfaceIndex);
+
+                uint bcast = (ToUInt32(ifAddr) & ToUInt32(mask)) | ~ToUInt32(mask);
+                sock.SendTo(datagram, new IPEndPoint(FromUInt32(bcast), _discoveryPort));
+            }
+            catch { }
+
+            try
+            {
+                sock.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, ifAddr.GetAddressBytes());
+                sock.SendTo(datagram, mcastEp);
             }
             catch { }
         }
 
-        try
-        {
-            var mcastEp = new IPEndPoint(IPAddress.Parse(AirDropConstants.MulticastGroup), _discoveryPort);
-            bool sentAny = false;
-            foreach (var ep in endpoints)
-            {
-                if (!IPAddress.TryParse(ep.Ip, out var ifAddr)) continue;
-                try
-                {
-                    sock.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, ifAddr.GetAddressBytes());
-                    sock.SendTo(datagram, mcastEp);
-                    sentAny = true;
-                }
-                catch { }
-            }
-            if (!sentAny)
-            {
-                try { sock.SendTo(datagram, mcastEp); } catch { }
-            }
-        }
-        catch { }
+        try { sock.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)31, new byte[4]); } catch { }
     }
 
     public void ProcessDatagram(byte[]? buffer, int count)
@@ -730,6 +780,7 @@ public sealed class AirDropDiscoveryService : IDisposable
         var token = linked.Token;
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         AirDropFraming.ConfigureHighThroughputSocket(socket);
+        AirDropFraming.TryBindPhysicalLanInterface(socket, addr, GetLocalEndpoints(), bindLocalEndpoint: true);
         try
         {
             using (AirDropFraming.BindSocketCancellation(socket, token))

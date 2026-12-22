@@ -598,6 +598,7 @@ public sealed class AirDropTransferServer : IDisposable
 
     public Func<AirDropBeacon>? BeaconProvider { get; set; }
     public Func<string, byte[]?>? AvatarProvider { get; set; }
+    public Func<IReadOnlyList<AirDropEndpointInfo>>? LocalEndpointsProvider { get; set; }
     public int OfferTimeoutMs { get; set; } = 60000;
     public int ListeningPort => _listeningPort;
     public bool IsRunning => _cts is not null;
@@ -741,6 +742,18 @@ public sealed class AirDropTransferServer : IDisposable
     {
         try
         {
+            var localAddr = (socket.LocalEndPoint as IPEndPoint)?.Address;
+            if (localAddr is not null && !IPAddress.IsLoopback(localAddr))
+            {
+                if (AirDropDiscoveryService.IsNonLanIpv4(localAddr))
+                {
+                    try { socket.Close(); } catch { }
+                    return;
+                }
+                int ifIndex = AirDropDiscoveryService.ResolveInterfaceIndexForLocalIp(localAddr, LocalEndpointsProvider?.Invoke());
+                AirDropFraming.TryPinSocketToInterface(socket, ifIndex);
+            }
+
             AirDropFraming.ConfigureHighThroughputSocket(socket);
             string remoteIp = (socket.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "0.0.0.0";
 

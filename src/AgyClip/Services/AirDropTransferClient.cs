@@ -38,6 +38,8 @@ public sealed class AirDropTransferClient
     private string _petId = "pixel-cat";
     private string _petHash = string.Empty;
 
+    public Func<IReadOnlyList<AirDropEndpointInfo>>? LocalEndpointsProvider { get; set; }
+
     public AirDropTransferClient(string instanceId, string deviceName, string? deviceId = null)
     {
         _instanceId = instanceId;
@@ -838,6 +840,7 @@ public sealed class AirDropTransferClient
                     _pool.Return(chunk.Buffer);
                 }
             }
+            AirDropFraming.GracefulShutdown(socket);
         }
     }
 
@@ -929,10 +932,11 @@ public sealed class AirDropTransferClient
             {
                 _pool.Return(buffer);
             }
+            AirDropFraming.GracefulShutdown(socket);
         }
     }
 
-    private static async Task<Socket> ConnectAsync(string host, int port, CancellationToken ct)
+    private async Task<Socket> ConnectAsync(string host, int port, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(host)) throw new ArgumentException("Target address is empty.");
         if (!IPAddress.TryParse(host, out var addr))
@@ -944,6 +948,7 @@ public sealed class AirDropTransferClient
 
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         AirDropFraming.ConfigureHighThroughputSocket(socket);
+        AirDropFraming.TryBindPhysicalLanInterface(socket, addr, LocalEndpointsProvider?.Invoke(), bindLocalEndpoint: true);
         try
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);

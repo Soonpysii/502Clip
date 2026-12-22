@@ -585,7 +585,15 @@ public static class AppLocalization
         ["Str_AirDrop_SentClipDoneFmt"] = ("已将剪贴板内容发送至 {0}", "Clipboard sent to {0}"),
         ["Str_AirDrop_IncomingClipSavedFmt"] = ("已收到 {0} 的剪贴板并存入记录", "Saved clipboard from {0}"),
         ["Str_AirDrop_PhoneClipSaved"] = ("已收到手机文本并存入剪贴板记录", "Phone text saved to clipboard"),
-        ["Str_AirDrop_ClipImageItem"] = ("剪贴板图片", "Clipboard Image")
+        ["Str_AirDrop_ClipImageItem"] = ("剪贴板图片", "Clipboard Image"),
+        ["Str_AirDrop_WifiTunConfirmMsg"] = ("检测到系统正在运行 VPN/代理虚拟网卡（TUN 模式）。开启 Windows 移动热点可能与 VPN 路由或 DNS 劫持冲突，导致外网异常。\n\n同一 Wi-Fi 下无需开热点即可直接互传。确定仍要开启热点吗？", "An active VPN/TUN adapter was detected. Starting Windows Mobile Hotspot may conflict with VPN routing or DNS hijacking.\n\nDevices on the same Wi-Fi can transfer directly without a hotspot. Start hotspot anyway?"),
+        ["Str_AirDrop_PhoneUploadingFmt"] = ("手机上传中 · {0}", "Receiving from phone · {0}"),
+        ["Str_AirDrop_PhoneDownloadingFmt"] = ("手机下载中 · {0}", "Sending to phone · {0}"),
+        ["Str_AirDrop_PhoneUploadDoneFmt"] = ("✓ 已接收 · {0}", "✓ Received · {0}"),
+        ["Str_AirDrop_PhoneDownloadDoneFmt"] = ("✓ 手机已下载 · {0}", "✓ Phone downloaded · {0}"),
+        ["Str_AirDrop_PhoneTransferFailedFmt"] = ("传输失败 · {0}", "Transfer failed · {0}"),
+        ["Str_AirDrop_PhoneReceivedTitleFmt"] = ("已从手机接收 ({0})", "Received from Phone ({0})"),
+        ["Str_AirDrop_PhoneTextBadge"] = ("文本", "Text")
     };
 
     public static IReadOnlyCollection<string> AllKeys => Entries.Keys;

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -17,6 +18,31 @@ public sealed class WebDropSharedFile
     public long AddedAtUnixMs { get; set; }
     public int DownloadedCount { get; set; }
     public long LastDownloadedAtUnixMs { get; set; }
+}
+
+public sealed class WebDropTransferProgress
+{
+    public bool IsUploadFromPhone { get; set; }
+    public string FileName { get; set; } = string.Empty;
+    public long BytesTransferred { get; set; }
+    public long TotalBytes { get; set; }
+    public double SpeedBytesPerSec { get; set; }
+    public bool IsCompleted { get; set; }
+    public bool IsFailed { get; set; }
+    public double Progress => TotalBytes <= 0
+        ? (IsCompleted ? 1.0 : 0.0)
+        : Math.Min(1.0, (double)BytesTransferred / TotalBytes);
+}
+
+public sealed class WebDropReceivedItem
+{
+    public string Id { get; set; } = string.Empty;
+    public bool IsText { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string? FilePath { get; set; }
+    public string? TextContent { get; set; }
+    public long Size { get; set; }
+    public string TimeText { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -40,6 +66,7 @@ public sealed class AirDropWebDropService : IDisposable
     private readonly object _lifecycleLock = new();
     private readonly object _sharedLock = new();
     private readonly List<WebDropSharedFile> _sharedFiles = new();
+    private readonly List<WebDropReceivedItem> _receivedItems = new();
     private readonly ConcurrentDictionary<Socket, byte> _activeClients = new();
     private Socket? _listener;
     private Thread? _acceptThread;
@@ -66,10 +93,14 @@ public sealed class AirDropWebDropService : IDisposable
     }
 
     public event Action<bool>? TransferActivityChanged;
+    public event Action<WebDropTransferProgress>? TransferProgressChanged;
     public event Action<string, long>? FileReceived;
     public event Action<string>? ClipboardTextReceived;
     public event Action<string, long>? FileDownloaded;
     public event Action? SharedItemsChanged;
+    public event Action? ReceivedItemsChanged;
+
+    public Func<IReadOnlyList<AgyClip.Models.AirDropEndpointInfo>>? LocalEndpointsProvider { get; set; }
 
     public void UpdateConfig(string? deviceName, string? saveDirectory)
     {
@@ -163,8 +194,31 @@ public sealed class AirDropWebDropService : IDisposable
         }
 
         cts?.Dispose();
+        lock (_sharedLock) _receivedItems.Clear();
         Interlocked.Exchange(ref _activeTransfers, 0);
         NotifyTransferActivity();
+        ReceivedItemsChanged?.Invoke();
+    }
+
+    public IReadOnlyList<WebDropReceivedItem> GetReceivedItems()
+    {
+        lock (_sharedLock) return _receivedItems.ToList();
+    }
+
+    private void RecordReceivedItem(WebDropReceivedItem item)
+    {
+        lock (_sharedLock)
+        {
+            _receivedItems.Insert(0, item);
+            if (_receivedItems.Count > 20)
+                _receivedItems.RemoveAt(_receivedItems.Count - 1);
+        }
+        try { ReceivedItemsChanged?.Invoke(); } catch { }
+    }
+
+    private void RaiseTransferProgress(WebDropTransferProgress progress)
+    {
+        try { TransferProgressChanged?.Invoke(progress); } catch { }
     }
 
     public string BuildUrl(string ip)
@@ -307,6 +361,18 @@ public sealed class AirDropWebDropService : IDisposable
         _activeClients[socket] = 1;
         try
         {
+            var localAddr = (socket.LocalEndPoint as IPEndPoint)?.Address;
+            if (localAddr is not null && !IPAddress.IsLoopback(localAddr))
+            {
+                if (AirDropDiscoveryService.IsNonLanIpv4(localAddr))
+                {
+                    try { socket.Close(); } catch { }
+                    return;
+                }
+                int ifIndex = AirDropDiscoveryService.ResolveInterfaceIndexForLocalIp(localAddr, LocalEndpointsProvider?.Invoke());
+                AirDropFraming.TryPinSocketToInterface(socket, ifIndex);
+            }
+
             try { socket.NoDelay = true; } catch { }
             try { socket.SendBufferSize = IoBufferSize; } catch { }
             try { socket.ReceiveBufferSize = IoBufferSize; } catch { }
@@ -457,11 +523,22 @@ public sealed class AirDropWebDropService : IDisposable
 
         string target = SafePathSanitizer.ResolveSafePath(saveDir, rawName);
         target = SafePathSanitizer.EnsureUniquePath(target);
+        string displayName = Path.GetFileName(target);
         string partPath = $"{target}.{Guid.NewGuid():N}{AirDropConstants.PartFileExtension}";
         byte[] buffer = new byte[IoBufferSize];
         long written = 0;
+        var sw = Stopwatch.StartNew();
+        var estimator = new AirDropSpeedEstimator();
+        long lastEmitTick = Stopwatch.GetTimestamp();
 
         BeginTransfer();
+        RaiseTransferProgress(new WebDropTransferProgress
+        {
+            IsUploadFromPhone = true,
+            FileName = displayName,
+            BytesTransferred = 0,
+            TotalBytes = contentLength
+        });
         try
         {
             using (var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, IoBufferSize, FileOptions.None))
@@ -479,14 +556,29 @@ public sealed class AirDropWebDropService : IDisposable
                         leftoverOffset += take;
                         leftoverCount -= take;
                         written += take;
-                        continue;
+                    }
+                    else
+                    {
+                        int want = (int)Math.Min(buffer.Length, remaining);
+                        int n = await stream.ReadAsync(buffer, 0, want, ct).ConfigureAwait(false);
+                        if (n <= 0) throw new EndOfStreamException("Upload disconnected before completion.");
+                        fs.Write(buffer, 0, n);
+                        written += n;
                     }
 
-                    int want = (int)Math.Min(buffer.Length, remaining);
-                    int n = await stream.ReadAsync(buffer, 0, want, ct).ConfigureAwait(false);
-                    if (n <= 0) throw new EndOfStreamException("Upload disconnected before completion.");
-                    fs.Write(buffer, 0, n);
-                    written += n;
+                    long nowTick = Stopwatch.GetTimestamp();
+                    if ((nowTick - lastEmitTick) / (double)Stopwatch.Frequency >= 0.15)
+                    {
+                        lastEmitTick = nowTick;
+                        RaiseTransferProgress(new WebDropTransferProgress
+                        {
+                            IsUploadFromPhone = true,
+                            FileName = displayName,
+                            BytesTransferred = written,
+                            TotalBytes = contentLength,
+                            SpeedBytesPerSec = estimator.Update(sw.Elapsed.TotalSeconds, written)
+                        });
+                    }
                 }
                 fs.Flush();
             }
@@ -498,11 +590,32 @@ public sealed class AirDropWebDropService : IDisposable
                 File.Move(partPath, target);
             }
 
+            displayName = Path.GetFileName(target);
+            sw.Stop();
+            double avgSpeed = sw.Elapsed.TotalSeconds > 0.001 ? written / sw.Elapsed.TotalSeconds : 0;
+            RaiseTransferProgress(new WebDropTransferProgress
+            {
+                IsUploadFromPhone = true,
+                FileName = displayName,
+                BytesTransferred = written,
+                TotalBytes = Math.Max(written, contentLength),
+                SpeedBytesPerSec = avgSpeed,
+                IsCompleted = true
+            });
+            RecordReceivedItem(new WebDropReceivedItem
+            {
+                Id = Guid.NewGuid().ToString("N").Substring(0, 10),
+                IsText = false,
+                Title = displayName,
+                FilePath = target,
+                Size = written,
+                TimeText = DateTime.Now.ToString("HH:mm")
+            });
             FileReceived?.Invoke(target, written);
             byte[] resp = JsonSerializer.SerializeToUtf8Bytes(new
             {
                 ok = true,
-                name = Path.GetFileName(target),
+                name = displayName,
                 size = written
             });
             await WriteResponseAsync(stream, 200, "OK", "application/json; charset=utf-8", resp, null, ct).ConfigureAwait(false);
@@ -510,6 +623,14 @@ public sealed class AirDropWebDropService : IDisposable
         catch (Exception ex)
         {
             TryDeleteFile(partPath);
+            RaiseTransferProgress(new WebDropTransferProgress
+            {
+                IsUploadFromPhone = true,
+                FileName = displayName,
+                BytesTransferred = written,
+                TotalBytes = contentLength,
+                IsFailed = true
+            });
             try { await WriteTextResponseAsync(stream, 500, "Internal Server Error", ex.Message, ct).ConfigureAwait(false); } catch { }
         }
         finally
@@ -557,6 +678,17 @@ public sealed class AirDropWebDropService : IDisposable
         }
 
         string text = AirDropConstants.Utf8NoBom.GetString(body);
+        string preview = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (preview.Length > 40) preview = preview.Substring(0, 40) + "…";
+        RecordReceivedItem(new WebDropReceivedItem
+        {
+            Id = Guid.NewGuid().ToString("N").Substring(0, 10),
+            IsText = true,
+            Title = preview,
+            TextContent = text,
+            Size = text.Length,
+            TimeText = DateTime.Now.ToString("HH:mm")
+        });
         ClipboardTextReceived?.Invoke(text);
         byte[] resp = JsonSerializer.SerializeToUtf8Bytes(new { ok = true, length = text.Length });
         await WriteResponseAsync(stream, 200, "OK", "application/json; charset=utf-8", resp, null, ct).ConfigureAwait(false);
@@ -613,6 +745,10 @@ public sealed class AirDropWebDropService : IDisposable
         }
 
         BeginTransfer();
+        long sent = 0;
+        var sw = Stopwatch.StartNew();
+        var estimator = new AirDropSpeedEstimator();
+        long lastEmitTick = Stopwatch.GetTimestamp();
         try
         {
             byte[] buffer = new byte[IoBufferSize];
@@ -628,11 +764,51 @@ public sealed class AirDropWebDropService : IDisposable
                     if (n <= 0) break;
                     await stream.WriteAsync(buffer, 0, n, ct).ConfigureAwait(false);
                     remaining -= n;
+                    sent += n;
+
+                    long nowTick = Stopwatch.GetTimestamp();
+                    if ((nowTick - lastEmitTick) / (double)Stopwatch.Frequency >= 0.15)
+                    {
+                        lastEmitTick = nowTick;
+                        RaiseTransferProgress(new WebDropTransferProgress
+                        {
+                            IsUploadFromPhone = false,
+                            FileName = entry.Name,
+                            BytesTransferred = sent,
+                            TotalBytes = length,
+                            SpeedBytesPerSec = estimator.Update(sw.Elapsed.TotalSeconds, sent)
+                        });
+                    }
                 }
             }
             await stream.FlushAsync(ct).ConfigureAwait(false);
             if (remaining == 0 && (!isPartial || end == total - 1))
+            {
+                sw.Stop();
+                double avgSpeed = sw.Elapsed.TotalSeconds > 0.001 ? sent / sw.Elapsed.TotalSeconds : 0;
+                RaiseTransferProgress(new WebDropTransferProgress
+                {
+                    IsUploadFromPhone = false,
+                    FileName = entry.Name,
+                    BytesTransferred = sent,
+                    TotalBytes = length,
+                    SpeedBytesPerSec = avgSpeed,
+                    IsCompleted = true
+                });
                 MarkDownloadCompleted(entry, total);
+            }
+        }
+        catch
+        {
+            RaiseTransferProgress(new WebDropTransferProgress
+            {
+                IsUploadFromPhone = false,
+                FileName = entry.Name,
+                BytesTransferred = sent,
+                TotalBytes = length,
+                IsFailed = true
+            });
+            throw;
         }
         finally
         {

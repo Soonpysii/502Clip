@@ -1,0 +1,394 @@
+<Window x:Class="AgyClip.Views.TranslationPopupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{DynamicResource Str_Translate_Title}"
+        Icon="pack://application:,,,/Resources/502Clip.ico"
+        Width="408"
+        Height="306"
+        MinWidth="340"
+        MinHeight="250"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
+
+    <Window.Resources>
+        <Geometry x:Key="IconClockGeo">M8,2 A6,6 0 1 1 7.99,2 M8,4.6 L8,8.2 L10.6,9.7</Geometry>
+        <Geometry x:Key="IconPinGeo">M9.8,2.2 L13.8,6.2 L12.4,7.6 L11.4,6.9 L8.6,9.7 L9.2,11.6 L8.1,12.7 L5.7,10.3 L2.6,13.4 L5.7,10.3 L3.3,7.9 L4.4,6.8 L6.3,7.4 L9.1,4.6 L8.4,3.6 Z</Geometry>
+        <Geometry x:Key="IconCopyGeo">M5.5,5.5 L12.5,5.5 A1,1 0 0 1 13.5,6.5 L13.5,13.5 A1,1 0 0 1 12.5,14.5 L5.5,14.5 A1,1 0 0 1 4.5,13.5 L4.5,6.5 A1,1 0 0 1 5.5,5.5 Z M2.5,10.5 L2.5,3.5 A1,1 0 0 1 3.5,2.5 L10.5,2.5</Geometry>
+
+        <Style x:Key="TranslateThumbStyle" TargetType="Thumb">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Border Background="Transparent" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="TranslateDirPillStyle" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource BgSecondaryBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="10,3.5" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="9"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BgCardHoverBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource GripThumbBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="TranslateGhostBtnStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="5,2" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BgHoverTintBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="HistoryRowStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource BgCardBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="Padding" Value="10,7,8,7" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource BgCardHoverBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource GripThumbBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <!-- Unified pure-2D frosted glass shell (zero DropShadowEffect) -->
+        <Border x:Name="ShellBackdrop"
+                Background="{DynamicResource ShellSurfaceBrush}"
+                BorderBrush="{DynamicResource BrandOrangeBrush}"
+                BorderThickness="1.5"
+                CornerRadius="14"
+                IsHitTestVisible="False">
+            <Grid>
+                <Border Background="{DynamicResource ShellGlassSheenBrush}" CornerRadius="13" IsHitTestVisible="False" />
+                <Border BorderBrush="{DynamicResource ShellInnerHighlightBrush}" BorderThickness="1" CornerRadius="13" IsHitTestVisible="False" />
+            </Grid>
+        </Border>
+
+        <!-- Bottom-right resize grip -->
+        <Thumb Width="14" Height="14" HorizontalAlignment="Right" VerticalAlignment="Bottom" Panel.ZIndex="20"
+               Cursor="SizeNWSE" Style="{StaticResource TranslateThumbStyle}"
+               DragDelta="ResizeGrip_DragDelta" />
+
+        <Grid Margin="12,10,12,11">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Row 0: Minimal Draggable Header -->
+            <Grid Grid.Row="0" Background="Transparent" Cursor="SizeAll" Margin="0,0,0,9"
+                  MouseLeftButtonDown="Header_MouseLeftButtonDown"
+                  MouseMove="Header_MouseMove"
+                  MouseLeftButtonUp="Header_MouseLeftButtonUp">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="DirectionPillBtn"
+                        Grid.Column="0"
+                        HorizontalAlignment="Left"
+                        Style="{StaticResource TranslateDirPillStyle}"
+                        ToolTip="{DynamicResource Str_Translate_SwapTooltip}"
+                        Click="SwapDirectionBtn_Click" />
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="HistoryToggleBtn"
+                            Width="26"
+                            Height="24"
+                            Margin="0,0,2,0"
+                            Style="{StaticResource IconButtonStyle}"
+                            ToolTip="{DynamicResource Str_Translate_HistoryTooltip}"
+                            Click="HistoryToggleBtn_Click">
+                        <Path Data="{StaticResource IconClockGeo}" Width="12.5" Height="12.5" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                    </Button>
+                    <Button x:Name="PinToggleBtn"
+                            Width="26" Height="24"
+                            Margin="0,0,2,0"
+                            Style="{StaticResource IconButtonStyle}"
+                            ToolTip="{DynamicResource Str_Translate_PinTooltip}"
+                            Click="PinToggleBtn_Click">
+                        <Path x:Name="PinIconPath" Data="{StaticResource IconPinGeo}" Width="12.5" Height="12.5" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              Opacity="0.68" />
+                    </Button>
+                    <Button Width="26" Height="24"
+                            Style="{StaticResource IconButtonStyle}"
+                            ToolTip="{DynamicResource Str_Translate_CloseTooltip}"
+                            Click="CloseBtn_Click">
+                        <Path Data="{StaticResource IconCloseGeo}" Width="9.5" Height="9.5" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Row 1A: Translate View -->
+            <Grid x:Name="TranslateViewPanel" Grid.Row="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Editable Source Card -->
+                <Border Grid.Row="0"
+                        Background="{DynamicResource BgInputBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="10,7,6,7"
+                        Margin="0,0,0,8">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="SourceTextBox"
+                                 Grid.Column="0"
+                                 MinHeight="46"
+                                 MaxHeight="92"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 Background="Transparent"
+                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                 CaretBrush="{DynamicResource CaretBrush}"
+                                 BorderThickness="0"
+                                 FontSize="12.5"
+                                 Padding="0,0,4,0"
+                                 TextChanged="SourceTextBox_TextChanged"
+                                 PreviewKeyDown="SourceTextBox_PreviewKeyDown" />
+                        <TextBlock x:Name="SourcePlaceholderText"
+                                   Grid.Column="0"
+                                   Text="{DynamicResource Str_Translate_Placeholder}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   FontSize="12"
+                                   IsHitTestVisible="False"
+                                   VerticalAlignment="Top"
+                                   Margin="2,1,0,0" />
+                        <Button x:Name="ClearSourceBtn"
+                                Grid.Column="1"
+                                Content="×"
+                                Width="20" Height="20"
+                                VerticalAlignment="Top"
+                                Style="{StaticResource TranslateGhostBtnStyle}"
+                                FontSize="13"
+                                Padding="0"
+                                Visibility="Collapsed"
+                                ToolTip="{DynamicResource Str_Translate_ClearTooltip}"
+                                Click="ClearSourceBtn_Click" />
+                    </Grid>
+                </Border>
+
+                <!-- Clean Output Card (Zero provider badge clutter) -->
+                <Border Grid.Row="1"
+                        Background="{DynamicResource BgCardBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="10,8,8,8"
+                        Margin="0,0,0,10">
+                    <Grid>
+                        <TextBox x:Name="ResultTextBox"
+                                 IsReadOnly="True"
+                                 TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 Background="Transparent"
+                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                 CaretBrush="{DynamicResource CaretBrush}"
+                                 BorderThickness="0"
+                                 FontSize="13"
+                                 Padding="0,0,2,0" />
+
+                        <StackPanel x:Name="StatusOverlayPanel"
+                                    VerticalAlignment="Center"
+                                    HorizontalAlignment="Center"
+                                    Orientation="Horizontal"
+                                    Visibility="Collapsed">
+                            <TextBlock x:Name="StatusOverlayText"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       MaxWidth="270"
+                                       TextAlignment="Center"
+                                       VerticalAlignment="Center" />
+                            <Button x:Name="RetryBtn"
+                                    Content="{DynamicResource Str_Translate_Retry}"
+                                    Margin="8,0,0,0"
+                                    Padding="8,2"
+                                    Visibility="Collapsed"
+                                    Style="{StaticResource TranslateGhostBtnStyle}"
+                                    Foreground="{DynamicResource BrandOrangeBrush}"
+                                    FontWeight="SemiBold"
+                                    Click="RetryBtn_Click" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Single Primary Action: Copy & Auto-Close -->
+                <Button x:Name="CopyBtn"
+                        Grid.Row="2"
+                        Content="{DynamicResource Str_Translate_Copy}"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        Background="{DynamicResource BrandOrangeGradientBrush}"
+                        HorizontalAlignment="Right"
+                        MinWidth="104"
+                        Height="31"
+                        Padding="18,0"
+                        FontSize="12.5"
+                        IsEnabled="False"
+                        Click="CopyBtn_Click" />
+            </Grid>
+
+            <!-- Row 1B: 50-Entry History View -->
+            <Grid x:Name="HistoryViewPanel" Grid.Row="1" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl x:Name="HistoryListControl">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border x:Name="RowCard"
+                                        Style="{StaticResource HistoryRowStyle}"
+                                        Tag="{Binding}"
+                                        MouseLeftButtonUp="HistoryRow_MouseLeftButtonUp">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,6,0">
+                                            <TextBlock Text="{Binding SourceText}"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding TranslatedText}"
+                                                       FontSize="12.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       Margin="0,2,0,0"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <StackPanel x:Name="RowActions"
+                                                    Grid.Column="1"
+                                                    Orientation="Horizontal"
+                                                    VerticalAlignment="Center"
+                                                    Opacity="0">
+                                            <Button Width="24" Height="24"
+                                                    Margin="0,0,2,0"
+                                                    Style="{StaticResource IconButtonStyle}"
+                                                    ToolTip="{DynamicResource Str_Translate_CopyTooltip}"
+                                                    Tag="{Binding}"
+                                                    Click="HistoryCopyBtn_Click">
+                                                <Path Data="{StaticResource IconCopyGeo}" Width="11.5" Height="11.5" Stretch="Uniform"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                            </Button>
+                                            <Button Width="24" Height="24"
+                                                    Style="{StaticResource IconButtonStyle}"
+                                                    ToolTip="{DynamicResource Str_Translate_DeleteItemTooltip}"
+                                                    Tag="{Binding}"
+                                                    Click="HistoryDeleteBtn_Click">
+                                                <Path Data="{StaticResource IconCloseGeo}" Width="8.5" Height="8.5" Stretch="Uniform"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <Trigger SourceName="RowCard" Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="RowActions" Property="Opacity" Value="1" />
+                                    </Trigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <TextBlock x:Name="HistoryEmptyText"
+                           Grid.Row="0"
+                           Text="{DynamicResource Str_Translate_HistoryEmpty}"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           FontSize="12"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Visibility="Collapsed" />
+
+                <Button x:Name="ClearHistoryBtn"
+                        Grid.Row="1"
+                        Content="{DynamicResource Str_Translate_ClearHistory}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        HorizontalAlignment="Right"
+                        Height="28"
+                        Padding="14,0"
+                        FontSize="11.5"
+                        Margin="0,8,0,0"
+                        Visibility="Collapsed"
+                        Click="ClearHistoryBtn_Click" />
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

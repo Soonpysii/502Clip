@@ -20,6 +20,7 @@ public partial class StandardPanelView : UserControl
     public event EventHandler? HideClicked;
     public event EventHandler? CaptureClipboardClicked;
     public event EventHandler? ScreenshotClicked;
+    public event EventHandler? TranslateClicked;
     public event EventHandler? PinnedWindowsBadgeClicked;
     public event EventHandler? NewSnippetClicked;
     public event EventHandler<(bool Focused, UIElement? Target)>? TextInputFocusChanged;
@@ -72,6 +73,7 @@ public partial class StandardPanelView : UserControl
     private void Hide_Click(object sender, RoutedEventArgs e) => HideClicked?.Invoke(this, EventArgs.Empty);
     private void Capture_Click(object sender, RoutedEventArgs e) => CaptureClipboardClicked?.Invoke(this, EventArgs.Empty);
     private void Screenshot_Click(object sender, RoutedEventArgs e) => ScreenshotClicked?.Invoke(this, EventArgs.Empty);
+    private void Translate_Click(object sender, RoutedEventArgs e) => TranslateClicked?.Invoke(this, EventArgs.Empty);
     private void PinnedWindowsBadge_Click(object sender, RoutedEventArgs e) => PinnedWindowsBadgeClicked?.Invoke(this, EventArgs.Empty);
     private void NewSnippet_Click(object sender, RoutedEventArgs e) => NewSnippetClicked?.Invoke(this, EventArgs.Empty);
     private void ResizeTop_DragDelta(object sender, DragDeltaEventArgs e) => ResizeDelta?.Invoke(this, (0, e.VerticalChange, 0, -e.VerticalChange));

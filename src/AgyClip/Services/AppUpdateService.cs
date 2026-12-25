@@ -321,7 +321,7 @@ $appDir = '{EscapePs(appDir)}'
 $stageDir = Join-Path '{EscapePs(updateDir)}' 'extracted'
 if (Test-Path $stageDir) {{ Remove-Item $stageDir -Recurse -Force }}
 Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force
-$preserve = @('502clip.db','502clip.db-wal','502clip.db-shm','settings.json','pets','screenshot_cache','temp_recordings')
+$preserve = @('502clip.db','502clip.db-wal','502clip.db-shm','settings.json','translation_history.json','pets','screenshot_cache','temp_recordings')
 Get-ChildItem -Path $stageDir | ForEach-Object {{
     if ($preserve -contains $_.Name.ToLowerInvariant()) {{ return }}
     Copy-Item -Path $_.FullName -Destination $appDir -Recurse -Force

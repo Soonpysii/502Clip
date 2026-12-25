@@ -29,6 +29,7 @@ public partial class SettingsWindow : Window
     private UpdateManifestInfo? _availableUpdate;
     private CancellationTokenSource? _updateCts;
     private CancellationTokenSource? _ocrInstallCts;
+    private CancellationTokenSource? _translateTestCts;
     private bool _isLoadingUi;
     private bool _saved;
 
@@ -86,6 +87,8 @@ public partial class SettingsWindow : Window
             CollapseDelayBox.Text = settings.CollapseDelayMs.ToString();
             OpacitySlider.Value = Net48Compat.Clamp(settings.WindowOpacity, 0.05, 1.0);
             OpacityValueText.Text = $"{(int)Math.Round(OpacitySlider.Value * 100)}%";
+            EnablePetSparkleCheckBox.IsChecked = settings.EnablePetSparkleEffect;
+            EnableEdgeGlowCheckBox.IsChecked = settings.EnableEdgeGlowEffect;
             OpacitySlider.ValueChanged += (_, _) =>
             {
                 OpacityValueText.Text = $"{(int)Math.Round(OpacitySlider.Value * 100)}%";
@@ -94,6 +97,23 @@ public partial class SettingsWindow : Window
             StartupCheckBox.IsChecked = StartupService.IsStartupEnabled();
             SelectComboByTag(HotkeyModComboBox, settings.ScreenshotHotkeyModifiers.ToString());
             SelectComboByTag(HotkeyKeyComboBox, settings.ScreenshotHotkeyVirtualKey.ToString());
+            if (settings.TranslateUseDoubleAlt)
+            {
+                SelectComboByTag(TranslateModComboBox, "DOUBLE_ALT");
+                TranslateKeyComboBox.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                SelectComboByTag(TranslateModComboBox, settings.TranslateHotkeyModifiers.ToString());
+                TranslateKeyComboBox.Visibility = Visibility.Visible;
+            }
+            SelectComboByTag(TranslateKeyComboBox, settings.TranslateHotkeyVirtualKey.ToString());
+
+            TranslationUseCustomApiCheckBox.IsChecked = settings.TranslationUseCustomApi;
+            TranslationApiBaseUrlBox.Text = string.IsNullOrWhiteSpace(settings.TranslationApiBaseUrl) ? "https://api.deepseek.com/v1" : settings.TranslationApiBaseUrl;
+            TranslationApiModelBox.Text = string.IsNullOrWhiteSpace(settings.TranslationApiModel) ? "deepseek-chat" : settings.TranslationApiModel;
+            TranslationApiKeyBox.Password = settings.TranslationApiKey ?? string.Empty;
+            TranslationCustomApiPanel.Visibility = settings.TranslationUseCustomApi ? Visibility.Visible : Visibility.Collapsed;
 
             _appMappings.Clear();
             foreach (var app in _library.GetAllApps())
@@ -221,6 +241,8 @@ public partial class SettingsWindow : Window
                 s.CollapseDelayMs = delay;
 
             s.WindowOpacity = Net48Compat.Clamp(OpacitySlider.Value, 0.05, 1.0);
+            s.EnablePetSparkleEffect = EnablePetSparkleCheckBox.IsChecked == true;
+            s.EnableEdgeGlowEffect = EnableEdgeGlowCheckBox.IsChecked == true;
             var petId = (GripPetComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
             if (!string.IsNullOrWhiteSpace(petId))
                 s.GripPetId = petId!;
@@ -230,6 +252,24 @@ public partial class SettingsWindow : Window
                 s.ScreenshotHotkeyModifiers = mods;
             if (uint.TryParse((HotkeyKeyComboBox.SelectedItem as ComboBoxItem)?.Tag as string, out uint vk))
                 s.ScreenshotHotkeyVirtualKey = vk;
+            var translateModTag = (TranslateModComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+            if (string.Equals(translateModTag, "DOUBLE_ALT", StringComparison.Ordinal))
+            {
+                s.TranslateUseDoubleAlt = true;
+            }
+            else
+            {
+                s.TranslateUseDoubleAlt = false;
+                if (uint.TryParse(translateModTag, out uint tMods))
+                    s.TranslateHotkeyModifiers = tMods;
+            }
+            if (uint.TryParse((TranslateKeyComboBox.SelectedItem as ComboBoxItem)?.Tag as string, out uint tVk))
+                s.TranslateHotkeyVirtualKey = tVk;
+
+            s.TranslationUseCustomApi = TranslationUseCustomApiCheckBox.IsChecked == true;
+            s.TranslationApiBaseUrl = string.IsNullOrWhiteSpace(TranslationApiBaseUrlBox.Text) ? null : TranslationApiBaseUrlBox.Text.Trim();
+            s.TranslationApiModel = string.IsNullOrWhiteSpace(TranslationApiModelBox.Text) ? null : TranslationApiModelBox.Text.Trim();
+            s.TranslationApiKey = string.IsNullOrWhiteSpace(TranslationApiKeyBox.Password) ? null : TranslationApiKeyBox.Password.Trim();
 
             if (int.TryParse(MaxPerAppBox.Text.Trim(), out int maxApp) && maxApp >= 10)
                 s.MaxHistoryPerApp = maxApp;
@@ -284,6 +324,9 @@ public partial class SettingsWindow : Window
         _ocrInstallCts?.Cancel();
         _ocrInstallCts?.Dispose();
         _ocrInstallCts = null;
+        _translateTestCts?.Cancel();
+        _translateTestCts?.Dispose();
+        _translateTestCts = null;
 
         if (!_saved)
         {
@@ -734,6 +777,63 @@ public partial class SettingsWindow : Window
     {
         OcrEngineManager.Uninstall(RapidOcrProcessService.Shutdown);
         RefreshOcrEngineUi(AppLocalization.T("Str_OcrEngineUninstalled"));
+    }
+
+    private void TranslateModComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (TranslateKeyComboBox is null) return;
+        var tag = (TranslateModComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        TranslateKeyComboBox.Visibility = string.Equals(tag, "DOUBLE_ALT", StringComparison.Ordinal)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    private void TranslationUseCustomApiCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (TranslationCustomApiPanel is null) return;
+        TranslationCustomApiPanel.Visibility = TranslationUseCustomApiCheckBox.IsChecked == true
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private async void TestTranslationApi_Click(object sender, RoutedEventArgs e)
+    {
+        _translateTestCts?.Cancel();
+        _translateTestCts?.Dispose();
+        _translateTestCts = new CancellationTokenSource();
+        var ct = _translateTestCts.Token;
+
+        TestTranslationApiBtn.IsEnabled = false;
+        TestTranslationApiStatusText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        TestTranslationApiStatusText.Text = AppLocalization.T("Str_Translate_TestingApi");
+
+        var cfg = new TranslationProviderConfig
+        {
+            UseCustomApi = true,
+            ApiBaseUrl = TranslationApiBaseUrlBox.Text?.Trim(),
+            ApiModel = TranslationApiModelBox.Text?.Trim(),
+            ApiKey = TranslationApiKeyBox.Password?.Trim()
+        };
+
+        try
+        {
+            using var svc = new TranslationService();
+            var (ok, msg, ms) = await svc.TestCustomApiAsync(cfg, ct);
+            if (!IsLoaded) return;
+
+            TestTranslationApiStatusText.SetResourceReference(TextBlock.ForegroundProperty, ok ? "SuccessBrush" : "DangerBrush");
+            TestTranslationApiStatusText.Text = ok
+                ? AppLocalization.F("Str_Translate_TestOkFmt", ms, msg)
+                : AppLocalization.F("Str_Translate_TestFailFmt", msg);
+        }
+        catch (OperationCanceledException)
+        {
+            // Window closed
+        }
+        finally
+        {
+            if (IsLoaded) TestTranslationApiBtn.IsEnabled = true;
+        }
     }
 
     public sealed class AppMappingRow

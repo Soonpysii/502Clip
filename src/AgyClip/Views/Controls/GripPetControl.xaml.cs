@@ -66,6 +66,20 @@ public static class GripPetActivityBus
     public static event Action<GripPetGlowKind>? MilestoneHoldKeepAlive;
     public static event Action? MilestoneHoldReleased;
     public static event Action<bool>? TransferGlowChanged;
+    public static event Action? EffectsPreferenceChanged;
+
+    private static volatile bool _isPetSparkleEnabled = true;
+    private static volatile bool _isEdgeGlowEnabled = true;
+
+    public static bool IsPetSparkleEnabled => _isPetSparkleEnabled;
+    public static bool IsEdgeGlowEnabled => _isEdgeGlowEnabled;
+
+    public static void ApplyEffectPreferences(bool sparkleEnabled, bool edgeGlowEnabled)
+    {
+        _isPetSparkleEnabled = sparkleEnabled;
+        _isEdgeGlowEnabled = edgeGlowEnabled;
+        EffectsPreferenceChanged?.Invoke();
+    }
 
     public static void SetTransferGlowActive(bool active) => TransferGlowChanged?.Invoke(active);
 
@@ -619,7 +633,7 @@ public partial class GripPetControl : UserControl
     /// </summary>
     private void SpawnSparkleBurst(bool warm, int count = 6, long minIntervalMs = 0, bool isMilestone = false)
     {
-        if (!IsVisible || PreviewState is not null || PetImage.Visibility != Visibility.Visible)
+        if (!GripPetActivityBus.IsPetSparkleEnabled || !IsVisible || PreviewState is not null || PetImage.Visibility != Visibility.Visible)
             return;
 
         long now = NowMs();

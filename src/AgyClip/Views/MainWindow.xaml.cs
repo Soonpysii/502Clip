@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private readonly ScreenshotController _screenshotController;
     private readonly WindowPinDropController _windowPinController;
     private readonly AirDropWindowController _airDropController;
+    private readonly TranslationController _translationController;
     private readonly KeepAwakeService _keepAwakeService = new();
     private readonly DispatcherTimer _toastTimer;
 
@@ -86,6 +87,8 @@ public partial class MainWindow : Window
 
         _hotkeys = new WindowHotkeyController();
         _hotkeys.ScreenshotRequested += (_, _) => Dispatcher.BeginInvoke(() => _ = StartScreenshotAsync());
+        _hotkeys.TranslateRequested += (_, isDoubleAlt) => Dispatcher.BeginInvoke(() => _ = _translationController.TriggerSelectionTranslateAsync(triggeredByDoubleAlt: isDoubleAlt));
+        _translationController = new TranslationController(_settingsStore, _foregroundTracker, _clipboardCoordinator, () => _hwnd, _library.DatabasePath, Dispatcher);
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _viewModel.HideToast(); };
@@ -106,7 +109,8 @@ public partial class MainWindow : Window
         _foregroundTracker.ActiveAppChanged += (_, app) => Dispatcher.BeginInvoke(() => _viewModel.SetActiveApp(app, forceSwitch: false));
         _clipboardCoordinator.ItemCaptured += (_, _) => Dispatcher.BeginInvoke(() => { _viewModel.RefreshApps(); _viewModel.RefreshItems(); });
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => Dispatcher.Invoke(() => _viewModel.IsAutoCaptureEnabled = enabled);
-        _settingsStore.SettingsChanged += (_, s) => Dispatcher.BeginInvoke(() => { _viewModel.SyncAutoPasteFromSettings(s.AutoPasteOnClick); _viewModel.SyncCompactAutoHideFromSettings(s.CompactStripAutoHideAsPet); if (IsLoaded && IsVisible) { _edgeDock.SyncPolling(); _edgeDock.SyncOpacity(); } });
+        _settingsStore.SettingsChanged += (_, s) => Dispatcher.BeginInvoke(() => { _viewModel.SyncAutoPasteFromSettings(s.AutoPasteOnClick); _viewModel.SyncCompactAutoHideFromSettings(s.CompactStripAutoHideAsPet); Controls.GripPetActivityBus.ApplyEffectPreferences(s.EnablePetSparkleEffect, s.EnableEdgeGlowEffect); if (IsLoaded && IsVisible) { _edgeDock.SyncPolling(); _edgeDock.SyncOpacity(); } });
+        Controls.GripPetActivityBus.ApplyEffectPreferences(Settings.EnablePetSparkleEffect, Settings.EnableEdgeGlowEffect);
         AppLocalization.LanguageChanged += (_, _) => Dispatcher.BeginInvoke(_viewModel.RefreshLocalization);
     }
 
@@ -123,6 +127,7 @@ public partial class MainWindow : Window
         StandardView.HideClicked += (_, _) => HideToTray();
         StandardView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
         StandardView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
+        StandardView.TranslateClicked += (_, _) => _ = _translationController.TriggerSelectionTranslateAsync(allowRestoreLastExternal: true);
         StandardView.NewSnippetClicked += (_, _) => OpenNewSnippetDialog();
         StandardView.TextInputFocusChanged += (_, args) => SetTextInputFocus(args.Focused, args.Target);
         StandardView.TypeFilterChanged += (_, filter) => _viewModel.TypeFilter = filter;
@@ -147,6 +152,7 @@ public partial class MainWindow : Window
         HorizontalView.PinnedWindowsBadgeClicked += (_, _) => _windowPinController.UnpinAll();
         HorizontalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
         HorizontalView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
+        HorizontalView.TranslateClicked += (_, _) => _ = _translationController.TriggerSelectionTranslateAsync(allowRestoreLastExternal: true);
         HorizontalView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);
         HorizontalView.HideClicked += (_, _) => HideToTray();
         HorizontalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
@@ -161,6 +167,7 @@ public partial class MainWindow : Window
         VerticalView.PinnedWindowsBadgeClicked += (_, _) => _windowPinController.UnpinAll();
         VerticalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
         VerticalView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
+        VerticalView.TranslateClicked += (_, _) => _ = _translationController.TriggerSelectionTranslateAsync(allowRestoreLastExternal: true);
         VerticalView.SwitchModeRequested += (_, mode) => SetDisplayMode(mode);
         VerticalView.HideClicked += (_, _) => HideToTray();
         VerticalView.ItemClicked += async (_, vm) => await CopyItemToClipboardAsync(vm, plainTextOnly: false);
@@ -216,6 +223,7 @@ public partial class MainWindow : Window
     }
 
     public Task StartScreenshotAsync() => _screenshotController.StartCaptureAsync();
+    public void OpenQuickTranslate() => _translationController.OpenEmptyAtCursor();
     public void UnpinAllExternalWindows() => _windowPinController.UnpinAll();
     public void SetKeepAwake(bool enabled) { bool on = _keepAwakeService.SetEnabled(enabled); _viewModel.IsKeepAwakeEnabled = on; ShowToast(AppLocalization.T(on ? "Str_ToastKeepAwakeOn" : "Str_ToastKeepAwakeOff")); KeepAwakeChanged?.Invoke(this, on); }
     public void ToggleKeepAwake() => SetKeepAwake(!_keepAwakeService.IsEnabled);
@@ -299,8 +307,9 @@ public partial class MainWindow : Window
 
     private void ShowGripPetMenu(UIElement placementTarget)
     {
-        var menu = ClipContextMenuBuilder.BuildGripPetMenu(_gripPetCatalog, _gripPetGrowth, Settings.GripPetId, Settings.AppIconPetId, _keepAwakeService.IsEnabled, _airDropController.IsEnabled, _airDropController.OnlinePeerCount,
+        var menu = ClipContextMenuBuilder.BuildGripPetMenu(_gripPetCatalog, _gripPetGrowth, Settings.GripPetId, Settings.AppIconPetId, _viewModel.IsAutoPasteEnabled, _keepAwakeService.IsEnabled, _airDropController.IsEnabled, _airDropController.OnlinePeerCount,
             onToggleAppIcon: petId => { if (_appIconCoordinator.TrySetAppIconPet(petId, out var msg) && !string.IsNullOrEmpty(msg)) ShowSoftToast(msg!); },
+            onToggleAutoPaste: () => _viewModel.IsAutoPasteEnabled = !_viewModel.IsAutoPasteEnabled,
             onToggleKeepAwake: ToggleKeepAwake,
             onOpenAirDrop: OpenAirDropTab, onToggleAirDrop: _airDropController.ToggleEnabled,
             onManagePets: OpenGripPetManagerDialog, onOpenSettings: OpenSettingsDialog, onOpenStateChanged: open => _isContextMenuOpen = open);
@@ -318,7 +327,8 @@ public partial class MainWindow : Window
             onEdit: OpenEditDialog,
             onDelete: _viewModel.DeleteItem,
             onOpenStateChanged: open => _isContextMenuOpen = open,
-            onAppendExtraItems: _airDropController.AppendClipItemAirDropMenu);
+            onAppendExtraItems: _airDropController.AppendClipItemAirDropMenu,
+            onTranslate: item => _translationController.TranslateText(item.Model.PlainText ?? item.PreviewText));
         menu.PlacementTarget = placementTarget; menu.IsOpen = true;
     }
 
@@ -423,7 +433,7 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (!_allowRealClose) { e.Cancel = true; HideToTray(); return; }
-        _toastTimer.Stop(); _airDropController.Dispose(); _petGrowthCoordinator.Dispose(); _viewModel.Dispose(); _edgeDock.Dispose(); _hotkeys.Dispose(); _windowPinController.Dispose(); _keepAwakeService.Dispose();
+        _toastTimer.Stop(); _translationController.Dispose(); _airDropController.Dispose(); _petGrowthCoordinator.Dispose(); _viewModel.Dispose(); _edgeDock.Dispose(); _hotkeys.Dispose(); _windowPinController.Dispose(); _keepAwakeService.Dispose();
         _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed); _layoutController.Dispose();
         _clipboardCoordinator.Stop(); _hwndSource?.RemoveHook(WndProc);
     }

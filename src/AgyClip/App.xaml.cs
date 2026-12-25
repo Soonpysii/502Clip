@@ -76,11 +76,13 @@ public partial class App : System.Windows.Application
             initialAutoPaste: _settingsStore.Current.AutoPasteOnClick,
             initialAirDropEnabled: _settingsStore.Current.AirDropEnabled,
             initialKeepAwake: false,
+            initialTranslateHotkey: WindowHotkeyController.FormatTranslateHotkey(_settingsStore.Current),
             getDatabasePath: () => _libraryService.DatabasePath,
             onShowOrExpand: () => Dispatcher.BeginInvoke(() => _mainWindow.ShowAndExpand()),
             onToggleShow: () => Dispatcher.BeginInvoke(() => _mainWindow.ToggleShowOrExpand()),
             onQuickSave: () => Dispatcher.BeginInvoke(() => _mainWindow.CaptureCurrentClipboardIntoActiveView()),
             onScreenshot: () => Dispatcher.BeginInvoke(async () => await _mainWindow.StartScreenshotAsync()),
+            onTranslate: () => Dispatcher.BeginInvoke(() => _mainWindow.OpenQuickTranslate()),
             onOpenAirDrop: () => Dispatcher.BeginInvoke(() => _mainWindow.OpenAirDropTab()),
             onToggleAirDrop: enabled => _airDropService.SetEnabled(enabled),
             onUnpinAllWindows: () => Dispatcher.BeginInvoke(() => _mainWindow.UnpinAllExternalWindows()),
@@ -96,7 +98,7 @@ public partial class App : System.Windows.Application
             onExit: () => Dispatcher.BeginInvoke(ExitApplication));
 
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => _trayController.SyncAutoCaptureChecked(enabled);
-        _settingsStore.SettingsChanged += (_, s) => { _trayController.SyncAutoPasteChecked(s.AutoPasteOnClick); _trayController.SyncAirDropEnabledChecked(s.AirDropEnabled); };
+        _settingsStore.SettingsChanged += (_, s) => { _trayController.SyncAutoPasteChecked(s.AutoPasteOnClick); _trayController.SyncAirDropEnabledChecked(s.AirDropEnabled); _trayController.SyncTranslateHotkey(WindowHotkeyController.FormatTranslateHotkey(s)); };
         _airDropService.EnabledChanged += (_, enabled) => Dispatcher.BeginInvoke(() => _trayController.SyncAirDropEnabledChecked(enabled));
         _mainWindow.KeepAwakeChanged += (_, enabled) => Dispatcher.BeginInvoke(() => _trayController.SyncKeepAwakeChecked(enabled));
         _appIconCoordinator.AttachTrayController(_trayController);

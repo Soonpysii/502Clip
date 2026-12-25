@@ -54,17 +54,20 @@
                           StrokeEndLineCap="Round" />
                 </Button>
 
-                <ToggleButton Width="21" Height="23"
-                              Padding="0"
-                              Margin="0,0,2,0"
-                              IsChecked="{Binding IsAutoPasteEnabled, Mode=TwoWay}"
-                              Style="{StaticResource CompactTogglePillStyle}"
-                              ToolTip="{DynamicResource Str_AutoPaste}">
-                    <Path Data="{StaticResource IconAutoPasteGeo}"
-                          Width="11" Height="11"
+                <Button Width="21" Height="23"
+                        Margin="0,0,2,0"
+                        Style="{StaticResource IconButtonStyle}"
+                        ToolTip="{DynamicResource Str_Translate_Title}"
+                        Click="Translate_Click">
+                    <Path Data="{StaticResource IconTranslateGeo}"
+                          Width="11.5" Height="11.5"
                           Stretch="Uniform"
-                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                </ToggleButton>
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.35"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round" />
+                </Button>
 
                 <ToggleButton Width="21" Height="23"
                               Padding="0"

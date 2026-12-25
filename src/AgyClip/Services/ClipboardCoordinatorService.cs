@@ -12,8 +12,31 @@ public sealed class ClipboardCoordinatorService
     private IntPtr _listenerHwnd;
     private bool _isListening;
     private volatile bool _isWritingSelf;
+    private int _suspendAutoCaptureCount;
     private uint _lastSelfWriteSeq;
     private long _lastSelfWriteTick;
+
+    private sealed class AutoCaptureSuspendScope(ClipboardCoordinatorService owner) : IDisposable
+    {
+        private int _disposed;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                Interlocked.Decrement(ref owner._suspendAutoCaptureCount);
+        }
+    }
+
+    public IDisposable SuspendAutoCapture()
+    {
+        Interlocked.Increment(ref _suspendAutoCaptureCount);
+        return new AutoCaptureSuspendScope(this);
+    }
+
+    public void MarkSelfWriteSequence()
+    {
+        _lastSelfWriteSeq = Win32Clipboard.GetClipboardSequenceNumber();
+        _lastSelfWriteTick = Net48Compat.TickCount64;
+    }
 
     public bool IsAutoCaptureEnabled
     {
@@ -61,6 +84,9 @@ public sealed class ClipboardCoordinatorService
 
     public void OnClipboardUpdateMessage()
     {
+        if (Volatile.Read(ref _suspendAutoCaptureCount) > 0)
+            return;
+
         var settings = _settingsStore.Current;
         if (!settings.AutoCaptureClipboard || _isWritingSelf)
             return;

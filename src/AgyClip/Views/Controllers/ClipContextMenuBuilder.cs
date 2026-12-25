@@ -31,18 +31,18 @@ public static class ClipContextMenuBuilder
 
         var autoItem = new MenuItem
         {
-            Header = viewModel.IsAutoFollowEnabled
-                ? AppLocalization.T("Str_MenuAutoFollowChecked")
-                : AppLocalization.T("Str_MenuAutoFollow")
+            Header = AppLocalization.T("Str_MenuAutoFollow"),
+            IsCheckable = true,
+            IsChecked = viewModel.IsAutoFollowEnabled
         };
         autoItem.Click += (_, _) => onEnableAutoFollow();
         menu.Items.Add(autoItem);
 
         var allViewItem = new MenuItem
         {
-            Header = viewModel.ScopeMode == ViewScopeMode.AllHistory
-                ? AppLocalization.T("Str_MenuAllChecked")
-                : AppLocalization.T("Str_AllRecords")
+            Header = AppLocalization.T("Str_AllRecords"),
+            IsCheckable = true,
+            IsChecked = viewModel.ScopeMode == ViewScopeMode.AllHistory
         };
         allViewItem.Click += (_, _) => onSelectScope(ViewScopeMode.AllHistory);
         menu.Items.Add(allViewItem);
@@ -74,7 +74,8 @@ public static class ClipContextMenuBuilder
         Action<ClipItemViewModel> onEdit,
         Action<ClipItemViewModel> onDelete,
         Action<bool> onOpenStateChanged,
-        Action<ContextMenu, ClipItemViewModel>? onAppendExtraItems = null)
+        Action<ContextMenu, ClipItemViewModel>? onAppendExtraItems = null,
+        Action<ClipItemViewModel>? onTranslate = null)
     {
         var menu = new ContextMenu();
         ContextMenuDismissHelper.AttachOutsideClickDismiss(menu);
@@ -91,6 +92,13 @@ public static class ClipContextMenuBuilder
             var copyPlain = new MenuItem { Header = AppLocalization.T("Str_MenuCopyPlain") };
             copyPlain.Click += (_, _) => onCopy(vm, true);
             menu.Items.Add(copyPlain);
+
+            if (onTranslate is not null)
+            {
+                var translateItem = new MenuItem { Header = AppLocalization.T("Str_MenuTranslate") };
+                translateItem.Click += (_, _) => onTranslate(vm);
+                menu.Items.Add(translateItem);
+            }
         }
 
         var updateFromClipboardItem = new MenuItem { Header = AppLocalization.T("Str_MenuUpdateFromClipboard") };
@@ -132,10 +140,12 @@ public static class ClipContextMenuBuilder
         IGripPetGrowthService growth,
         string activePetId,
         string? appIconPetId,
+        bool isAutoPasteEnabled,
         bool isKeepAwakeEnabled,
         bool isAirDropEnabled,
         int onlineAirDropPeers,
         Action<string?> onToggleAppIcon,
+        Action onToggleAutoPaste,
         Action onToggleKeepAwake,
         Action onOpenAirDrop,
         Action onToggleAirDrop,
@@ -163,13 +173,23 @@ public static class ClipContextMenuBuilder
 
             if (isCurrentAppIcon)
             {
-                var restoreIconItem = new MenuItem { Header = AppLocalization.T("Str_PetMenuAppIconActive") };
-                restoreIconItem.Click += (_, _) => onToggleAppIcon(null);
-                menu.Items.Add(restoreIconItem);
+                var appIconItem = new MenuItem
+                {
+                    Header = AppLocalization.T("Str_PetMenuUseAsAppIcon"),
+                    IsCheckable = true,
+                    IsChecked = true
+                };
+                appIconItem.Click += (_, _) => onToggleAppIcon(null);
+                menu.Items.Add(appIconItem);
             }
             else if (activeSnap.IsAppIconUnlocked)
             {
-                var setIconItem = new MenuItem { Header = AppLocalization.T("Str_PetMenuUseAsAppIcon") };
+                var setIconItem = new MenuItem
+                {
+                    Header = AppLocalization.T("Str_PetMenuUseAsAppIcon"),
+                    IsCheckable = true,
+                    IsChecked = false
+                };
                 setIconItem.Click += (_, _) => onToggleAppIcon(activePet.Id);
                 menu.Items.Add(setIconItem);
             }
@@ -177,7 +197,9 @@ public static class ClipContextMenuBuilder
             {
                 menu.Items.Add(new MenuItem
                 {
-                    Header = AppLocalization.F("Str_PetMenuAppIconLockedFmt", GripPetGrowthConstants.AppIconUnlockLevel),
+                    Header = AppLocalization.T("Str_PetMenuUseAsAppIcon"),
+                    InputGestureText = $"Lv.{GripPetGrowthConstants.AppIconUnlockLevel}",
+                    IsCheckable = true,
                     IsEnabled = false
                 });
             }
@@ -192,42 +214,72 @@ public static class ClipContextMenuBuilder
             });
             if (!string.IsNullOrWhiteSpace(appIconPetId))
             {
-                var restoreIconItem = new MenuItem { Header = AppLocalization.T("Str_PetMenuRestoreAppIcon") };
+                var restoreIconItem = new MenuItem
+                {
+                    Header = AppLocalization.T("Str_PetMenuRestoreAppIcon"),
+                    IsCheckable = true,
+                    IsChecked = false
+                };
                 restoreIconItem.Click += (_, _) => onToggleAppIcon(null);
                 menu.Items.Add(restoreIconItem);
             }
         }
 
         menu.Items.Add(new Separator());
+
+        var autoPasteItem = new MenuItem
+        {
+            Header = AppLocalization.T("Str_AutoPaste"),
+            IsCheckable = true,
+            IsChecked = isAutoPasteEnabled
+        };
+        autoPasteItem.Click += (_, _) => onToggleAutoPaste();
+        menu.Items.Add(autoPasteItem);
+
         var keepAwakeItem = new MenuItem
         {
-            Header = AppLocalization.T(isKeepAwakeEnabled ? "Str_PetMenuKeepAwakeActive" : "Str_PetMenuKeepAwake")
+            Header = AppLocalization.T("Str_PetMenuKeepAwake"),
+            IsCheckable = true,
+            IsChecked = isKeepAwakeEnabled
         };
         keepAwakeItem.Click += (_, _) => onToggleKeepAwake();
         menu.Items.Add(keepAwakeItem);
 
-        var openAirDropItem = new MenuItem
-        {
-            Header = onlineAirDropPeers > 0
-                ? AppLocalization.F("Str_AirDrop_MenuOpenOnlineFmt", onlineAirDropPeers)
-                : AppLocalization.T("Str_AirDrop_MenuOpen")
-        };
-        openAirDropItem.Click += (_, _) => onOpenAirDrop();
-        menu.Items.Add(openAirDropItem);
-
         var toggleAirDropItem = new MenuItem
         {
-            Header = AppLocalization.T(isAirDropEnabled ? "Str_AirDrop_MenuEnabledActive" : "Str_AirDrop_MenuDisabled")
+            Header = AppLocalization.T("Str_AirDrop_MenuDisabled"),
+            IsCheckable = true,
+            IsChecked = isAirDropEnabled
         };
         toggleAirDropItem.Click += (_, _) => onToggleAirDrop();
         menu.Items.Add(toggleAirDropItem);
 
+        var openAirDropItem = new MenuItem
+        {
+            Header = AppLocalization.T("Str_AirDrop_MenuOpen"),
+            InputGestureText = onlineAirDropPeers > 0
+                ? AppLocalization.F("Str_AirDrop_OnlineBadgeFmt", onlineAirDropPeers)
+                : string.Empty,
+            IsCheckable = true
+        };
+        openAirDropItem.Click += (_, _) => onOpenAirDrop();
+        menu.Items.Add(openAirDropItem);
+
         menu.Items.Add(new Separator());
-        var manage = new MenuItem { Header = AppLocalization.T("Str_PetMenuManage") };
+
+        var manage = new MenuItem
+        {
+            Header = AppLocalization.T("Str_PetMenuManage"),
+            IsCheckable = true
+        };
         manage.Click += (_, _) => onManagePets();
         menu.Items.Add(manage);
 
-        var settings = new MenuItem { Header = AppLocalization.T("Str_TraySettings") };
+        var settings = new MenuItem
+        {
+            Header = AppLocalization.T("Str_TraySettings"),
+            IsCheckable = true
+        };
         settings.Click += (_, _) => onOpenSettings();
         menu.Items.Add(settings);
 
@@ -238,10 +290,10 @@ public static class ClipContextMenuBuilder
     {
         var card = new Border
         {
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 8, 10, 8),
-            Margin = new Thickness(2, 2, 2, 4),
-            MinWidth = 178,
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(11, 9, 11, 9),
+            Margin = new Thickness(3, 3, 3, 5),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
             BorderThickness = new Thickness(1)
         };
         card.SetResourceReference(Border.BackgroundProperty, "BgStageBrush");
@@ -254,7 +306,7 @@ public static class ClipContextMenuBuilder
         {
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(6.5, 1.5, 6.5, 1.5),
-            Margin = new Thickness(10, 0, 0, 0),
+            Margin = new Thickness(12, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         lvBadge.SetResourceReference(Border.BackgroundProperty, "BrandOrangeBrush");
@@ -285,7 +337,7 @@ public static class ClipContextMenuBuilder
         {
             Height = 4,
             CornerRadius = new CornerRadius(2),
-            Margin = new Thickness(0, 7, 0, 4),
+            Margin = new Thickness(0, 8, 0, 5),
             ClipToBounds = true
         };
         track.SetResourceReference(Border.BackgroundProperty, "BgSecondaryBrush");
@@ -314,15 +366,6 @@ public static class ClipContextMenuBuilder
         };
         xpText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
         stack.Children.Add(xpText);
-
-        var hintText = new TextBlock
-        {
-            Text = AppLocalization.T("Str_PetMenuInteractionHint"),
-            FontSize = 10.5,
-            Margin = new Thickness(0, 5, 0, 0)
-        };
-        hintText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
-        stack.Children.Add(hintText);
 
         card.Child = stack;
         return card;

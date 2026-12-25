@@ -16,7 +16,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>502Clip</AssemblyName>
     <RootNamespace>AgyClip</RootNamespace>
-    <Version>2.3.8</Version>
+    <Version>2.4.0</Version>
     <Authors>SoonpySii</Authors>
     <Company>SoonpySii</Company>
     <Product>502Clip</Product>

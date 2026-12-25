@@ -11,13 +11,13 @@
 [![Release](https://img.shields.io/github/v/release/Soonpysii/502Clip?color=FF6B00&label=Release&style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework%204.8-Zero%20Runtime-10B981?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
-[![Portable](https://img.shields.io/badge/Portable-1.97%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
+[![Portable](https://img.shields.io/badge/Portable-2.00%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Website](https://img.shields.io/badge/Website-502clip.com-0EA5E9?style=flat-square)](https://502clip.com/en/)
 [![License](https://img.shields.io/badge/Open%20Source-100%25%20Free-22C55E?style=flat-square)](https://github.com/Soonpysii/502Clip)
 
 <br />
 
-<img src="docs/assets/hero-banner.png" alt="502Clip v2.3.8 — An intuitive, open-source clipboard manager, radiant and fluid." width="100%" />
+<img src="docs/assets/hero-banner.png" alt="502Clip v2.4.0 — An intuitive, open-source clipboard manager, radiant and fluid." width="100%" />
 
 </div>
 
@@ -29,7 +29,7 @@ Most clipboard tools are either bloated with cluttered popups or limited to plai
 
 | Highlight | What You Get |
 | :--- | :--- |
-| **Zero-Runtime Native** | Built on Windows' built-in `.NET Framework 4.8` — runs out of the box on Windows 10 / 11 (`1.97 MB` portable, `3.46 MB` installer) |
+| **Zero-Runtime Native** | Built on Windows' built-in `.NET Framework 4.8` — runs out of the box on Windows 10 / 11 (`2.00 MB` portable, `3.48 MB` installer) |
 | **Quiet Edge-Docked Default** | Fresh installs launch as a **right-edge dark frosted Pixel Cat capsule** that glides open on hover — switch freely between Panel, Horizontal, and Vertical strips with independent position memory |
 | **Local-First Privacy** | 100% offline with everything stored in a single local `502clip.db` (SQLite) file; LAN transfers never touch any cloud server; one-click backup & merge restore |
 | **Lightweight & Smooth** | Pure 2D high-refresh rendering with zero shader overhead; AirDrop activates on demand only when the tab is open, and pets auto-sleep after 10 min idle |
@@ -108,9 +108,11 @@ On the same Wi-Fi, any iPhone or Android phone scans the QR code with Camera or 
 
 ### 6. Pet Companion, Prevent Sleep & Built-In Updater
 
+- **ZH/EN Auto-Translation & `Alt × 2` 5-Layer Selection Pickup**: Auto-translates text containing Chinese to English and pure English to Chinese (optional OpenAI/DeepSeek API → Bing CN → Google → MyMemory 4-tier fallback + 50-entry persistent history). Direct UIA `Document` lookup + lossless clipboard fallback captures selections even when unfocused or `oncopy`-blocked; one-click Copy closes automatically.
 - **Synchronized Prevent Sleep Toggle**: Available from both the **pet right-click menu** and the **system tray menu** — activates a crisp **2px orange border** across all window modes and resets cleanly on restart (session-only).
+- **Refined Menus, Independent Effect Toggles & iOS Neutral Themes**: Click-to-Paste moved into the pet menu (aligned vector orange check column & `1.5px` orange border); separate toggles for Pet Sparkle and Edge Glow; pure charcoal Dark (`#191B1A`) and neutral iOS Light/Dark Frosted themes with matching Win11 dark title bar and rounded orange CheckBoxes.
 - **11 Built-In 32×32 Pixel Pets & Out-of-Bounds Sparkles**: Includes **Pixel Cat (default)**, **Merit Wooden Fish**, **Spark Mouse**, **Pixel Mario**, **Iron Hero**, **Princess Zelda**, and more with bursting 4-point sparkle effects. Level any pet to `Lv.5` to unlock it as your custom taskbar/window/tray icon, or import `.502pet` packages.
-- **4 Glass/Classic Themes & 5%–100% Opacity**: Dark/Light Frosted Liquid Glass and Classic themes keep pet-capsule translucency matched with full panels, plus a built-in update checker on the Settings → About tab backed by `502clip.com`.
+- **4 iOS Neutral / Glass Themes & 5%–100% Opacity**: Charcoal Dark, Classic Light, and pure neutral iOS Light/Dark Frosted Liquid Glass keep pet-capsule translucency matched with full panels, plus a built-in update checker on Settings → About backed by `502clip.com`.
 
 <div align="center">
   <img src="docs/assets/demo-companion-extras.png" alt="502Clip pet context menu Prevent Sleep and dark/light screenshot history" width="96%" />
@@ -134,10 +136,10 @@ On the same Wi-Fi, any iPhone or Android phone scans the QR code with Camera or 
 
 ## Download & Quick Start
 
-Grab the latest **v2.3.8** build from [**502clip.com**](https://502clip.com/en/) or [**GitHub Releases**](https://github.com/Soonpysii/502Clip/releases/latest):
+Grab the latest **v2.4.0** build from [**502clip.com**](https://502clip.com/en/) or [**GitHub Releases**](https://github.com/Soonpysii/502Clip/releases/latest):
 
-- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-2.3.8.exe` (`3.46 MB`)
-- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-2.3.8-win-x64.zip` (`1.97 MB`)
+- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-2.4.0.exe` (`3.48 MB`)
+- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-2.4.0-win-x64.zip` (`2.00 MB`)
 - **Offline High-Accuracy OCR Engine** (optional direct download): [`502Clip-OcrEngine-PPOCRv4-win-x64.zip`](https://502clip.com/downloads/502Clip-OcrEngine-PPOCRv4-win-x64.zip)
 
 ### Keyboard Shortcuts
@@ -148,6 +150,7 @@ Grab the latest **v2.3.8** build from [**502clip.com**](https://502clip.com/en/)
 | `Alt + S` | Save current system clipboard into the active app's list |
 | `Alt + A` | Launch precision screenshot capture (press again to stop active recording) |
 | `Alt + T` | Toggle always-on-top pin for the active foreground window |
+| `Alt × 2` | Instant ZH/EN auto-translation (5-layer lossless selection pickup, customizable) |
 | `C` *(during capture)* | Copy HEX color under the magnifier crosshair |
 
 ---

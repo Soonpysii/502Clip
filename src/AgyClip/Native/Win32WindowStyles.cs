@@ -129,6 +129,9 @@ public static class Win32WindowStyles
 
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_CAPTION_COLOR = 35;
+    private const int DARK_CAPTION_COLORREF = 0x001A1B19; // BGR for #191B1A
+    private const int DEFAULT_CAPTION_COLORREF = unchecked((int)0xFFFFFFFF);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -146,6 +149,9 @@ public static class Win32WindowStyles
             {
                 _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, ref useDark, sizeof(int));
             }
+
+            int captionColor = isDark ? DARK_CAPTION_COLORREF : DEFAULT_CAPTION_COLORREF;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref captionColor, sizeof(int));
         }
         catch
         {

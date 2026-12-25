@@ -18,6 +18,7 @@ public static class Win32WindowHook
     public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private const uint GA_ROOT = 2;
+    private const uint GA_ROOTOWNER = 3;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -74,6 +75,9 @@ public static class Win32WindowHook
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(Win32WindowStyles.POINT point);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -146,6 +150,16 @@ public static class Win32WindowHook
         var root = GetAncestor(hwnd, GA_ROOT);
         return root != IntPtr.Zero ? root : hwnd;
     }
+
+    public static IntPtr GetRootOwnerWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return IntPtr.Zero;
+        var rootOwner = GetAncestor(hwnd, GA_ROOTOWNER);
+        return rootOwner != IntPtr.Zero ? rootOwner : GetRootWindow(hwnd);
+    }
+
+    public static IntPtr GetWindowFromPoint(int x, int y) =>
+        WindowFromPoint(new Win32WindowStyles.POINT { X = x, Y = y });
 
     public static bool IsWindowFullScreenOrMaximized(IntPtr hwnd)
     {

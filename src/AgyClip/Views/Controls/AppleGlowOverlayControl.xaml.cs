@@ -142,7 +142,9 @@ public partial class AppleGlowOverlayControl : UserControl
             GripPetActivityBus.MilestoneHoldReleased += OnMilestoneReleased;
             GripPetActivityBus.TransferGlowChanged -= OnTransferGlowChanged;
             GripPetActivityBus.TransferGlowChanged += OnTransferGlowChanged;
-            if (_isTransferGlowActive && !_isPlayingMilestoneGlow)
+            GripPetActivityBus.EffectsPreferenceChanged -= OnEffectsPreferenceChanged;
+            GripPetActivityBus.EffectsPreferenceChanged += OnEffectsPreferenceChanged;
+            if (_isTransferGlowActive && !_isPlayingMilestoneGlow && GripPetActivityBus.IsEdgeGlowEnabled)
                 StartTransferGlow();
         };
         Unloaded += (_, _) =>
@@ -151,6 +153,7 @@ public partial class AppleGlowOverlayControl : UserControl
             GripPetActivityBus.MilestoneHoldKeepAlive -= OnMilestoneKeepAlive;
             GripPetActivityBus.MilestoneHoldReleased -= OnMilestoneReleased;
             GripPetActivityBus.TransferGlowChanged -= OnTransferGlowChanged;
+            GripPetActivityBus.EffectsPreferenceChanged -= OnEffectsPreferenceChanged;
             StopAndHide();
         };
     }
@@ -227,8 +230,35 @@ public partial class AppleGlowOverlayControl : UserControl
         FadeOutSustainedMilestoneGlow();
     }
 
+    private void OnEffectsPreferenceChanged()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(OnEffectsPreferenceChanged);
+            return;
+        }
+
+        if (!GripPetActivityBus.IsEdgeGlowEnabled)
+        {
+            StopAndHide();
+            return;
+        }
+
+        if (!GripPetActivityBus.IsPetSparkleEnabled)
+        {
+            _sparkleSpawnTimer.Stop();
+            PetFxCanvas.Children.Clear();
+        }
+
+        if (_isTransferGlowActive && !_isPlayingMilestoneGlow && PresentationSource.FromVisual(this) is not null)
+            StartTransferGlow();
+    }
+
     private void OnGlowTriggered(GripPetGlowKind kind)
     {
+        if (!GripPetActivityBus.IsEdgeGlowEnabled)
+            return;
+
         if (!Dispatcher.CheckAccess())
         {
             Dispatcher.BeginInvoke(() => OnGlowTriggered(kind));
@@ -345,7 +375,7 @@ public partial class AppleGlowOverlayControl : UserControl
         }
 
         _isTransferGlowActive = active;
-        if (active)
+        if (active && GripPetActivityBus.IsEdgeGlowEnabled)
         {
             if (!_isPlayingMilestoneGlow)
                 StartTransferGlow();
@@ -466,6 +496,7 @@ public partial class AppleGlowOverlayControl : UserControl
 
     private void SpawnSparkleWave(bool isWarm, int count, bool isInitialBurst)
     {
+        if (!GripPetActivityBus.IsPetSparkleEnabled) return;
         double w = ActualWidth;
         double h = ActualHeight;
         if (w <= 20 || h <= 20) return;

@@ -128,6 +128,44 @@ public static class Win32Clipboard
         return false;
     }
 
+    public static string? TryReadUnicodeText(IntPtr ownerHwnd)
+    {
+        if (!TryOpenClipboardWithRetry(ownerHwnd, maxAttempts: 5))
+            return null;
+
+        try
+        {
+            if (!IsClipboardFormatAvailable(ClipboardFormatIds.UnicodeText))
+                return null;
+
+            IntPtr hData = GetClipboardData(ClipboardFormatIds.UnicodeText);
+            if (hData == IntPtr.Zero)
+                return null;
+
+            IntPtr ptr = GlobalLock(hData);
+            if (ptr == IntPtr.Zero)
+                return null;
+
+            try
+            {
+                string? text = Marshal.PtrToStringUni(ptr);
+                return string.IsNullOrEmpty(text) ? null : text;
+            }
+            finally
+            {
+                GlobalUnlock(hData);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
+
     public static ClipboardCaptureResult? CaptureCurrentClipboard(IntPtr ownerHwnd, long maxTotalBytes)
     {
         if (!TryOpenClipboardWithRetry(ownerHwnd))

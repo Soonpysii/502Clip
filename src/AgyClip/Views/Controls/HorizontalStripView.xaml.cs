@@ -22,6 +22,7 @@ public partial class HorizontalStripView : UserControl
     public event EventHandler<UIElement>? AppSelectorClicked;
     public event EventHandler? CaptureClipboardClicked;
     public event EventHandler? ScreenshotClicked;
+    public event EventHandler? TranslateClicked;
     public event EventHandler? PinnedWindowsBadgeClicked;
     public event EventHandler<WindowDisplayMode>? SwitchModeRequested;
     public event EventHandler? HideClicked;
@@ -208,6 +209,7 @@ public partial class HorizontalStripView : UserControl
     private void AppSelector_Click(object sender, RoutedEventArgs e) => AppSelectorClicked?.Invoke(this, (UIElement)sender);
     private void Capture_Click(object sender, RoutedEventArgs e) => CaptureClipboardClicked?.Invoke(this, EventArgs.Empty);
     private void Screenshot_Click(object sender, RoutedEventArgs e) => ScreenshotClicked?.Invoke(this, EventArgs.Empty);
+    private void Translate_Click(object sender, RoutedEventArgs e) => TranslateClicked?.Invoke(this, EventArgs.Empty);
     private void PinnedWindowsBadge_Click(object sender, RoutedEventArgs e) => PinnedWindowsBadgeClicked?.Invoke(this, EventArgs.Empty);
     private void SwitchToVertical_Click(object sender, RoutedEventArgs e) => SwitchModeRequested?.Invoke(this, WindowDisplayMode.CompactVertical);
     private void SwitchToStandard_Click(object sender, RoutedEventArgs e) => SwitchModeRequested?.Invoke(this, WindowDisplayMode.Standard);

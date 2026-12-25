@@ -11,13 +11,13 @@
 [![Release](https://img.shields.io/github/v/release/Soonpysii/502Clip?color=FF6B00&label=Release&style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework%204.8-免装运行库-10B981?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
-[![Portable](https://img.shields.io/badge/Portable-1.97%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
+[![Portable](https://img.shields.io/badge/Portable-2.00%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Website](https://img.shields.io/badge/Website-502clip.com-0EA5E9?style=flat-square)](https://502clip.com)
 [![License](https://img.shields.io/badge/Open%20Source-100%25%20Free-22C55E?style=flat-square)](https://github.com/Soonpysii/502Clip)
 
 <br />
 
-<img src="docs/assets/hero-banner.png" alt="502Clip v2.3.8 — 符合直觉的开源剪贴板管理工具，流光溢彩。" width="100%" />
+<img src="docs/assets/hero-banner.png" alt="502Clip v2.4.0 — 符合直觉的开源剪贴板管理工具，流光溢彩。" width="100%" />
 
 </div>
 
@@ -29,7 +29,7 @@
 
 | 维度 | 502Clip 体验 |
 | :--- | :--- |
-| **开箱即用** | 基于系统自带 `.NET Framework 4.8`，Windows 10 / 11 无需额外安装运行库；便携版仅 `1.97 MB`，安装包 `3.46 MB` |
+| **开箱即用** | 基于系统自带 `.NET Framework 4.8`，Windows 10 / 11 无需额外安装运行库；便携版仅 `2.00 MB`，安装包 `3.48 MB` |
 | **默认贴边不打扰** | 全新安装默认以 **右侧贴边深色磨砂橘猫桌宠胶囊** 启动，悬停平滑展开，支持在完整面板、横条与竖条间自由切换并独立记忆位置 |
 | **隐私安全** | 100% 纯本地运行，所有记录保存在单文件 `502clip.db`（SQLite）中，局域网快传不经任何云端服务器，支持随时备份与合并恢复 |
 | **克制流畅** | 纯 2D 高刷渲染、零离屏着色器开销；隔空快传仅在切至页签时按需激活，桌宠闲置 10 分钟自动进入低功耗休眠 |
@@ -108,9 +108,11 @@
 
 ### 6. 桌宠陪伴、防休眠守护与内建更新
 
+- **中英文自动互译 & `Alt × 2` 五层划词拾取**：含中文自动中译英、纯英文自动英译中（支持自定义 OpenAI / DeepSeek API → Bing → Google → MyMemory 4 级回退与 50 条持久化历史）；通过 UIA `Document` 直读与无损剪贴板兜底实现高可靠选区拾取（网页禁用 `oncopy` 或菜单抢焦仍可读），点击「复制译文」自动关闭。
 - **双端同步「禁止电脑休眠」**：桌宠右键菜单与系统托盘右键菜单均内置 **「禁止电脑休眠」** 开关，开启后所有窗口形态边缘亮起 **2px 橙色指示线**；仅在当前运行会话生效，重启自动关闭不残留状态。
+- **精修菜单、特效独立开关 & iOS 中性配色**：点击直贴移入桌宠右键菜单（橙色矢量勾选列与 `1.5px` 橙边）；设置支持独立开关「桌宠星光特效」与「边缘流光特效」；重写炭黑深色（`#191B1A`）与纯净 iOS 浅/深磨砂主题，同步 Win11 深色标题栏与橙色圆角复选框。
 - **11 只 32×32 动画桌宠与越界星光**：包含 **像素橘猫（默认）**、**功德木鱼**、**电电鼠**、**马里奥**、**钢铁侠**、**塞尔达** 等，互动时支持越界 4 角星光散射动画；满 `Lv.5` 解锁设为任务栏/窗口/托盘图标，并支持导入自定义 `.502pet`。
-- **四大磨砂主题 & 5%–100% 透度**：内置深/浅磨砂液态玻璃与经典深/浅主题，桌宠胶囊底色与完整形态保持一致；偏好设置「关于」页内置来自 `502clip.com` 的一键检查更新。
+- **四大磨砂主题 & 5%–100% 透度**：内置炭黑深色、经典浅色及纯净 iOS 浅/深磨砂液态玻璃主题，桌宠胶囊底色与完整形态保持一致；偏好设置「关于」页内置来自 `502clip.com` 的一键检查更新。
 
 <div align="center">
   <img src="docs/assets/demo-companion-extras.png" alt="502Clip 桌宠右键禁止电脑休眠与深浅双主题截图收录重命名" width="96%" />
@@ -134,10 +136,10 @@
 
 ## 下载与快速上手
 
-前往 [**官网 502clip.com**](https://502clip.com) 或 [**Releases 页面**](https://github.com/Soonpysii/502Clip/releases/latest) 下载最新版本 **v2.3.8**：
+前往 [**官网 502clip.com**](https://502clip.com) 或 [**Releases 页面**](https://github.com/Soonpysii/502Clip/releases/latest) 下载最新版本 **v2.4.0**：
 
-- **标准安装包**（推荐，自动创建快捷方式并支持开机自启）：`502Clip-Setup-2.3.8.exe`（`3.46 MB`）
-- **绿色便携版**（解压即用，数据与配置全部存在同目录）：`502Clip-Portable-2.3.8-win-x64.zip`（`1.97 MB`）
+- **标准安装包**（推荐，自动创建快捷方式并支持开机自启）：`502Clip-Setup-2.4.0.exe`（`3.48 MB`）
+- **绿色便携版**（解压即用，数据与配置全部存在同目录）：`502Clip-Portable-2.4.0-win-x64.zip`（`2.00 MB`）
 - **离线高精度 OCR 引擎包**（可选，国内高速直链）：[`502Clip-OcrEngine-PPOCRv4-win-x64.zip`](https://502clip.com/downloads/502Clip-OcrEngine-PPOCRv4-win-x64.zip)
 
 ### 常用快捷键
@@ -148,6 +150,7 @@
 | `Alt + S` | 将当前系统剪贴板一键存入当前软件列表 |
 | `Alt + A` | 启动精准截屏（自动隐藏浮窗并在完成后恢复；录屏中可再次按下结束录制） |
 | `Alt + T` | 置顶 / 取消置顶当前前台窗口 |
+| `Alt × 2` | 划词自动中英文互译（5 层无损选区拾取，可自定义快捷键） |
 | `C`（截屏时） | 复制放大镜准星下像素的 HEX 色值 |
 
 ---

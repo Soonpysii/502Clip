@@ -19,6 +19,7 @@ public sealed class TrayIconController : IDisposable
     private readonly Forms.ToolStripMenuItem _toggleItem;
     private readonly Forms.ToolStripMenuItem _saveNowItem;
     private readonly Forms.ToolStripMenuItem _shotItem;
+    private readonly Forms.ToolStripMenuItem _translateItem;
     private readonly Forms.ToolStripMenuItem _airDropOpenItem;
     private readonly Forms.ToolStripMenuItem _airDropToggleItem;
     private readonly Forms.ToolStripMenuItem _unpinAllItem;
@@ -38,11 +39,13 @@ public sealed class TrayIconController : IDisposable
         bool initialAutoPaste,
         bool initialAirDropEnabled,
         bool initialKeepAwake,
+        string initialTranslateHotkey,
         Func<string> getDatabasePath,
         Action onShowOrExpand,
         Action onToggleShow,
         Action onQuickSave,
         Action onScreenshot,
+        Action onTranslate,
         Action onOpenAirDrop,
         Action<bool> onToggleAirDrop,
         Action onUnpinAllWindows,
@@ -67,6 +70,10 @@ public sealed class TrayIconController : IDisposable
         _shotItem = new Forms.ToolStripMenuItem { ShortcutKeyDisplayString = "Alt+A" };
         _shotItem.Click += (_, _) => onScreenshot();
         menu.Items.Add(_shotItem);
+
+        _translateItem = new Forms.ToolStripMenuItem { ShortcutKeyDisplayString = initialTranslateHotkey };
+        _translateItem.Click += (_, _) => onTranslate();
+        menu.Items.Add(_translateItem);
 
         _airDropOpenItem = new Forms.ToolStripMenuItem();
         _airDropOpenItem.Click += (_, _) => onOpenAirDrop();
@@ -156,6 +163,7 @@ public sealed class TrayIconController : IDisposable
         _toggleItem.Text = AppLocalization.T("Str_TrayShowHide");
         _saveNowItem.Text = AppLocalization.T("Str_TraySaveClip");
         _shotItem.Text = AppLocalization.T("Str_TrayScreenshot");
+        _translateItem.Text = AppLocalization.T("Str_TrayTranslate");
         _airDropOpenItem.Text = AppLocalization.T("Str_AirDrop_MenuOpen");
         _airDropToggleItem.Text = AppLocalization.T("Str_AirDrop_MenuDisabled");
         _unpinAllItem.Text = AppLocalization.T("Str_TrayUnpinAll");
@@ -175,6 +183,7 @@ public sealed class TrayIconController : IDisposable
     public void SyncAutoPasteChecked(bool enabled) => _autoPasteItem.Checked = enabled;
     public void SyncAirDropEnabledChecked(bool enabled) => _airDropToggleItem.Checked = enabled;
     public void SyncKeepAwakeChecked(bool enabled) => _keepAwakeItem.Checked = enabled;
+    public void SyncTranslateHotkey(string hotkeyText) => _translateItem.ShortcutKeyDisplayString = hotkeyText;
 
     public void SetCustomIcon(Icon? customIcon, string? tooltipSuffix = null)
     {

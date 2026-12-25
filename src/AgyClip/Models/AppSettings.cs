@@ -34,6 +34,8 @@ public sealed class AppSettings
     public double? CompactVerticalTop { get; set; }
     public bool AutoCaptureClipboard { get; set; }
     public bool AutoPasteOnClick { get; set; }
+    public bool EnablePetSparkleEffect { get; set; } = true;
+    public bool EnableEdgeGlowEffect { get; set; } = true;
     public bool AutoFollowForegroundApp { get; set; } = true;
     public bool ShowTopmostBorder { get; set; } = true;
     public bool UnpinWindowsOnExit { get; set; } = true;
@@ -53,6 +55,13 @@ public sealed class AppSettings
     public uint ScreenshotHotkeyVirtualKey { get; set; } = 0x41;  // 'A'
     public uint PinWindowHotkeyModifiers { get; set; } = 0x0001; // MOD_ALT
     public uint PinWindowHotkeyVirtualKey { get; set; } = 0x54;  // 'T'
+    public bool TranslateUseDoubleAlt { get; set; } = true;
+    public uint TranslateHotkeyModifiers { get; set; } = 0x0001; // MOD_ALT
+    public uint TranslateHotkeyVirtualKey { get; set; } = 0x44;  // 'D'
+    public bool TranslationUseCustomApi { get; set; }
+    public string? TranslationApiBaseUrl { get; set; } = "https://api.deepseek.com/v1";
+    public string? TranslationApiKey { get; set; }
+    public string? TranslationApiModel { get; set; } = "deepseek-chat";
     public List<string> IgnoredProcesses { get; set; } = new()
     {
         "explorer.exe",

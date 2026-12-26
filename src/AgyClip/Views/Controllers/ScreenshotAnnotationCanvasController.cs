@@ -42,6 +42,7 @@ public sealed class ScreenshotAnnotationCanvasController
     private UIElement? _previewElement;
     private TextBox? _activeTextBox;
     private AnnotationPoint _activeTextPos;
+    private double _activeTextWrapWidth;
 
     private double _selectionX;
     private double _selectionY;
@@ -351,17 +352,28 @@ public sealed class ScreenshotAnnotationCanvasController
         var tb = _activeTextBox;
         _activeTextBox = null;
         string text = tb.Text.Trim();
+        double actualHeight = tb.ActualHeight;
         _canvas.Children.Remove(tb);
 
         if (string.IsNullOrWhiteSpace(text))
             return;
 
+        var startPos = _activeTextPos;
+        if (_canvas.Height > 8 && actualHeight > 0 && startPos.Y + actualHeight > _canvas.Height - 2)
+        {
+            startPos = new AnnotationPoint(startPos.X, Math.Max(2.0, _canvas.Height - actualHeight - 2.0));
+        }
+
+        double wrapW = _activeTextWrapWidth > 24.0
+            ? _activeTextWrapWidth
+            : Math.Max(24.0, _canvas.Width - startPos.X - 4.0);
+
         var ann = new ScreenshotAnnotation(
             AnnotationTool.Text,
             ActiveArgbColor,
             ActiveStrokeWidth,
-            _activeTextPos,
-            _activeTextPos,
+            startPos,
+            new AnnotationPoint(startPos.X + wrapW, startPos.Y),
             Text: text);
 
         var label = BuildTextVisual(ann);
@@ -481,9 +493,31 @@ public sealed class ScreenshotAnnotationCanvasController
         }
     }
 
-    private static UIElement BuildTextVisual(ScreenshotAnnotation ann)
+    public static (double X, double Y, double WrapWidth) ComputeTextBoxLayout(
+        double clickX,
+        double clickY,
+        double canvasWidth,
+        double canvasHeight,
+        double fontDip)
+    {
+        double minBoxW = Math.Min(120.0, Math.Max(24.0, canvasWidth - 8.0));
+        double clampedX = Net48Compat.Clamp(clickX, 4.0, Math.Max(4.0, canvasWidth - minBoxW));
+        double wrapWidth = Math.Max(24.0, canvasWidth - clampedX - 4.0);
+        double clampedY = Net48Compat.Clamp(clickY - fontDip * 0.5, 2.0, Math.Max(2.0, canvasHeight - fontDip - 10.0));
+        return (clampedX, clampedY, wrapWidth);
+    }
+
+    private UIElement BuildTextVisual(ScreenshotAnnotation ann)
     {
         double fontDip = Math.Max(14.0, 12.0 + ann.StrokeWidth * 2.5);
+        double rawWrapW = ann.End.X > ann.Start.X + 4.0
+            ? (ann.End.X - ann.Start.X)
+            : Math.Max(24.0, _canvas.Width - ann.Start.X - 4.0);
+        double maxCanvasW = _canvas.Width > 8.0
+            ? Math.Max(24.0, _canvas.Width - ann.Start.X - 2.0)
+            : rawWrapW;
+        double wrapW = Math.Min(rawWrapW, maxCanvasW);
+
         var label = new TextBlock
         {
             Text = ann.Text,
@@ -491,6 +525,8 @@ public sealed class ScreenshotAnnotationCanvasController
             FontSize = fontDip,
             FontWeight = FontWeights.Bold,
             Foreground = CreateBrush(ann.ArgbColor),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = wrapW,
             IsHitTestVisible = false
         };
         Canvas.SetLeft(label, ann.Start.X);
@@ -535,9 +571,9 @@ public sealed class ScreenshotAnnotationCanvasController
     private void BeginInlineTextInput(double localX, double localY)
     {
         double fontDip = Math.Max(14.0, 12.0 + ActiveStrokeWidth * 2.5);
-        double clampedX = Net48Compat.Clamp(localX, 2, Math.Max(2, _canvas.Width - 110));
-        double clampedY = Net48Compat.Clamp(localY - fontDip * 0.5, 2, Math.Max(2, _canvas.Height - fontDip - 10));
+        var (clampedX, clampedY, wrapWidth) = ComputeTextBoxLayout(localX, localY, _canvas.Width, _canvas.Height, fontDip);
         _activeTextPos = new AnnotationPoint(clampedX, clampedY);
+        _activeTextWrapWidth = wrapWidth;
 
         var tb = new TextBox
         {
@@ -550,12 +586,24 @@ public sealed class ScreenshotAnnotationCanvasController
             BorderBrush = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(4, 1, 4, 1),
-            MinWidth = 96,
-            MaxWidth = Math.Max(120, _canvas.Width - clampedX - 4),
+            MinWidth = Math.Min(96.0, wrapWidth),
+            MaxWidth = wrapWidth,
+            TextWrapping = TextWrapping.Wrap,
             AcceptsReturn = false,
             ToolTip = AppLocalization.T("Str_ShotTextHint")
         };
 
+        tb.SizeChanged += (_, _) =>
+        {
+            if (_activeTextBox != tb || _canvas.Height <= 8 || tb.ActualHeight <= 0)
+                return;
+            if (_activeTextPos.Y + tb.ActualHeight > _canvas.Height - 2)
+            {
+                double newY = Math.Max(2.0, _canvas.Height - tb.ActualHeight - 2.0);
+                _activeTextPos = new AnnotationPoint(_activeTextPos.X, newY);
+                Canvas.SetTop(tb, newY);
+            }
+        };
         tb.PreviewKeyDown += OnInlineTextKeyDown;
         tb.LostKeyboardFocus += (_, _) => CommitPendingText();
 
@@ -568,7 +616,17 @@ public sealed class ScreenshotAnnotationCanvasController
 
     private void OnInlineTextKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
+        if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
+        {
+            if (sender is TextBox tb)
+            {
+                int caret = tb.CaretIndex;
+                tb.Text = tb.Text.Insert(caret, Environment.NewLine);
+                tb.CaretIndex = caret + Environment.NewLine.Length;
+            }
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter)
         {
             CommitPendingText();
             e.Handled = true;

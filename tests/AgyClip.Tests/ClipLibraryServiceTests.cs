@@ -2,6 +2,7 @@ using System.IO;
 using AgyClip.Models;
 using AgyClip.Services;
 using AgyClip.Storage;
+using AgyClip.ViewModels;
 using Xunit;
 
 namespace AgyClip.Tests;
@@ -65,6 +66,35 @@ public sealed class ClipLibraryServiceTests : IDisposable
         Assert.Equal("ide", _settingsStore.Current.ResolveProfileKey("code.exe"));
         Assert.Equal("ide", _settingsStore.Current.ResolveProfileKey("cursor.exe"));
         Assert.Equal(2, _library.QueryItems(ViewScopeMode.CurrentApp, "ide").Count);
+    }
+
+    [Fact]
+    public void SetActiveApp_ForceSwitch_ReloadsItemsEvenWhenSameAppKey()
+    {
+        var app = new AppProfile
+        {
+            AppKey = "inoproshop.exe",
+            DisplayName = "Inovance PLC Engineering Platform",
+            ProfileKey = "inoproshop.exe"
+        };
+        _library.UpsertApp(app);
+
+        using var vm = new MainViewModel(_library, _settingsStore);
+        // First activation sets active keys when DB has no items yet
+        vm.SetActiveApp(app, forceSwitch: false);
+        Assert.Empty(vm.Items);
+
+        // Insert item directly into library without firing ViewModel refresh
+        _library.CreateManualSnippet("A04", "A04", null, "inoproshop.exe", "inoproshop.exe", PinScope.None);
+
+        // Calling with forceSwitch: false keeps stale empty collection because app didn't change
+        vm.SetActiveApp(app, forceSwitch: false);
+        Assert.Empty(vm.Items);
+
+        // Calling with forceSwitch: true must always reload Items even when app keys match
+        vm.SetActiveApp(app, forceSwitch: true);
+        Assert.Single(vm.Items);
+        Assert.Equal("A04", vm.Items[0].Title);
     }
 
     public void Dispose()

@@ -48,7 +48,7 @@ public static class ScreenshotAnnotationRenderer
                     continue;
                 }
 
-                DrawVectorAnnotation(g, ann, sx, sy, avgScale);
+                DrawVectorAnnotation(g, ann, width, height, sx, sy, avgScale);
             }
         }
         finally
@@ -60,6 +60,8 @@ public static class ScreenshotAnnotationRenderer
     private static void DrawVectorAnnotation(
         Graphics g,
         ScreenshotAnnotation ann,
+        int width,
+        int height,
         double sx,
         double sy,
         double avgScale)
@@ -130,11 +132,20 @@ public static class ScreenshotAnnotationRenderer
             {
                 if (string.IsNullOrWhiteSpace(ann.Text)) return;
                 float fontPx = (float)Math.Max(14.0, (12.0 + ann.StrokeWidth * 2.5) * avgScale);
+                float maxAvailW = Math.Max(16f, width - x1 - 4f);
+                float wrapWidthPx = ann.End.X > ann.Start.X + 4.0
+                    ? Math.Min((float)((ann.End.X - ann.Start.X) * sx), maxAvailW)
+                    : maxAvailW;
                 using var font = new Font("Microsoft YaHei UI", fontPx, FontStyle.Bold, GraphicsUnit.Pixel);
                 using var shadowBrush = new SolidBrush(Color.FromArgb(135, 0, 0, 0));
                 using var textBrush = new SolidBrush(color);
-                g.DrawString(ann.Text, font, shadowBrush, x1 + 1.2f, y1 + 1.2f);
-                g.DrawString(ann.Text, font, textBrush, x1, y1);
+                using var sf = new StringFormat { Trimming = StringTrimming.None };
+                var measured = g.MeasureString(ann.Text, font, new SizeF(wrapWidthPx, Math.Max(fontPx, height)), sf);
+                if (measured.Height < height - 4f && y1 + measured.Height > height - 2f)
+                    y1 = Math.Max(2f, height - measured.Height - 2f);
+                float boxH = Math.Max(fontPx * 2f, height - y1);
+                g.DrawString(ann.Text, font, shadowBrush, new RectangleF(x1 + 1.2f, y1 + 1.2f, wrapWidthPx, boxH), sf);
+                g.DrawString(ann.Text, font, textBrush, new RectangleF(x1, y1, wrapWidthPx, boxH), sf);
                 break;
             }
 

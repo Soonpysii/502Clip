@@ -1,7 +1,10 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
 using AgyClip.Infrastructure;
 using AgyClip.Models;
+using AgyClip.Native;
 using AgyClip.Services;
 using AgyClip.Views.Controllers;
 
@@ -49,15 +52,34 @@ public partial class SnippetEditorWindow : Window
             SelectScope(editingItem.PinScope);
         }
 
-        Loaded += (_, _) =>
+        PreviewKeyDown += OnPreviewKeyDown;
+        Loaded += (_, _) => FocusTitleInput();
+        ContentRendered += (_, _) => FocusTitleInput();
+    }
+
+    private void FocusTitleInput()
+    {
+        Activate();
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+            Win32WindowStyles.ForceForegroundWindow(hwnd);
+        TitleTextBox.Focus();
+        Keyboard.Focus(TitleTextBox);
+        TitleTextBox.SelectAll();
+    }
+
+    private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
         {
-            if (editingItem is null)
-                TitleTextBox.Focus();
-            else if (_isContentEditable)
-                ContentTextBox.Focus();
-            else
-                TitleTextBox.Focus();
-        };
+            CancelButton_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && (TitleTextBox.IsKeyboardFocusWithin || NoteTextBox.IsKeyboardFocusWithin))
+        {
+            SaveButton_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
     }
 
     private void SelectScope(PinScope scope)

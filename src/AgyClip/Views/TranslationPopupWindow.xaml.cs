@@ -86,8 +86,15 @@ public partial class TranslationPopupWindow : Window
         // Keep existing popup position intact when already open and re-triggered
         if (!wasVisible)
         {
+            var dpiBefore = VisualTreeHelper.GetDpi(this);
             PositionNearPoint(cursorPxX, cursorPxY);
             Show();
+            var dpiAfter = VisualTreeHelper.GetDpi(this);
+            if (Math.Abs(dpiAfter.DpiScaleX - dpiBefore.DpiScaleX) > 0.01 ||
+                Math.Abs(dpiAfter.DpiScaleY - dpiBefore.DpiScaleY) > 0.01)
+            {
+                PositionNearPoint(cursorPxX, cursorPxY);
+            }
         }
         Topmost = true;
         if (!wasVisible || !hasInitial)

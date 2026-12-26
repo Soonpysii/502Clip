@@ -654,7 +654,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         ActiveAppDisplayName = label;
         ActiveAppIcon = ImageHelper.FromPngBytes(app.IconPng, decodePixelWidth: 32);
 
-        if (changed)
+        if (changed || forceSwitch)
         {
             if (!KnownApps.Any(a => string.Equals(a.AppKey, app.AppKey, StringComparison.OrdinalIgnoreCase)))
                 RefreshApps();

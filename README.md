@@ -11,13 +11,13 @@
 [![Release](https://img.shields.io/github/v/release/Soonpysii/502Clip?color=FF6B00&label=Release&style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework%204.8-免装运行库-10B981?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
-[![Portable](https://img.shields.io/badge/Portable-2.00%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
+[![Portable](https://img.shields.io/badge/Portable-2.01%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Website](https://img.shields.io/badge/Website-502clip.com-0EA5E9?style=flat-square)](https://502clip.com)
 [![License](https://img.shields.io/badge/Open%20Source-100%25%20Free-22C55E?style=flat-square)](https://github.com/Soonpysii/502Clip)
 
 <br />
 
-<img src="docs/assets/hero-banner.png" alt="502Clip v2.4.0 — 符合直觉的开源剪贴板管理工具，流光溢彩。" width="100%" />
+<img src="docs/assets/hero-banner.png" alt="502Clip v2.4.1 — 符合直觉的开源剪贴板管理工具，流光溢彩。" width="100%" />
 
 </div>
 
@@ -29,7 +29,7 @@
 
 | 维度 | 502Clip 体验 |
 | :--- | :--- |
-| **开箱即用** | 基于系统自带 `.NET Framework 4.8`，Windows 10 / 11 无需额外安装运行库；便携版仅 `2.00 MB`，安装包 `3.48 MB` |
+| **开箱即用** | 基于系统自带 `.NET Framework 4.8`，Windows 10 / 11 无需额外安装运行库；便携版仅 `2.01 MB`，安装包 `3.49 MB` |
 | **默认贴边不打扰** | 全新安装默认以 **右侧贴边深色磨砂橘猫桌宠胶囊** 启动，悬停平滑展开，支持在完整面板、横条与竖条间自由切换并独立记忆位置 |
 | **隐私安全** | 100% 纯本地运行，所有记录保存在单文件 `502clip.db`（SQLite）中，局域网快传不经任何云端服务器，支持随时备份与合并恢复 |
 | **克制流畅** | 纯 2D 高刷渲染、零离屏着色器开销；隔空快传仅在切至页签时按需激活，桌宠闲置 10 分钟自动进入低功耗休眠 |
@@ -136,10 +136,10 @@
 
 ## 下载与快速上手
 
-前往 [**官网 502clip.com**](https://502clip.com) 或 [**Releases 页面**](https://github.com/Soonpysii/502Clip/releases/latest) 下载最新版本 **v2.4.0**：
+前往 [**官网 502clip.com**](https://502clip.com) 或 [**Releases 页面**](https://github.com/Soonpysii/502Clip/releases/latest) 下载最新版本 **v2.4.1**：
 
-- **标准安装包**（推荐，自动创建快捷方式并支持开机自启）：`502Clip-Setup-2.4.0.exe`（`3.48 MB`）
-- **绿色便携版**（解压即用，数据与配置全部存在同目录）：`502Clip-Portable-2.4.0-win-x64.zip`（`2.00 MB`）
+- **标准安装包**（推荐，自动创建快捷方式并支持开机自启）：`502Clip-Setup-2.4.1.exe`（`3.49 MB`）
+- **绿色便携版**（解压即用，数据与配置全部存在同目录）：`502Clip-Portable-2.4.1-win-x64.zip`（`2.01 MB`）
 - **离线高精度 OCR 引擎包**（可选，国内高速直链）：[`502Clip-OcrEngine-PPOCRv4-win-x64.zip`](https://502clip.com/downloads/502Clip-OcrEngine-PPOCRv4-win-x64.zip)
 
 ### 常用快捷键

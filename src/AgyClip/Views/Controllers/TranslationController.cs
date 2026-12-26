@@ -59,9 +59,13 @@ public sealed class TranslationController : IDisposable
             bool isInsidePopup = popupHwnd != IntPtr.Zero && fgHwnd == popupHwnd;
 
             string? selectedText = null;
-            if (!isInsidePopup || allowRestoreLastExternal)
+            bool skipCapture = fgHwnd == IntPtr.Zero ||
+                               (!isOwnWindow && Win32WindowHook.IsIgnoredSystemShellWindow(fgHwnd)) ||
+                               (isInsidePopup && !allowRestoreLastExternal);
+
+            if (!skipCapture)
             {
-                var candidateHwnds = new List<IntPtr>(6);
+                var candidateHwnds = new List<IntPtr>(2);
                 void AddCandidate(IntPtr hwnd)
                 {
                     if (!IsValidExternalWindow(hwnd) || candidateHwnds.Contains(hwnd))
@@ -69,26 +73,23 @@ public sealed class TranslationController : IDisposable
                     candidateHwnds.Add(hwnd);
                 }
 
-                if (!isOwnWindow)
+                IntPtr clipboardTargetHwnd = IntPtr.Zero;
+                if (!isOwnWindow && IsValidExternalWindow(fgHwnd))
                 {
                     AddCandidate(Win32WindowHook.GetRootOwnerWindow(fgHwnd));
                     AddCandidate(fgHwnd);
-                }
-
-                IntPtr pointHwnd = Win32WindowHook.GetWindowFromPoint(cursorPt.X, cursorPt.Y);
-                AddCandidate(Win32WindowHook.GetRootOwnerWindow(pointHwnd));
-
-                IntPtr lastExt = _foregroundTracker.LastForegroundHwnd;
-                AddCandidate(Win32WindowHook.GetRootOwnerWindow(lastExt));
-                AddCandidate(lastExt);
-
-                IntPtr clipboardTargetHwnd = IntPtr.Zero;
-                if (!isOwnWindow && IsValidExternalWindow(fgHwnd))
                     clipboardTargetHwnd = fgHwnd;
-                else if ((allowRestoreLastExternal || !isInsidePopup) && IsValidExternalWindow(lastExt))
-                    clipboardTargetHwnd = lastExt;
-                else if (candidateHwnds.Count > 0)
-                    clipboardTargetHwnd = candidateHwnds[0];
+                }
+                else
+                {
+                    IntPtr lastExt = _foregroundTracker.LastForegroundHwnd;
+                    if (IsValidExternalWindow(lastExt))
+                    {
+                        AddCandidate(Win32WindowHook.GetRootOwnerWindow(lastExt));
+                        AddCandidate(lastExt);
+                        clipboardTargetHwnd = lastExt;
+                    }
+                }
 
                 if (candidateHwnds.Count > 0 || clipboardTargetHwnd != IntPtr.Zero)
                 {

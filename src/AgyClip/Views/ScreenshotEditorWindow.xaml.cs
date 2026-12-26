@@ -49,6 +49,7 @@ public partial class ScreenshotEditorWindow : Window
     private const double MaxZoom = 4.00;
     private double _zoomScale = 1.0;
     private double _fitScale = 1.0;
+    private bool _isAutoFitMode = true;
     private bool _isPanning;
     private bool _isSpaceHeld;
     private bool _isRenaming;
@@ -149,6 +150,8 @@ public partial class ScreenshotEditorWindow : Window
         PreviewKeyDown += OnPreviewKeyDown;
         PreviewKeyUp += OnPreviewKeyUp;
         Loaded += OnWindowLoaded;
+        StateChanged += OnWindowStateChanged;
+        CanvasScrollViewer.SizeChanged += OnCanvasViewportSizeChanged;
     }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -160,9 +163,23 @@ public partial class ScreenshotEditorWindow : Window
         if (hwnd != IntPtr.Zero)
             Win32WindowStyles.ForceForegroundWindow(hwnd);
 
-        ApplyInitialFitZoom();
+        ApplyFitZoom(resetScrollToTop: true);
         if (_autoStartOcr)
             BeginOcrRecognition();
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        _isAutoFitMode = true;
+        Dispatcher.BeginInvoke(
+            new Action(() => ApplyFitZoom()),
+            System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void OnCanvasViewportSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (IsLoaded && _isAutoFitMode)
+            ApplyFitZoom();
     }
 
     private void RefreshHeaderTitle()
@@ -234,7 +251,24 @@ public partial class ScreenshotEditorWindow : Window
             RenameTitleBtn.Visibility = Visibility.Visible;
     }
 
-    private void ApplyInitialFitZoom()
+    public static double ComputeFitZoomScale(
+        double viewportW,
+        double viewportH,
+        double contentW,
+        double contentH,
+        bool allowUpscale,
+        double minZoom = MinZoom,
+        double maxZoom = MaxZoom)
+    {
+        bool isLongImage = contentH > contentW * 2.0;
+        double maxAllowed = allowUpscale ? maxZoom : 1.0;
+        double fit = isLongImage
+            ? (viewportW - 20) / Math.Max(1, contentW)
+            : Math.Min(viewportW / Math.Max(1, contentW), viewportH / Math.Max(1, contentH));
+        return Math.Max(minZoom, Math.Min(maxAllowed, fit));
+    }
+
+    private void ApplyFitZoom(bool resetScrollToTop = false)
     {
         double vw = Math.Max(200, CanvasScrollViewer.ViewportWidth - 36);
         double vh = Math.Max(160, CanvasScrollViewer.ViewportHeight - 36);
@@ -247,22 +281,19 @@ public partial class ScreenshotEditorWindow : Window
         double contentW = _dipWidth + frameExtra;
         double contentH = _dipHeight + frameExtra;
 
-        bool isLongImage = _dipHeight > _dipWidth * 2.0;
-        if (isLongImage)
-        {
-            _fitScale = Math.Max(MinZoom, Math.Min(1.0, (vw - 20) / Math.Max(1, contentW)));
-            SetZoom(_fitScale, anchorPoint: null);
+        bool isLongImage = contentH > contentW * 2.0;
+        bool allowUpscale = WindowState == WindowState.Maximized;
+        _fitScale = ComputeFitZoomScale(vw, vh, contentW, contentH, allowUpscale, MinZoom, MaxZoom);
+        SetZoom(_fitScale, anchorPoint: null, isUserManualZoom: false);
+        if (resetScrollToTop && isLongImage)
             CanvasScrollViewer.ScrollToVerticalOffset(0);
-        }
-        else
-        {
-            _fitScale = Math.Max(MinZoom, Math.Min(1.0, Math.Min(vw / Math.Max(1, contentW), vh / Math.Max(1, contentH))));
-            SetZoom(_fitScale, anchorPoint: null);
-        }
     }
 
-    private void SetZoom(double newScale, System.Windows.Point? anchorPoint)
+    private void SetZoom(double newScale, System.Windows.Point? anchorPoint, bool isUserManualZoom = true)
     {
+        if (isUserManualZoom)
+            _isAutoFitMode = false;
+
         double clamped = Math.Max(MinZoom, Math.Min(MaxZoom, Math.Round(newScale, 3)));
         double oldScale = _zoomScale;
         if (Math.Abs(clamped - oldScale) < 0.001)
@@ -299,10 +330,15 @@ public partial class ScreenshotEditorWindow : Window
 
     private void ZoomResetToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (Math.Abs(_zoomScale - 1.0) < 0.02)
-            ApplyInitialFitZoom();
+        if (_isAutoFitMode && Math.Abs(_zoomScale - 1.0) >= 0.02)
+        {
+            SetZoom(1.0, anchorPoint: null, isUserManualZoom: true);
+        }
         else
-            SetZoom(1.0, anchorPoint: null);
+        {
+            _isAutoFitMode = true;
+            ApplyFitZoom();
+        }
     }
 
     private void CanvasScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -397,7 +433,8 @@ public partial class ScreenshotEditorWindow : Window
             }
             if (e.Key is Key.D0 or Key.NumPad0)
             {
-                ApplyInitialFitZoom();
+                _isAutoFitMode = true;
+                ApplyFitZoom();
                 e.Handled = true;
                 return;
             }
@@ -592,40 +629,48 @@ public partial class ScreenshotEditorWindow : Window
             FrameContainer.BorderThickness = new Thickness(0);
             FrameContainer.Padding = new Thickness(0);
             FrameContainer.CornerRadius = new CornerRadius(0);
-            return;
+        }
+        else
+        {
+            var borderBrush = new SolidColorBrush(MediaColor.FromArgb(
+                (byte)((_activeFrame.BorderArgb >> 24) & 0xFF),
+                (byte)((_activeFrame.BorderArgb >> 16) & 0xFF),
+                (byte)((_activeFrame.BorderArgb >> 8) & 0xFF),
+                (byte)(_activeFrame.BorderArgb & 0xFF)));
+
+            switch (_activeFrame.Style)
+            {
+                case ScreenshotFrameStyle.Minimal:
+                    FrameContainer.Background = System.Windows.Media.Brushes.Transparent;
+                    FrameContainer.BorderBrush = borderBrush;
+                    FrameContainer.BorderThickness = new Thickness(2.5);
+                    FrameContainer.Padding = new Thickness(0);
+                    FrameContainer.CornerRadius = new CornerRadius(0);
+                    break;
+
+                case ScreenshotFrameStyle.Card:
+                    FrameContainer.Background = new SolidColorBrush(MediaColor.FromRgb(247, 247, 249));
+                    FrameContainer.BorderBrush = borderBrush;
+                    FrameContainer.BorderThickness = new Thickness(1.5);
+                    FrameContainer.Padding = new Thickness(12);
+                    FrameContainer.CornerRadius = new CornerRadius(10);
+                    break;
+
+                case ScreenshotFrameStyle.Elevated:
+                    FrameContainer.Background = new SolidColorBrush(MediaColor.FromRgb(242, 243, 247));
+                    FrameContainer.BorderBrush = borderBrush;
+                    FrameContainer.BorderThickness = new Thickness(2);
+                    FrameContainer.Padding = new Thickness(18);
+                    FrameContainer.CornerRadius = new CornerRadius(12);
+                    break;
+            }
         }
 
-        var borderBrush = new SolidColorBrush(MediaColor.FromArgb(
-            (byte)((_activeFrame.BorderArgb >> 24) & 0xFF),
-            (byte)((_activeFrame.BorderArgb >> 16) & 0xFF),
-            (byte)((_activeFrame.BorderArgb >> 8) & 0xFF),
-            (byte)(_activeFrame.BorderArgb & 0xFF)));
-
-        switch (_activeFrame.Style)
+        if (IsLoaded && _isAutoFitMode)
         {
-            case ScreenshotFrameStyle.Minimal:
-                FrameContainer.Background = System.Windows.Media.Brushes.Transparent;
-                FrameContainer.BorderBrush = borderBrush;
-                FrameContainer.BorderThickness = new Thickness(2.5);
-                FrameContainer.Padding = new Thickness(0);
-                FrameContainer.CornerRadius = new CornerRadius(0);
-                break;
-
-            case ScreenshotFrameStyle.Card:
-                FrameContainer.Background = new SolidColorBrush(MediaColor.FromRgb(247, 247, 249));
-                FrameContainer.BorderBrush = borderBrush;
-                FrameContainer.BorderThickness = new Thickness(1.5);
-                FrameContainer.Padding = new Thickness(12);
-                FrameContainer.CornerRadius = new CornerRadius(10);
-                break;
-
-            case ScreenshotFrameStyle.Elevated:
-                FrameContainer.Background = new SolidColorBrush(MediaColor.FromRgb(242, 243, 247));
-                FrameContainer.BorderBrush = borderBrush;
-                FrameContainer.BorderThickness = new Thickness(2);
-                FrameContainer.Padding = new Thickness(18);
-                FrameContainer.CornerRadius = new CornerRadius(12);
-                break;
+            Dispatcher.BeginInvoke(
+                new Action(() => ApplyFitZoom()),
+                System.Windows.Threading.DispatcherPriority.Loaded);
         }
     }
 

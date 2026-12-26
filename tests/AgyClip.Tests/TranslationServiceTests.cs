@@ -395,6 +395,19 @@ public sealed class TranslationServiceTests
         Assert.Equal(expected, Win32SelectionReader.NormalizeCapturedSelection(raw));
     }
 
+    [Theory]
+    [InlineData("Chrome_WidgetWin_1", true)]
+    [InlineData("MozillaWindowClass", true)]
+    [InlineData("OpusApp", true)]
+    [InlineData("WindowsForms10.Window.8.app.0.13965fa_r6_ad1", false)]
+    [InlineData("WeChatMainWndForPC", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void SupportsDocumentUia_FiltersToDocumentCapableWindowClasses(string? className, bool expected)
+    {
+        Assert.Equal(expected, Win32SelectionReader.SupportsDocumentUia(className));
+    }
+
     private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(json, Encoding.UTF8, "application/json")

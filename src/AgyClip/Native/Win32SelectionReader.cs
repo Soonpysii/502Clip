@@ -4,28 +4,46 @@ using System.Windows.Automation;
 namespace AgyClip.Native;
 
 /// <summary>
-/// 5-layer lossless text selection capture pipeline:
-/// 1) UIA FocusedElement + up to 4 raw ancestors (~15ms).
-/// 2) UIA FromHandle(candidateHwnd) -> ControlType.Document (works on Edge/Chrome/Electron/PDF even unfocused or oncopy-blocked).
-/// 3) UIA FromPoint(cursor) + up to 8 raw ancestors (catches textareas, inputs, nested frames).
-/// 4) UIA deep Document/Edit scan (first 24 elements within budget).
-/// 5) Universal lossless clipboard fallback: Ctrl+C -> WM_COPY -> Ctrl+Insert -> retry Ctrl+C, restoring exact original clipboard.
+/// Fast sub-300ms lossless text selection capture pipeline:
+/// 1) UIA FocusedElement + up to 4 raw ancestors (~10-25ms).
+/// 2) UIA FromHandle(candidateHwnd) -> ControlType.Document ONLY for Document-capable classes (Edge/Chrome/Electron/Firefox/Office/PDF).
+/// 3) UIA FromPoint(cursor) + up to 5 raw ancestors.
+/// 4) Wall-clock lossless clipboard fallback: WM_COPY -> atomic Ctrl+C -> Ctrl+Insert (skipped when UIA confirmed empty selection), restoring exact original clipboard.
 /// </summary>
 public static class Win32SelectionReader
 {
     private const long MaxBackupBytes = 32L * 1024 * 1024;
-    private const int UiaTotalBudgetMs = 900;
-    private const int UiaOuterWaitMs = 950;
-    private const int MaxDeepScanElements = 24;
+    private const int UiaTotalBudgetMs = 340;
+    private const int UiaOuterWaitMs = 380;
+
+    private static readonly string[] DocumentUiaClassPrefixes =
+    [
+        "Chrome_WidgetWin",
+        "MozillaWindowClass",
+        "OpusApp",
+        "ApplicationFrameWindow",
+        "CefBrowserWindow",
+        "AcrobatSDIWindow",
+        "AVL_AVView",
+        "WPS",
+        "Internet Explorer_Server"
+    ];
 
     private static readonly Condition DocumentCondition =
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document);
 
-    private static readonly Condition EditCondition =
-        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit);
+    public static bool SupportsDocumentUia(string? windowClassName)
+    {
+        if (string.IsNullOrWhiteSpace(windowClassName))
+            return false;
 
-    private static readonly Condition DocumentOrEditCondition =
-        new OrCondition(DocumentCondition, EditCondition);
+        foreach (string prefix in DocumentUiaClassPrefixes)
+        {
+            if (windowClassName!.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     public static string? NormalizeCapturedSelection(string? raw)
     {
@@ -46,20 +64,22 @@ public static class Win32SelectionReader
         Func<IDisposable> suspendAutoCapture,
         Action markSelfWriteSequence)
     {
-        // Layers 1-4: Non-destructive UIA on a dedicated STA thread (never skips Chromium/Edge/Electron)
-        string? uiaText = await Task.Run(() => TryReadSelectionViaUia(candidateHwnds, cursorX, cursorY))
+        var totalSw = Stopwatch.StartNew();
+
+        // Layers 1-3: Fast non-destructive UIA (Document lookup restricted to Document-capable classes)
+        var (uiaText, confirmedEmpty) = await Task.Run(() => TryReadSelectionViaUia(candidateHwnds, cursorX, cursorY))
             .ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(uiaText))
             return uiaText;
 
-        // Layer 5: Universal lossless clipboard fallback for non-UIA apps
+        // Layer 5: Fast wall-clock lossless clipboard fallback for non-UIA apps
         if (clipboardTargetHwnd == IntPtr.Zero)
             return null;
 
         if (Win32WindowHook.GetForegroundWindow() != clipboardTargetHwnd)
         {
             Win32WindowStyles.ForceForegroundWindow(clipboardTargetHwnd);
-            await Task.Delay(50).ConfigureAwait(false);
+            await Task.Delay(30).ConfigureAwait(false);
         }
 
         if (afterDoubleAlt && Win32InputSimulator.IsWindowInMenuMode(clipboardTargetHwnd))
@@ -76,45 +96,34 @@ public static class Win32SelectionReader
             {
                 snapshot = Win32Clipboard.CaptureCurrentClipboard(ownHwnd, MaxBackupBytes);
 
-                // Attempt 1: Stepped Ctrl+C
-                await Win32InputSimulator.SendCtrlCAsync(afterDoubleAlt).ConfigureAwait(false);
-                sequenceChanged = await WaitSequenceChangeAsync(seqBefore, maxPollSteps: 16).ConfigureAwait(false);
+                // Step 5a: Instant WM_COPY to focused child control
+                Win32InputSimulator.TrySendWmCopyToFocusedControl(clipboardTargetHwnd, timeoutMs: 45);
+                sequenceChanged = Win32Clipboard.GetClipboardSequenceNumber() != seqBefore ||
+                                  await WaitSequenceChangeAsync(seqBefore, timeoutMs: 15).ConfigureAwait(false);
 
-                // Attempt 2: WM_COPY to focused child control
+                // Step 5b: Fast atomic Ctrl+C
                 if (!sequenceChanged)
                 {
-                    Win32InputSimulator.TrySendWmCopyToFocusedControl(clipboardTargetHwnd);
-                    sequenceChanged = await WaitSequenceChangeAsync(seqBefore, maxPollSteps: 4).ConfigureAwait(false);
+                    int extraSettle = afterDoubleAlt ? (int)Math.Max(0, 25 - totalSw.ElapsedMilliseconds) : 0;
+                    await Win32InputSimulator.SendCtrlCAsync(extraSettle).ConfigureAwait(false);
+                    sequenceChanged = await WaitSequenceChangeAsync(seqBefore, confirmedEmpty ? 85 : 115).ConfigureAwait(false);
                 }
 
-                // Attempt 3: Stepped Ctrl+Insert (bypasses JS Ctrl+C keydown blockers & works in terminals)
-                if (!sequenceChanged)
+                // Step 5c: Fast atomic Ctrl+Insert (only when UIA did NOT already confirm empty selection)
+                if (!sequenceChanged && !confirmedEmpty)
                 {
                     await Win32InputSimulator.SendCtrlInsertAsync().ConfigureAwait(false);
-                    sequenceChanged = await WaitSequenceChangeAsync(seqBefore, maxPollSteps: 14).ConfigureAwait(false);
-                }
-
-                // Attempt 4: Re-verify foreground & retry Ctrl+C after double-Alt settle
-                if (!sequenceChanged && afterDoubleAlt)
-                {
-                    await Task.Delay(50).ConfigureAwait(false);
-                    if (Win32WindowHook.GetForegroundWindow() != clipboardTargetHwnd)
-                    {
-                        Win32WindowStyles.ForceForegroundWindow(clipboardTargetHwnd);
-                        await Task.Delay(35).ConfigureAwait(false);
-                    }
-                    await Win32InputSimulator.SendCtrlCAsync(afterDoubleAlt: false).ConfigureAwait(false);
-                    sequenceChanged = await WaitSequenceChangeAsync(seqBefore, maxPollSteps: 12).ConfigureAwait(false);
+                    sequenceChanged = await WaitSequenceChangeAsync(seqBefore, timeoutMs: 90).ConfigureAwait(false);
                 }
 
                 if (sequenceChanged)
                 {
-                    for (int attempt = 0; attempt < 4; attempt++)
+                    for (int attempt = 0; attempt < 3; attempt++)
                     {
                         capturedText = Win32Clipboard.TryReadUnicodeText(ownHwnd);
                         if (!string.IsNullOrWhiteSpace(capturedText))
                             break;
-                        await Task.Delay(15).ConfigureAwait(false);
+                        await Task.Delay(10).ConfigureAwait(false);
                     }
                 }
             }
@@ -142,18 +151,25 @@ public static class Win32SelectionReader
         return NormalizeCapturedSelection(capturedText);
     }
 
-    private static async Task<bool> WaitSequenceChangeAsync(uint seqBefore, int maxPollSteps)
+    private static async Task<bool> WaitSequenceChangeAsync(uint seqBefore, int timeoutMs)
     {
-        for (int i = 0; i < maxPollSteps; i++)
+        if (Win32Clipboard.GetClipboardSequenceNumber() != seqBefore)
+            return true;
+
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
         {
-            await Task.Delay(15).ConfigureAwait(false);
+            await Task.Delay(10).ConfigureAwait(false);
             if (Win32Clipboard.GetClipboardSequenceNumber() != seqBefore)
                 return true;
         }
-        return false;
+        return Win32Clipboard.GetClipboardSequenceNumber() != seqBefore;
     }
 
-    private static string? TryReadSelectionViaUia(IReadOnlyList<IntPtr> candidateHwnds, int cursorX, int cursorY)
+    private static (string? Text, bool ConfirmedTextPatternEmpty) TryReadSelectionViaUia(
+        IReadOnlyList<IntPtr> candidateHwnds,
+        int cursorX,
+        int cursorY)
     {
         var uniqueHwnds = new List<IntPtr>(candidateHwnds.Count);
         foreach (IntPtr h in candidateHwnds)
@@ -163,6 +179,7 @@ public static class Win32SelectionReader
         }
 
         string? result = null;
+        bool sawEmptyTextPattern = false;
         var done = new ManualResetEventSlim(false);
         var thread = new Thread(() =>
         {
@@ -171,20 +188,23 @@ public static class Win32SelectionReader
                 var sw = Stopwatch.StartNew();
 
                 // Layer 1: FocusedElement + up to 4 raw ancestors
-                string? hit = TryReadFromFocusedElement();
+                string? hit = TryReadFromFocusedElement(ref sawEmptyTextPattern);
                 if (hit is not null)
                 {
                     result = hit;
                     return;
                 }
 
-                // Layer 2: Fast ControlType.Document lookup across candidate windows
+                // Layer 2: Fast ControlType.Document lookup ONLY for Document-capable window classes
                 foreach (IntPtr hwnd in uniqueHwnds)
                 {
-                    if (sw.ElapsedMilliseconds >= 700)
+                    if (sw.ElapsedMilliseconds >= Math.Min(280, UiaTotalBudgetMs))
                         break;
 
-                    hit = TryReadFromWindowDocument(hwnd);
+                    if (!SupportsDocumentUia(Win32WindowHook.GetWindowClassName(hwnd)))
+                        continue;
+
+                    hit = TryReadFromWindowDocument(hwnd, ref sawEmptyTextPattern);
                     if (hit is not null)
                     {
                         result = hit;
@@ -192,21 +212,10 @@ public static class Win32SelectionReader
                     }
                 }
 
-                // Layer 3: Element under cursor + up to 8 raw ancestors
-                if (sw.ElapsedMilliseconds < 750)
+                // Layer 3: Element under cursor + up to 5 raw ancestors
+                if (sw.ElapsedMilliseconds < Math.Min(310, UiaTotalBudgetMs))
                 {
-                    hit = TryReadFromPoint(cursorX, cursorY);
-                    if (hit is not null)
-                    {
-                        result = hit;
-                        return;
-                    }
-                }
-
-                // Layer 4: Deep Document/Edit scan on primary candidate window
-                if (sw.ElapsedMilliseconds < 700 && uniqueHwnds.Count > 0)
-                {
-                    hit = TryReadFromDeepScan(uniqueHwnds[0], sw);
+                    hit = TryReadFromPoint(cursorX, cursorY, ref sawEmptyTextPattern);
                     if (hit is not null)
                         result = hit;
                 }
@@ -229,16 +238,16 @@ public static class Win32SelectionReader
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             if (!done.Wait(UiaOuterWaitMs))
-                return null;
-            return result;
+                return (null, false);
+            return (result, result is null && sawEmptyTextPattern);
         }
         catch
         {
-            return null;
+            return (null, false);
         }
     }
 
-    private static string? TryReadFromFocusedElement()
+    private static string? TryReadFromFocusedElement(ref bool sawEmptyTextPattern)
     {
         try
         {
@@ -246,7 +255,7 @@ public static class Win32SelectionReader
             if (focused is null || IsOwnProcessElement(focused))
                 return null;
 
-            return WalkAncestorsForSelection(focused, maxAncestors: 4);
+            return WalkAncestorsForSelection(focused, maxAncestors: 4, ref sawEmptyTextPattern);
         }
         catch
         {
@@ -254,7 +263,7 @@ public static class Win32SelectionReader
         }
     }
 
-    private static string? TryReadFromWindowDocument(IntPtr hwnd)
+    private static string? TryReadFromWindowDocument(IntPtr hwnd, ref bool sawEmptyTextPattern)
     {
         try
         {
@@ -263,7 +272,7 @@ public static class Win32SelectionReader
                 return null;
 
             var doc = root.FindFirst(TreeScope.Descendants, DocumentCondition);
-            return TryExtractTextPatternSelection(doc);
+            return TryExtractTextPatternSelection(doc, ref sawEmptyTextPattern);
         }
         catch
         {
@@ -271,7 +280,7 @@ public static class Win32SelectionReader
         }
     }
 
-    private static string? TryReadFromPoint(int cursorX, int cursorY)
+    private static string? TryReadFromPoint(int cursorX, int cursorY, ref bool sawEmptyTextPattern)
     {
         try
         {
@@ -279,7 +288,7 @@ public static class Win32SelectionReader
             if (el is null || IsOwnProcessElement(el))
                 return null;
 
-            return WalkAncestorsForSelection(el, maxAncestors: 8);
+            return WalkAncestorsForSelection(el, maxAncestors: 5, ref sawEmptyTextPattern);
         }
         catch
         {
@@ -287,43 +296,13 @@ public static class Win32SelectionReader
         }
     }
 
-    private static string? TryReadFromDeepScan(IntPtr hwnd, Stopwatch sw)
-    {
-        try
-        {
-            var root = AutomationElement.FromHandle(hwnd);
-            if (root is null || IsOwnProcessElement(root))
-                return null;
-
-            var matches = root.FindAll(TreeScope.Descendants, DocumentOrEditCondition);
-            if (matches is null || matches.Count == 0)
-                return null;
-
-            int limit = Math.Min(matches.Count, MaxDeepScanElements);
-            for (int i = 0; i < limit; i++)
-            {
-                if (sw.ElapsedMilliseconds >= Math.Min(880, UiaTotalBudgetMs))
-                    break;
-
-                string? hit = TryExtractTextPatternSelection(matches[i]);
-                if (hit is not null)
-                    return hit;
-            }
-            return null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static string? WalkAncestorsForSelection(AutomationElement start, int maxAncestors)
+    private static string? WalkAncestorsForSelection(AutomationElement start, int maxAncestors, ref bool sawEmptyTextPattern)
     {
         AutomationElement? current = start;
         var walker = TreeWalker.RawViewWalker;
         for (int depth = 0; depth <= maxAncestors && current is not null; depth++)
         {
-            string? hit = TryExtractTextPatternSelection(current);
+            string? hit = TryExtractTextPatternSelection(current, ref sawEmptyTextPattern);
             if (hit is not null)
                 return hit;
 
@@ -353,7 +332,7 @@ public static class Win32SelectionReader
         }
     }
 
-    private static string? TryExtractTextPatternSelection(AutomationElement? el)
+    private static string? TryExtractTextPatternSelection(AutomationElement? el, ref bool sawEmptyTextPattern)
     {
         if (el is null || IsOwnProcessElement(el))
             return null;
@@ -374,7 +353,16 @@ public static class Win32SelectionReader
                             parts.Add(t);
                     }
                     if (parts.Count > 0)
-                        return NormalizeCapturedSelection(string.Join(Environment.NewLine, parts));
+                    {
+                        string? normalized = NormalizeCapturedSelection(string.Join(Environment.NewLine, parts));
+                        if (normalized is not null)
+                            return normalized;
+                    }
+                    sawEmptyTextPattern = true;
+                }
+                else
+                {
+                    sawEmptyTextPattern = true;
                 }
             }
         }

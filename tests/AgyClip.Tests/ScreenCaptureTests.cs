@@ -3,6 +3,8 @@ using System.Drawing.Imaging;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
+using AgyClip.Views;
+using AgyClip.Views.Controllers;
 using Xunit;
 
 namespace AgyClip.Tests;
@@ -341,5 +343,86 @@ public sealed class ScreenCaptureTests
         Assert.Contains("截图记录与离线识别", fullText);
         Assert.Contains("GitHub", fullText, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Setup", fullText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ComputeFitZoomScale_HandlesLargeUpscaleSmallCapAndLongImages()
+    {
+        // Large image shrunk to fit viewport
+        double largeFit = ScreenshotEditorWindow.ComputeFitZoomScale(800, 500, 1600, 1000, allowUpscale: false);
+        Assert.Equal(0.5, largeFit, 3);
+
+        // Maximized window upscales smaller image proportionally to fill viewport
+        double maxUpscale = ScreenshotEditorWindow.ComputeFitZoomScale(1600, 900, 800, 450, allowUpscale: true);
+        Assert.Equal(2.0, maxUpscale, 3);
+
+        // Non-maximized window caps small image at 1.0
+        double normalCap = ScreenshotEditorWindow.ComputeFitZoomScale(1200, 800, 600, 400, allowUpscale: false);
+        Assert.Equal(1.0, normalCap, 3);
+
+        // Long image fits viewport width
+        double longFit = ScreenshotEditorWindow.ComputeFitZoomScale(620, 800, 300, 1500, allowUpscale: true);
+        Assert.Equal(2.0, longFit, 3);
+    }
+
+    [Fact]
+    public void ComputeTextBoxLayout_ClampsRightEdgeAndBoundsWrapWidth()
+    {
+        var (x, y, wrapW) = ScreenshotAnnotationCanvasController.ComputeTextBoxLayout(
+            clickX: 380, clickY: 50, canvasWidth: 400, canvasHeight: 200, fontDip: 20);
+
+        Assert.Equal(280.0, x, 3);
+        Assert.True(wrapW > 0);
+        Assert.True(x + wrapW <= 400.0);
+        Assert.InRange(y, 2.0, 170.0);
+    }
+
+    [Fact]
+    public void RenderOntoBgra_TextAnnotationWrapsLongTextAcrossMultipleRowsWithinBounds()
+    {
+        const int w = 240;
+        const int h = 160;
+        const int stride = w * 4;
+        var bgra = new byte[stride * h];
+        // Fill pure white background
+        for (int i = 0; i < bgra.Length; i++)
+            bgra[i] = 255;
+
+        var ann = new ScreenshotAnnotation(
+            AnnotationTool.Text,
+            ArgbColor: 0xFFFF3B30,
+            StrokeWidth: 3.5,
+            Start: new AnnotationPoint(110, 12),
+            End: new AnnotationPoint(232, 12),
+            Text: "这是一段比较长的标注文字需要自动换行并且不能超出图片边界显示");
+
+        ScreenshotAnnotationRenderer.RenderOntoBgra(bgra, w, h, stride, [ann], scaleX: 1.0, scaleY: 1.0);
+
+        int rowsWithTextInk = 0;
+        int minY = h, maxY = -1;
+        for (int y = 0; y < h; y++)
+        {
+            bool rowHasInk = false;
+            int rowOff = y * stride;
+            for (int x = 105; x < w; x++)
+            {
+                int idx = rowOff + (x << 2);
+                if (bgra[idx] < 200 || bgra[idx + 1] < 200 || bgra[idx + 2] < 200)
+                {
+                    rowHasInk = true;
+                    break;
+                }
+            }
+            if (rowHasInk)
+            {
+                rowsWithTextInk++;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+
+        // Single line at ~21px font fits in ~28-35px height; wrapped multi-line spans > 45px vertically
+        Assert.True(rowsWithTextInk > 35 && (maxY - minY) > 45,
+            $"Expected wrapped multi-line ink span > 45px, got rows={rowsWithTextInk}, span={maxY - minY}");
     }
 }

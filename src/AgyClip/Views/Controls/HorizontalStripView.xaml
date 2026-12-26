@@ -93,7 +93,7 @@
         </StackPanel>
 
         <!-- Center Colorful Clipboard Chips (Always Clipboard Items, Never Screenshots) -->
-        <Grid Grid.Column="1" VerticalAlignment="Center" Background="Transparent"
+        <Grid Grid.Column="1" VerticalAlignment="Stretch" Background="Transparent"
               PreviewMouseWheel="ScrollViewer_PreviewMouseWheel">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />

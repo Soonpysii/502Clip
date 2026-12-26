@@ -11,13 +11,13 @@
 [![Release](https://img.shields.io/github/v/release/Soonpysii/502Clip?color=FF6B00&label=Release&style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework%204.8-Zero%20Runtime-10B981?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
-[![Portable](https://img.shields.io/badge/Portable-2.00%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
+[![Portable](https://img.shields.io/badge/Portable-2.01%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Website](https://img.shields.io/badge/Website-502clip.com-0EA5E9?style=flat-square)](https://502clip.com/en/)
 [![License](https://img.shields.io/badge/Open%20Source-100%25%20Free-22C55E?style=flat-square)](https://github.com/Soonpysii/502Clip)
 
 <br />
 
-<img src="docs/assets/hero-banner.png" alt="502Clip v2.4.0 — An intuitive, open-source clipboard manager, radiant and fluid." width="100%" />
+<img src="docs/assets/hero-banner.png" alt="502Clip v2.4.1 — An intuitive, open-source clipboard manager, radiant and fluid." width="100%" />
 
 </div>
 
@@ -29,7 +29,7 @@ Most clipboard tools are either bloated with cluttered popups or limited to plai
 
 | Highlight | What You Get |
 | :--- | :--- |
-| **Zero-Runtime Native** | Built on Windows' built-in `.NET Framework 4.8` — runs out of the box on Windows 10 / 11 (`2.00 MB` portable, `3.48 MB` installer) |
+| **Zero-Runtime Native** | Built on Windows' built-in `.NET Framework 4.8` — runs out of the box on Windows 10 / 11 (`2.01 MB` portable, `3.49 MB` installer) |
 | **Quiet Edge-Docked Default** | Fresh installs launch as a **right-edge dark frosted Pixel Cat capsule** that glides open on hover — switch freely between Panel, Horizontal, and Vertical strips with independent position memory |
 | **Local-First Privacy** | 100% offline with everything stored in a single local `502clip.db` (SQLite) file; LAN transfers never touch any cloud server; one-click backup & merge restore |
 | **Lightweight & Smooth** | Pure 2D high-refresh rendering with zero shader overhead; AirDrop activates on demand only when the tab is open, and pets auto-sleep after 10 min idle |
@@ -136,10 +136,10 @@ On the same Wi-Fi, any iPhone or Android phone scans the QR code with Camera or 
 
 ## Download & Quick Start
 
-Grab the latest **v2.4.0** build from [**502clip.com**](https://502clip.com/en/) or [**GitHub Releases**](https://github.com/Soonpysii/502Clip/releases/latest):
+Grab the latest **v2.4.1** build from [**502clip.com**](https://502clip.com/en/) or [**GitHub Releases**](https://github.com/Soonpysii/502Clip/releases/latest):
 
-- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-2.4.0.exe` (`3.48 MB`)
-- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-2.4.0-win-x64.zip` (`2.00 MB`)
+- **Windows Installer** (recommended, Start Menu shortcut & optional autostart): `502Clip-Setup-2.4.1.exe` (`3.49 MB`)
+- **Portable ZIP** (extract & run, fully self-contained): `502Clip-Portable-2.4.1-win-x64.zip` (`2.01 MB`)
 - **Offline High-Accuracy OCR Engine** (optional direct download): [`502Clip-OcrEngine-PPOCRv4-win-x64.zip`](https://502clip.com/downloads/502Clip-OcrEngine-PPOCRv4-win-x64.zip)
 
 ### Keyboard Shortcuts

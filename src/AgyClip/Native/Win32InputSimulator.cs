@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace AgyClip.Native;
@@ -163,23 +164,18 @@ public static class Win32InputSimulator
     }
 
     /// <summary>
-    /// Reliably synthesizes a stepped hardware-scancode Ctrl+C chord for Chromium/Electron/Office/WeChat.
-    /// Waits for double-Alt menu focus release and physical modifier keys to settle without injecting
-    /// redundant abstract VK_MENU key-ups that can re-activate Edge/Chrome toolbar menus.
+    /// Reliably synthesizes a fast atomic-scancode Ctrl+C chord for Chromium/Electron/Office/WeChat.
+    /// Waits only as long as physical modifier keys remain held (0ms when already released).
     /// </summary>
-    public static async Task<bool> SendCtrlCAsync(bool afterDoubleAlt = false)
+    public static async Task<bool> SendCtrlCAsync(int extraSettleMs = 0)
     {
-        await WaitAndReleaseStuckModifiersAsync(afterDoubleAlt).ConfigureAwait(false);
+        await WaitAndReleaseStuckModifiersAsync(extraSettleMs).ConfigureAwait(false);
 
         int cbSize = Marshal.SizeOf<INPUT>();
         uint sent = 0;
-        sent += SendInput(1, [CreateKeyInput(VK_CONTROL, keyUp: false)], cbSize);
-        await Task.Delay(20).ConfigureAwait(false);
-        sent += SendInput(1, [CreateKeyInput(VK_C, keyUp: false)], cbSize);
-        await Task.Delay(25).ConfigureAwait(false);
-        sent += SendInput(1, [CreateKeyInput(VK_C, keyUp: true)], cbSize);
+        sent += SendInput(2, [CreateKeyInput(VK_CONTROL, keyUp: false), CreateKeyInput(VK_C, keyUp: false)], cbSize);
         await Task.Delay(15).ConfigureAwait(false);
-        sent += SendInput(1, [CreateKeyInput(VK_CONTROL, keyUp: true)], cbSize);
+        sent += SendInput(2, [CreateKeyInput(VK_C, keyUp: true), CreateKeyInput(VK_CONTROL, keyUp: true)], cbSize);
         return sent == 4;
     }
 
@@ -188,17 +184,13 @@ public static class Win32InputSimulator
     /// </summary>
     public static async Task<bool> SendCtrlInsertAsync()
     {
-        await WaitAndReleaseStuckModifiersAsync(afterDoubleAlt: false).ConfigureAwait(false);
+        await WaitAndReleaseStuckModifiersAsync(extraSettleMs: 0).ConfigureAwait(false);
 
         int cbSize = Marshal.SizeOf<INPUT>();
         uint sent = 0;
-        sent += SendInput(1, [CreateKeyInput(VK_CONTROL, keyUp: false)], cbSize);
-        await Task.Delay(20).ConfigureAwait(false);
-        sent += SendInput(1, [CreateKeyInput(VK_INSERT, keyUp: false, extended: true)], cbSize);
-        await Task.Delay(25).ConfigureAwait(false);
-        sent += SendInput(1, [CreateKeyInput(VK_INSERT, keyUp: true, extended: true)], cbSize);
+        sent += SendInput(2, [CreateKeyInput(VK_CONTROL, keyUp: false), CreateKeyInput(VK_INSERT, keyUp: false, extended: true)], cbSize);
         await Task.Delay(15).ConfigureAwait(false);
-        sent += SendInput(1, [CreateKeyInput(VK_CONTROL, keyUp: true)], cbSize);
+        sent += SendInput(2, [CreateKeyInput(VK_INSERT, keyUp: true, extended: true), CreateKeyInput(VK_CONTROL, keyUp: true)], cbSize);
         return sent == 4;
     }
 
@@ -217,10 +209,10 @@ public static class Win32InputSimulator
         int cbSize = Marshal.SizeOf<INPUT>();
         SendInput(1, [CreateKeyInput(VK_MENU, keyUp: false)], cbSize);
         SendInput(1, [CreateKeyInput(VK_MENU, keyUp: true)], cbSize);
-        await Task.Delay(35).ConfigureAwait(false);
+        await Task.Delay(20).ConfigureAwait(false);
     }
 
-    public static bool TrySendWmCopyToFocusedControl(IntPtr targetHwnd)
+    public static bool TrySendWmCopyToFocusedControl(IntPtr targetHwnd, uint timeoutMs = 45)
     {
         if (targetHwnd == IntPtr.Zero || !IsWindow(targetHwnd))
             return false;
@@ -234,17 +226,17 @@ public static class Win32InputSimulator
                 hwndFocus = info.hwndFocus;
         }
 
-        return SendMessageTimeout(hwndFocus, WM_COPY, UIntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 120, out _) != IntPtr.Zero;
+        return SendMessageTimeout(hwndFocus, WM_COPY, UIntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, timeoutMs, out _) != IntPtr.Zero;
     }
 
-    private static async Task WaitAndReleaseStuckModifiersAsync(bool afterDoubleAlt)
+    private static async Task WaitAndReleaseStuckModifiersAsync(int extraSettleMs)
     {
-        if (afterDoubleAlt)
-            await Task.Delay(60).ConfigureAwait(false);
+        if (extraSettleMs > 0)
+            await Task.Delay(extraSettleMs).ConfigureAwait(false);
 
-        // Wait up to 90ms for the user to physically release modifier keys
         ushort[] physicalMods = [VK_LMENU, VK_RMENU, VK_LSHIFT, VK_RSHIFT, VK_LWIN, VK_RWIN];
-        for (int wait = 0; wait < 6; wait++)
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < 60)
         {
             bool anyHeld = false;
             foreach (ushort vk in physicalMods)
@@ -256,7 +248,7 @@ public static class Win32InputSimulator
                 }
             }
             if (!anyHeld) break;
-            await Task.Delay(15).ConfigureAwait(false);
+            await Task.Delay(10).ConfigureAwait(false);
         }
 
         // Only release specific physical modifiers that are still stuck down
@@ -269,7 +261,7 @@ public static class Win32InputSimulator
         if (releaseInputs.Count > 0)
         {
             SendInput((uint)releaseInputs.Count, releaseInputs.ToArray(), Marshal.SizeOf<INPUT>());
-            await Task.Delay(20).ConfigureAwait(false);
+            await Task.Delay(15).ConfigureAwait(false);
         }
     }
 

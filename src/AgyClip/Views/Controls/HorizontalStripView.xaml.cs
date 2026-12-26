@@ -34,8 +34,11 @@ public partial class HorizontalStripView : UserControl
 
     private readonly ClipItemReorderHelper _reorderHelper;
     private HwndSource? _hwndSource;
+    private Window? _hostWindow;
+    private bool _generatorHooked;
     private INotifyCollectionChanged? _subscribedItems;
     private int _ensureScheduled;
+    private int _postRenderRetryCount;
 
     public HorizontalStripView()
     {
@@ -53,6 +56,7 @@ public partial class HorizontalStripView : UserControl
         SyncItemsSourceBinding();
         if (e.NewValue is true)
         {
+            _postRenderRetryCount = 0;
             ChipsScrollViewer.ScrollToLeftEnd();
             ScheduleEnsureItemsRendered();
         }
@@ -100,17 +104,34 @@ public partial class HorizontalStripView : UserControl
 
     private void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        _postRenderRetryCount = 0;
         if (e.Action == NotifyCollectionChangedAction.Reset)
             ChipsScrollViewer.ScrollToLeftEnd();
         if (IsVisible)
             ScheduleEnsureItemsRendered();
     }
 
-    private void ScheduleEnsureItemsRendered()
+    private void OnHostWindowContentRendered(object? sender, EventArgs e)
+    {
+        _postRenderRetryCount = 0;
+        if (IsVisible)
+            ScheduleEnsureItemsRendered();
+    }
+
+    private void OnItemContainerGeneratorStatusChanged(object? sender, EventArgs e)
+    {
+        if (ClipItemsControl.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated && IsVisible)
+        {
+            ClipItemsControl.InvalidateVisual();
+            UpdateScrollChrome();
+        }
+    }
+
+    private void ScheduleEnsureItemsRendered(DispatcherPriority priority = DispatcherPriority.Loaded)
     {
         if (Interlocked.Exchange(ref _ensureScheduled, 1) != 0)
             return;
-        Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+        Dispatcher.BeginInvoke(priority, new Action(() =>
         {
             Interlocked.Exchange(ref _ensureScheduled, 0);
             EnsureItemsRendered();
@@ -133,6 +154,16 @@ public partial class HorizontalStripView : UserControl
 
         if (vm.Items.Count > 0)
         {
+            if (ChipsScrollViewer.ViewportWidth <= 0 || ActualWidth <= 0)
+            {
+                if (_postRenderRetryCount < 3)
+                {
+                    _postRenderRetryCount++;
+                    ScheduleEnsureItemsRendered(DispatcherPriority.ContextIdle);
+                }
+                return;
+            }
+
             bool needsRebuild = ClipItemsControl.Items.Count != vm.Items.Count ||
                                 ClipItemsControl.ActualWidth <= 0 ||
                                 ClipItemsControl.ActualHeight <= 0;
@@ -151,9 +182,31 @@ public partial class HorizontalStripView : UserControl
                 // Hard-reset ItemsSource (far stronger than Items.Refresh()) to guarantee fresh container & DataTemplate realization
                 ClipItemsControl.ItemsSource = null;
                 ClipItemsControl.ItemsSource = vm.Items;
+                ClipItemsControl.ApplyTemplate();
                 ClipItemsControl.InvalidateMeasure();
                 ChipsScrollViewer.InvalidateMeasure();
                 UpdateLayout();
+                ClipItemsControl.InvalidateVisual();
+                InvalidateVisual();
+
+                var firstAfter = ClipItemsControl.ItemContainerGenerator.ContainerFromIndex(0) as FrameworkElement;
+                bool stillUnrealized = firstAfter is null ||
+                                       firstAfter.ActualWidth <= 0 ||
+                                       firstAfter.ActualHeight <= 0 ||
+                                       VisualTreeHelper.GetChildrenCount(firstAfter) == 0;
+                if (stillUnrealized && _postRenderRetryCount < 3)
+                {
+                    _postRenderRetryCount++;
+                    ScheduleEnsureItemsRendered(DispatcherPriority.ContextIdle);
+                }
+                else
+                {
+                    _postRenderRetryCount = 0;
+                }
+            }
+            else
+            {
+                _postRenderRetryCount = 0;
             }
         }
 
@@ -164,17 +217,42 @@ public partial class HorizontalStripView : UserControl
     {
         AttachItemsSubscription();
         SyncItemsSourceBinding();
+        if (!_generatorHooked)
+        {
+            ClipItemsControl.ItemContainerGenerator.StatusChanged += OnItemContainerGeneratorStatusChanged;
+            _generatorHooked = true;
+        }
+        var win = Window.GetWindow(this);
+        if (!ReferenceEquals(_hostWindow, win))
+        {
+            if (_hostWindow is not null)
+                _hostWindow.ContentRendered -= OnHostWindowContentRendered;
+            _hostWindow = win;
+            if (_hostWindow is not null)
+                _hostWindow.ContentRendered += OnHostWindowContentRendered;
+        }
         if (_hwndSource is null && PresentationSource.FromVisual(this) is HwndSource source)
         {
             _hwndSource = source;
             _hwndSource.AddHook(WndProcHook);
         }
+        _postRenderRetryCount = 0;
         ScheduleEnsureItemsRendered();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         DetachItemsSubscription();
+        if (_generatorHooked)
+        {
+            ClipItemsControl.ItemContainerGenerator.StatusChanged -= OnItemContainerGeneratorStatusChanged;
+            _generatorHooked = false;
+        }
+        if (_hostWindow is not null)
+        {
+            _hostWindow.ContentRendered -= OnHostWindowContentRendered;
+            _hostWindow = null;
+        }
         ClipItemsControl.ItemsSource = null;
         if (_hwndSource is not null)
         {

@@ -4,6 +4,7 @@ using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
 using AgyClip.Storage;
+using AgyClip.Views.Controllers;
 using Xunit;
 
 namespace AgyClip.Tests;
@@ -239,6 +240,95 @@ public sealed class AppSettingsStoreTests : IDisposable
         Assert.Equal(@"D:\AirDrop", reloaded.Current.AirDropSaveDirectory);
         Assert.Equal(0, reloaded.Current.AirDropMaxStreams);
         Assert.Equal(new[] { "devA", "devB" }, reloaded.Current.AirDropTrustedDeviceIds);
+    }
+
+    [Fact]
+    public void ExplicitAppStripPlacement_RemembersOnlyHorizontalAndVertical_AndClearsCleanly()
+    {
+        var store = new AppSettingsStore(_repo);
+
+        // Standard mode must NEVER be remembered
+        Assert.False(WindowLayoutController.TryRememberAppStripPlacement(store, "inoproshop.exe", WindowDisplayMode.Standard, 100, 200, 400));
+        Assert.False(WindowLayoutController.TryRememberAppStripPlacementIfUnremembered(store, "inoproshop.exe", WindowDisplayMode.Standard, 100, 200, 400));
+        Assert.False(WindowLayoutController.HasRememberedAppStripPlacement(store.Current, "inoproshop.exe"));
+
+        // Excluded shell process must not be remembered
+        Assert.False(WindowLayoutController.TryRememberAppStripPlacement(store, "explorer.exe", WindowDisplayMode.CompactHorizontal, 100, 200, 500));
+
+        // First move/mode-change on unremembered app records once
+        Assert.True(WindowLayoutController.TryRememberAppStripPlacementIfUnremembered(store, "inoproshop.exe", WindowDisplayMode.CompactHorizontal, 120.5, 42.0, 610.0));
+        Assert.True(WindowLayoutController.HasRememberedAppStripPlacement(store.Current, "inoproshop.exe"));
+        Assert.Equal(WindowDisplayMode.CompactHorizontal, store.Current.FullscreenPreferredStripModes["inoproshop.exe"]);
+        Assert.Equal(120.5, store.Current.FullscreenStripPlacements["inoproshop.exe|1"].Left);
+        Assert.Equal(42.0, store.Current.FullscreenStripPlacements["inoproshop.exe|1"].Top);
+        Assert.Equal(610.0, store.Current.FullscreenStripPlacements["inoproshop.exe|1"].Length);
+
+        // Subsequent automatic attempts on already-remembered app must NOT overwrite
+        Assert.False(WindowLayoutController.TryRememberAppStripPlacementIfUnremembered(store, "inoproshop.exe", WindowDisplayMode.CompactVertical, 880.0, 240.0, 460.0));
+        Assert.Equal(WindowDisplayMode.CompactHorizontal, store.Current.FullscreenPreferredStripModes["inoproshop.exe"]);
+        Assert.Equal(120.5, store.Current.FullscreenStripPlacements["inoproshop.exe|1"].Left);
+        Assert.Equal(42.0, store.Current.FullscreenStripPlacements["inoproshop.exe|1"].Top);
+        Assert.Equal(610.0, store.Current.FullscreenStripPlacements["inoproshop.exe|1"].Length);
+
+        // Explicit click update overwrites saved mode + placement
+        Assert.True(WindowLayoutController.TryRememberAppStripPlacement(store, "inoproshop.exe", WindowDisplayMode.CompactVertical, 910.0, 180.0, 500.0));
+        Assert.Equal(WindowDisplayMode.CompactVertical, store.Current.FullscreenPreferredStripModes["inoproshop.exe"]);
+        Assert.Equal(910.0, store.Current.FullscreenStripPlacements["inoproshop.exe|2"].Left);
+        Assert.Equal(180.0, store.Current.FullscreenStripPlacements["inoproshop.exe|2"].Top);
+        Assert.Equal(500.0, store.Current.FullscreenStripPlacements["inoproshop.exe|2"].Length);
+
+        // Keep another app untouched when clearing inoproshop.exe, and clearing allows first-time auto-record again
+        Assert.True(WindowLayoutController.TryRememberAppStripPlacement(store, "autoshop.exe", WindowDisplayMode.CompactVertical, 900.0, 120.0, 420.0));
+        Assert.True(WindowLayoutController.TryClearAppStripPlacement(store, "inoproshop.exe"));
+        Assert.False(WindowLayoutController.HasRememberedAppStripPlacement(store.Current, "inoproshop.exe"));
+        Assert.True(WindowLayoutController.HasRememberedAppStripPlacement(store.Current, "autoshop.exe"));
+        Assert.Equal(WindowDisplayMode.CompactVertical, store.Current.FullscreenPreferredStripModes["autoshop.exe"]);
+
+        Assert.True(WindowLayoutController.TryRememberAppStripPlacementIfUnremembered(store, "inoproshop.exe", WindowDisplayMode.CompactHorizontal, 300.0, 50.0, 580.0));
+        Assert.Equal(WindowDisplayMode.CompactHorizontal, store.Current.FullscreenPreferredStripModes["inoproshop.exe"]);
+        Assert.Equal(300.0, store.Current.FullscreenStripPlacements["inoproshop.exe|1"].Left);
+    }
+
+    [Fact]
+    public void ThemeCatalog_IncludesAll12NaturalThemes_AndBuildsCompleteResourceDictionaries()
+    {
+        var all = AppThemeService.AllThemes;
+        Assert.Equal(16, all.Count);
+        Assert.Equal(12, all.Count(t => t.IsNatural));
+        Assert.Equal(6, all.Count(t => t.IsNatural && !t.IsDark));
+        Assert.Equal(6, all.Count(t => t.IsNatural && t.IsDark));
+
+        string[] requiredKeys =
+        {
+            "BgPrimaryBrush", "BgSecondaryBrush", "BgCardBrush", "BgElevatedBrush", "BgInputBrush",
+            "BorderSubtleBrush", "BorderStrongBrush", "AccentBrush", "BrandOrangeBrush", "BrandOrangeSoftBrush",
+            "TextPrimaryBrush", "TextSecondaryBrush", "TextMutedBrush",
+            "ShellSurfaceBrush", "PrimaryButtonGradientBrush", "BrandOrangeGradientBrush",
+            "PrimaryButtonForegroundBrush", "BrandAccentInkBrush"
+        };
+
+        foreach (var desc in all)
+        {
+            Assert.Equal(desc.Id, AppThemeService.NormalizeTheme(desc.Id.ToUpperInvariant()));
+            Assert.Contains(desc.LocalizationKey, AppLocalization.AllKeys);
+
+            var dict = AgyClip.Infrastructure.ThemeBridge.BuildThemeDictionary(desc.Id);
+            foreach (var key in requiredKeys)
+                Assert.True(dict.Contains(key), $"Theme '{desc.Id}' is missing resource key '{key}'.");
+        }
+
+        // Verify exact reference hex colors for representative light & dark natural themes
+        var glacier = AppThemeService.GetDescriptor(AppThemeService.GlacierSlate);
+        Assert.Equal(new RgbByte(0xF2, 0xF6, 0xF9), glacier.Bg);
+        Assert.Equal(new RgbByte(0x1F, 0x6F, 0x8B), glacier.Accent);
+
+        var pine = AppThemeService.GetDescriptor(AppThemeService.MidnightPine);
+        Assert.Equal(new RgbByte(0x0E, 0x17, 0x14), pine.Bg);
+        Assert.Equal(new RgbByte(0x5F, 0xC7, 0x9A), pine.Accent);
+
+        var dusk = AppThemeService.GetDescriptor(AppThemeService.AlpineDusk);
+        Assert.Equal(new RgbByte(0x12, 0x15, 0x1C), dusk.Bg);
+        Assert.Equal(new RgbByte(0xE8, 0xB1, 0x5C), dusk.Accent);
     }
 
     public void Dispose()

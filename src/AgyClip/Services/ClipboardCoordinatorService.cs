@@ -53,6 +53,7 @@ public sealed class ClipboardCoordinatorService
 
     public event EventHandler<ClipItem>? ItemCaptured;
     public event EventHandler<bool>? AutoCaptureChanged;
+    public event EventHandler? SystemClipboardChanged;
 
     public ClipboardCoordinatorService(
         IClipLibraryService library,
@@ -86,6 +87,14 @@ public sealed class ClipboardCoordinatorService
     {
         if (Volatile.Read(ref _suspendAutoCaptureCount) > 0)
             return;
+
+        if (!_isWritingSelf)
+        {
+            uint chkSeq = Win32Clipboard.GetClipboardSequenceNumber();
+            long chkTick = Net48Compat.TickCount64;
+            if (!(chkSeq == _lastSelfWriteSeq && (chkTick - _lastSelfWriteTick) < 1200))
+                SystemClipboardChanged?.Invoke(this, EventArgs.Empty);
+        }
 
         var settings = _settingsStore.Current;
         if (!settings.AutoCaptureClipboard || _isWritingSelf)

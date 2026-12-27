@@ -65,6 +65,20 @@ public static class ClipContextMenuBuilder
         return menu;
     }
 
+    public static ContextMenu BuildCompactAppMemoryMenu(Action onClear, Action<bool> onOpenStateChanged)
+    {
+        var menu = new ContextMenu();
+        ContextMenuDismissHelper.AttachOutsideClickDismiss(menu);
+        menu.Opened += (_, _) => onOpenStateChanged(true);
+        menu.Closed += (_, _) => onOpenStateChanged(false);
+
+        var clearItem = new MenuItem { Header = AppLocalization.T("Str_ClearAppStripMemory") };
+        clearItem.Click += (_, _) => onClear();
+        menu.Items.Add(clearItem);
+        menu.Placement = PlacementMode.Bottom;
+        return menu;
+    }
+
     public static ContextMenu BuildClipItemMenu(
         ClipItemViewModel vm,
         Action<ClipItemViewModel, bool> onCopy,

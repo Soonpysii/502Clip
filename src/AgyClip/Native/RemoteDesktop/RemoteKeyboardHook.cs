@@ -1,0 +1,130 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using AgyClip.Models;
+
+namespace AgyClip.Native.RemoteDesktop;
+
+/// <summary>
+/// Scoped low-level keyboard interceptor active ONLY while the Remote Desktop Viewer window has focus
+/// and "Grab System Keys" is enabled. Captures Win, Alt+Tab, Win+D, PrintScreen, etc. and forwards them
+/// directly to the remote PC while reserving Ctrl+Alt+Home to locally exit keyboard grab / fullscreen.
+/// </summary>
+public sealed class RemoteKeyboardHook : IDisposable
+{
+    private const int WH_KEYBOARD_LL = 13;
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_KEYUP = 0x0101;
+    private const int WM_SYSKEYDOWN = 0x0104;
+    private const int WM_SYSKEYUP = 0x0105;
+    private const uint LLKHF_EXTENDED = 0x01;
+    private const uint LLKHF_INJECTED = 0x10;
+
+    private const ushort VK_CONTROL = 0x11;
+    private const ushort VK_MENU = 0x12;
+    private const ushort VK_HOME = 0x24;
+
+    private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KBDLLHOOKSTRUCT
+    {
+        public uint vkCode;
+        public uint scanCode;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    private static extern IntPtr GetModuleHandle(string? lpModuleName);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    private readonly LowLevelKeyboardProc _proc;
+    private readonly Func<bool> _shouldIntercept;
+    private readonly Action<ushort, ushort, RemoteKeyFlags> _onKeyForward;
+    private readonly Action _onEscapeGrab;
+    private IntPtr _hookHandle;
+    private bool _disposed;
+
+    public bool IsInstalled => _hookHandle != IntPtr.Zero;
+
+    public RemoteKeyboardHook(
+        Func<bool> shouldIntercept,
+        Action<ushort, ushort, RemoteKeyFlags> onKeyForward,
+        Action onEscapeGrab)
+    {
+        _shouldIntercept = shouldIntercept;
+        _onKeyForward = onKeyForward;
+        _onEscapeGrab = onEscapeGrab;
+        _proc = HookCallback;
+    }
+
+    public void SetEnabled(bool enabled)
+    {
+        if (_disposed) return;
+        if (enabled && _hookHandle == IntPtr.Zero)
+        {
+            using var proc = Process.GetCurrentProcess();
+            using var mod = proc.MainModule;
+            IntPtr hMod = mod is not null ? GetModuleHandle(mod.ModuleName) : IntPtr.Zero;
+            _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, hMod, 0);
+        }
+        else if (!enabled && _hookHandle != IntPtr.Zero)
+        {
+            UnhookWindowsHookEx(_hookHandle);
+            _hookHandle = IntPtr.Zero;
+        }
+    }
+
+    private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && _shouldIntercept())
+        {
+            int msg = wParam.ToInt32();
+            if (msg is WM_KEYDOWN or WM_KEYUP or WM_SYSKEYDOWN or WM_SYSKEYUP)
+            {
+                var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+                if ((info.flags & LLKHF_INJECTED) == 0)
+                {
+                    bool isUp = msg is WM_KEYUP or WM_SYSKEYUP;
+                    bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                    bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+
+                    // Local escape combo: Ctrl+Alt+Home exits grab / fullscreen cleanly
+                    if (!isUp && info.vkCode == VK_HOME && ctrlDown && altDown)
+                    {
+                        _onEscapeGrab();
+                        return new IntPtr(1);
+                    }
+
+                    var flags = RemoteKeyFlags.None;
+                    if (isUp) flags |= RemoteKeyFlags.KeyUp;
+                    if ((info.flags & LLKHF_EXTENDED) != 0) flags |= RemoteKeyFlags.Extended;
+
+                    _onKeyForward((ushort)info.vkCode, (ushort)info.scanCode, flags);
+                    return new IntPtr(1);
+                }
+            }
+        }
+        return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        SetEnabled(false);
+    }
+}

@@ -14,6 +14,10 @@ public sealed class AppSettings
     public string? AirDropSaveDirectory { get; set; }
     public int AirDropMaxStreams { get; set; }
     public List<string> AirDropTrustedDeviceIds { get; set; } = new();
+    public bool RemoteDesktopAllowBackgroundStandby { get; set; }
+    public RemoteQualityPreset RemoteDesktopQualityPreset { get; set; } = RemoteQualityPreset.SmartHybrid;
+    public bool RemoteDesktopClipboardSync { get; set; } = true;
+    public List<RemoteAuthorizedDevice> RemoteDesktopAuthorizedDevices { get; set; } = new();
     public bool IsHiddenToTray { get; set; }
     public DockEdge? CompactPetDockEdge { get; set; }
     public double? CompactPetDockLeft { get; set; }

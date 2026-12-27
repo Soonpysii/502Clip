@@ -551,6 +551,18 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         RefreshActiveGripPet();
     }
 
+    public bool IsActiveAppStripRemembered =>
+        Views.Controllers.WindowLayoutController.HasRememberedAppStripPlacement(_settingsStore.Current, _activeAppKey);
+
+    public string CompactAppRememberTooltip =>
+        AppLocalization.F(IsActiveAppStripRemembered ? "Str_CompactRememberedTooltip" : "Str_CompactRememberTooltip", ActiveAppDisplayName);
+
+    public void RefreshStripPlacementMemoryState()
+    {
+        OnPropertyChanged(nameof(IsActiveAppStripRemembered));
+        OnPropertyChanged(nameof(CompactAppRememberTooltip));
+    }
+
     public void RefreshLocalization()
     {
         if (string.Equals(_activeAppKey, AppProfile.GlobalKey, StringComparison.OrdinalIgnoreCase))
@@ -562,6 +574,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(ScreenshotCacheEmptyHintText));
         OnPropertyChanged(nameof(EmptyTitleText));
         OnPropertyChanged(nameof(EmptyHintText));
+        RefreshStripPlacementMemoryState();
         SyncAirDropStatus(_isAirDropEnabled, _isAirDropActive, _onlineAirDropPeerCount);
         RefreshItems();
         RefreshScreenshotCache();
@@ -653,6 +666,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         ActiveAppDisplayName = label;
         ActiveAppIcon = ImageHelper.FromPngBytes(app.IconPng, decodePixelWidth: 32);
+        RefreshStripPlacementMemoryState();
 
         if (changed || forceSwitch)
         {

@@ -17,6 +17,7 @@ public partial class VerticalStripView : UserControl
     public event EventHandler<MouseButtonEventArgs>? DragSurfaceMouseDown;
     public event EventHandler<UIElement>? GripPetContextMenuRequested;
     public event EventHandler<UIElement>? AppSelectorClicked;
+    public event EventHandler<UIElement>? AppSelectorRightClicked;
     public event EventHandler? CaptureClipboardClicked;
     public event EventHandler? ScreenshotClicked;
     public event EventHandler? TranslateClicked;
@@ -255,6 +256,14 @@ public partial class VerticalStripView : UserControl
         }
     }
     private void AppSelector_Click(object sender, RoutedEventArgs e) => AppSelectorClicked?.Invoke(this, (UIElement)sender);
+    private void AppSelector_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is UIElement el)
+        {
+            AppSelectorRightClicked?.Invoke(this, el);
+            e.Handled = true;
+        }
+    }
     private void Capture_Click(object sender, RoutedEventArgs e) => CaptureClipboardClicked?.Invoke(this, EventArgs.Empty);
     private void Screenshot_Click(object sender, RoutedEventArgs e) => ScreenshotClicked?.Invoke(this, EventArgs.Empty);
     private void Translate_Click(object sender, RoutedEventArgs e) => TranslateClicked?.Invoke(this, EventArgs.Empty);

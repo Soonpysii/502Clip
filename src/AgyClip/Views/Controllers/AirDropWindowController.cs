@@ -36,6 +36,7 @@ public sealed class AirDropWindowController : IDisposable
     private readonly Action _openAirDropTab;
     private readonly Dispatcher _dispatcher;
     private readonly Dictionary<string, AirDropIncomingWindow> _incomingPopups = new(StringComparer.OrdinalIgnoreCase);
+    private readonly RemoteDesktopWindowController? _remoteDesktopController;
     private readonly object _idLock = new();
 
     private string _cachedPetId = string.Empty;
@@ -75,6 +76,21 @@ public sealed class AirDropWindowController : IDisposable
         _panelView.DeviceNameChangedRequested += (_, name) => _settingsStore.Update(s => s.AirDropDeviceName = name);
         _panelView.SaveDirectoryChangedRequested += (_, dir) => _settingsStore.Update(s => s.AirDropSaveDirectory = dir);
         _panelView.SendCurrentClipboardRequested += OnSendCurrentClipboardRequested;
+        if (_airDropService.RemoteDesktop is not null)
+        {
+            _remoteDesktopController = new RemoteDesktopWindowController(
+                _airDropService.RemoteDesktop,
+                _airDropService,
+                _keepAwakeService,
+                _clipboardCoordinator,
+                _settingsStore,
+                ResolvePeerPetVisual,
+                _showToast,
+                _dispatcher);
+            _panelView.IsRemoteAuthorizedProvider = _remoteDesktopController.IsDeviceAuthorized;
+            _panelView.RemoteControlRequested += OnRemoteControlRequested;
+            _panelView.RemoteRevokeAuthRequested += OnRemoteRevokeAuthRequested;
+        }
 
         _airDropService.EnabledChanged += OnEnabledChanged;
         _airDropService.ActiveStateChanged += OnActiveStateChanged;
@@ -253,9 +269,18 @@ public sealed class AirDropWindowController : IDisposable
 
     private void OnTransferActivityChanged(object? sender, bool active)
     {
-        _keepAwakeService.SetTransferHold(active);
+        _keepAwakeService.SetTransferHold(active || _airDropService.RemoteDesktop?.HasActiveSession == true);
         _dispatcher.BeginInvoke(() => GripPetActivityBus.SetTransferGlowActive(active));
     }
+
+    private void OnRemoteControlRequested(object? sender, (AirDropPeerNode Peer, RemoteAccessPermission Permission) args)
+    {
+        if (_remoteDesktopController is not null)
+            _ = _remoteDesktopController.ConnectToPeerAsync(args.Peer, args.Permission);
+    }
+
+    private void OnRemoteRevokeAuthRequested(object? sender, AirDropPeerNode peer) =>
+        _remoteDesktopController?.RevokeDevice(peer);
 
     private void OnEnabledChanged(object? sender, bool enabled) =>
         _dispatcher.BeginInvoke(() =>
@@ -541,6 +566,10 @@ public sealed class AirDropWindowController : IDisposable
         _airDropService.WebDrop.FileReceived -= OnWebDropFileReceived;
         _airDropService.WebDrop.FileDownloaded -= OnWebDropFileDownloaded;
         _panelView.SendCurrentClipboardRequested -= OnSendCurrentClipboardRequested;
+        _panelView.RemoteControlRequested -= OnRemoteControlRequested;
+        _panelView.RemoteRevokeAuthRequested -= OnRemoteRevokeAuthRequested;
+        _panelView.IsRemoteAuthorizedProvider = null;
+        _remoteDesktopController?.Dispose();
         _petCatalog.CatalogChanged -= OnPetCatalogChanged;
         _hostWindow.PreviewDragOver -= OnHostPreviewDragOver;
         _hostWindow.Drop -= OnHostDrop;

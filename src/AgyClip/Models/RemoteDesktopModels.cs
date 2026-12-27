@@ -1,0 +1,243 @@
+namespace AgyClip.Models;
+
+public enum RemoteAccessPermission
+{
+    None = 0,
+    ViewOnly = 1,
+    Control = 2
+}
+
+public enum RemoteQualityPreset
+{
+    SmartHybrid = 0,
+    Performance = 1,
+    CrispRgb = 2
+}
+
+public enum RemoteVideoCodecKind : byte
+{
+    DirtyTilesRgb = 0,
+    H264Software = 1,
+    H264Hardware = 2
+}
+
+public enum RemoteTileEncoding : byte
+{
+    DeflateBgr24 = 0,
+    Jpeg = 1
+}
+
+public enum RemoteSpecialShortcut : byte
+{
+    CtrlShiftEsc = 1,
+    WinD = 2,
+    WinL = 3,
+    AltTab = 4
+}
+
+public enum RemoteMouseButtonKind : byte
+{
+    Left = 1,
+    Right = 2,
+    Middle = 3,
+    XButton1 = 4,
+    XButton2 = 5
+}
+
+public enum RemoteCursorPixelFormat : byte
+{
+    Bgra32 = 0,
+    Monochrome = 1
+}
+
+public enum RemoteFrameType : byte
+{
+    // Control & Input Channel (TCP #1)
+    MouseMove = 0x01,
+    MouseButton = 0x02,
+    MouseWheel = 0x03,
+    KeyEvent = 0x04,
+    ReleaseAllInputs = 0x05,
+    SpecialShortcut = 0x06,
+    SwitchDisplay = 0x07,
+    QualityConfig = 0x08,
+    RequestKeyFrame = 0x09,
+    DisplayTopology = 0x0A,
+    CursorShape = 0x0B,
+    CursorMove = 0x0C,
+    ClipboardSync = 0x0D,
+    Ping = 0x0E,
+    Pong = 0x0F,
+    PermissionChanged = 0x10,
+    Disconnect = 0x11,
+    VideoAck = 0x12,
+
+    // Media Channel (TCP #2)
+    VideoH264Frame = 0x20,
+    SharpSettlePatch = 0x21,
+    DirtyTilesFrame = 0x22
+}
+
+[Flags]
+public enum RemoteKeyFlags : byte
+{
+    None = 0,
+    KeyUp = 1 << 0,
+    Extended = 1 << 1
+}
+
+[Flags]
+public enum RemoteVideoFrameFlags : byte
+{
+    None = 0,
+    KeyFrame = 1 << 0,
+    HardwareEncoded = 1 << 1
+}
+
+public sealed class RemoteAuthorizedDevice
+{
+    public string DeviceId { get; set; } = string.Empty;
+    public string DeviceName { get; set; } = string.Empty;
+    public RemoteAccessPermission Permission { get; set; } = RemoteAccessPermission.Control;
+    public long AuthorizedAtUtcTicks { get; set; }
+}
+
+public sealed class RemoteDisplayInfo
+{
+    public int Index { get; set; }
+    public string DeviceName { get; set; } = string.Empty;
+    public int Left { get; set; }
+    public int Top { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool IsPrimary { get; set; }
+    public double DpiScale { get; set; } = 1.0;
+}
+
+public sealed class RemoteDisplayTopologyPayload
+{
+    public int SelectedIndex { get; set; }
+    public bool IsForegroundElevated { get; set; }
+    public bool IsHostProcessElevated { get; set; }
+    public List<RemoteDisplayInfo> Displays { get; set; } = new();
+}
+
+public sealed class RemoteControlRequestPayload
+{
+    public int ProtocolVersion { get; set; } = 1;
+    public string SessionId { get; set; } = string.Empty;
+    public string ViewerInstanceId { get; set; } = string.Empty;
+    public string ViewerDeviceId { get; set; } = string.Empty;
+    public string ViewerName { get; set; } = string.Empty;
+    public string ViewerPetId { get; set; } = "pixel-cat";
+    public string ViewerPetHash { get; set; } = string.Empty;
+    public RemoteAccessPermission RequestedPermission { get; set; } = RemoteAccessPermission.Control;
+    public RemoteQualityPreset PreferredQuality { get; set; } = RemoteQualityPreset.SmartHybrid;
+    public string PublicKeyBase64 { get; set; } = string.Empty;
+    public string ClientNonceBase64 { get; set; } = string.Empty;
+}
+
+public sealed class RemoteControlAcceptPayload
+{
+    public int ProtocolVersion { get; set; } = 1;
+    public string SessionId { get; set; } = string.Empty;
+    public string MediaToken { get; set; } = string.Empty;
+    public string HostDeviceId { get; set; } = string.Empty;
+    public string HostName { get; set; } = string.Empty;
+    public RemoteAccessPermission GrantedPermission { get; set; }
+    public RemoteVideoCodecKind InitialCodec { get; set; }
+    public string PublicKeyBase64 { get; set; } = string.Empty;
+    public string ServerNonceBase64 { get; set; } = string.Empty;
+    public RemoteDisplayTopologyPayload Topology { get; set; } = new();
+}
+
+public sealed class RemoteControlRejectPayload
+{
+    public string SessionId { get; set; } = string.Empty;
+    public string ReasonCode { get; set; } = "Rejected";
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed class RemoteMediaOpenPayload
+{
+    public string SessionId { get; set; } = string.Empty;
+    public string MediaToken { get; set; } = string.Empty;
+}
+
+public sealed class RemoteDisconnectPayload
+{
+    public string ReasonCode { get; set; } = "Ended";
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed class RemoteClipboardPayload
+{
+    public string OriginNonce { get; set; } = string.Empty;
+    public string? PlainText { get; set; }
+    public string? ImagePngBase64 { get; set; }
+}
+
+public sealed class RemoteAuthDecision
+{
+    public bool Allow { get; set; }
+    public RemoteAccessPermission Permission { get; set; } = RemoteAccessPermission.None;
+    public string? ReasonCode { get; set; }
+
+    public static RemoteAuthDecision Grant(RemoteAccessPermission permission) =>
+        new() { Allow = true, Permission = permission };
+
+    public static RemoteAuthDecision Deny(string reasonCode = "Rejected") =>
+        new() { Allow = false, Permission = RemoteAccessPermission.None, ReasonCode = reasonCode };
+}
+
+public sealed class RemoteIncomingAuthEventArgs
+{
+    private readonly TaskCompletionSource<RemoteAuthDecision> _tcs =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public RemoteIncomingAuthEventArgs(RemoteControlRequestPayload request, string remoteIp)
+    {
+        Request = request;
+        RemoteIp = remoteIp;
+    }
+
+    public RemoteControlRequestPayload Request { get; }
+    public string RemoteIp { get; }
+    public Task<RemoteAuthDecision> Decision => _tcs.Task;
+    public bool IsCompleted => _tcs.Task.IsCompleted;
+    public event Action<string>? Expired;
+
+    public void Complete(RemoteAuthDecision? decision) =>
+        _tcs.TrySetResult(decision ?? RemoteAuthDecision.Deny());
+
+    public void MarkExpired(string reasonCode = "Timeout")
+    {
+        if (_tcs.TrySetResult(RemoteAuthDecision.Deny(reasonCode)))
+        {
+            try { Expired?.Invoke(reasonCode); } catch { }
+        }
+    }
+}
+
+public sealed class RemoteSessionTelemetry
+{
+    public double Fps { get; set; }
+    public int RttMs { get; set; }
+    public double BitrateMbps { get; set; }
+    public RemoteVideoCodecKind ActiveCodec { get; set; }
+    public bool IsSharpSettled { get; set; }
+    public bool IsForegroundElevated { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+}
+
+public sealed class RemoteHostSessionInfo
+{
+    public string SessionId { get; set; } = string.Empty;
+    public string ViewerDeviceId { get; set; } = string.Empty;
+    public string ViewerName { get; set; } = string.Empty;
+    public string ViewerIp { get; set; } = string.Empty;
+    public RemoteAccessPermission Permission { get; set; }
+    public bool IsForegroundElevated { get; set; }
+    public bool IsHostProcessElevated { get; set; }
+}

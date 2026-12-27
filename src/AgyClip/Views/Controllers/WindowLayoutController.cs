@@ -25,6 +25,7 @@ public sealed class WindowLayoutController : IDisposable
     private readonly Action<WindowDisplayMode>? _onAutoSwitchStripMode;
 
     public bool IsResizing { get; private set; }
+    public event EventHandler? StripPlacementMemoryChanged;
 
     public WindowLayoutController(
         Window window,
@@ -153,7 +154,7 @@ public sealed class WindowLayoutController : IDisposable
         _window.Height = Net48Compat.Clamp(_window.Height + dy, MinCompactVerticalHeight, 960);
     }
 
-    public void CompleteResize(WindowDisplayMode mode, bool isCollapsed)
+    public void CompleteResize(WindowDisplayMode mode, bool isCollapsed, string? activeAppKey = null)
     {
         IsResizing = false;
         if (!isCollapsed && mode is WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical)
@@ -167,29 +168,137 @@ public sealed class WindowLayoutController : IDisposable
             if (Math.Abs(safe.X - _window.Left) > 0.5 || Math.Abs(safe.Y - _window.Top) > 0.5)
                 MoveWindowTo(safe.X, safe.Y, animate: true);
         }
-        SaveGeometry(mode, isCollapsed);
+        SaveGeometry(mode, isCollapsed, autoRememberIfUnremembered: true, activeAppKey: activeAppKey);
     }
 
-    public void RecordManualStripModePreference(WindowDisplayMode mode)
+    public static bool TryRememberAppStripPlacementIfUnremembered(
+        IAppSettingsStore settingsStore,
+        string? appKey,
+        WindowDisplayMode mode,
+        double left,
+        double top,
+        double length)
     {
-        if (_settingsStore.Current.CompactStripAutoHideAsPet)
-            return;
+        if (HasRememberedAppStripPlacement(settingsStore.Current, appKey))
+            return false;
+
+        return TryRememberAppStripPlacement(settingsStore, appKey, mode, left, top, length);
+    }
+
+    public static bool TryRememberAppStripPlacement(
+        IAppSettingsStore settingsStore,
+        string? appKey,
+        WindowDisplayMode mode,
+        double left,
+        double top,
+        double length)
+    {
+        if (mode is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical))
+            return false;
+
+        if (string.IsNullOrWhiteSpace(appKey) || settingsStore.Current.IsFullscreenPlacementExcluded(appKey))
+            return false;
+
+        var placementKey = AppSettings.BuildFullscreenPlacementKey(appKey, mode);
+        if (placementKey is null)
+            return false;
+
+        var normalizedApp = appKey!.Trim().ToLowerInvariant();
+        settingsStore.Update(s =>
+        {
+            s.FullscreenPreferredStripModes[normalizedApp] = mode;
+            s.FullscreenStripPlacements[placementKey] = new AppStripPlacement
+            {
+                Left = left,
+                Top = top,
+                Length = length
+            };
+        });
+        return true;
+    }
+
+    public static bool TryClearAppStripPlacement(IAppSettingsStore settingsStore, string? appKey)
+    {
+        if (string.IsNullOrWhiteSpace(appKey))
+            return false;
+
+        var normalizedApp = appKey!.Trim().ToLowerInvariant();
+        var hKey = AppSettings.BuildFullscreenPlacementKey(normalizedApp, WindowDisplayMode.CompactHorizontal);
+        var vKey = AppSettings.BuildFullscreenPlacementKey(normalizedApp, WindowDisplayMode.CompactVertical);
+
+        bool removed = false;
+        settingsStore.Update(s =>
+        {
+            removed |= s.FullscreenPreferredStripModes.Remove(normalizedApp);
+            if (hKey is not null) removed |= s.FullscreenStripPlacements.Remove(hKey);
+            if (vKey is not null) removed |= s.FullscreenStripPlacements.Remove(vKey);
+        });
+        return removed;
+    }
+
+    public static bool HasRememberedAppStripPlacement(AppSettings settings, string? appKey)
+    {
+        if (string.IsNullOrWhiteSpace(appKey) || settings.IsFullscreenPlacementExcluded(appKey))
+            return false;
+
+        var normalized = appKey!.Trim().ToLowerInvariant();
+        if (settings.FullscreenPreferredStripModes.ContainsKey(normalized))
+            return true;
+
+        var hKey = AppSettings.BuildFullscreenPlacementKey(normalized, WindowDisplayMode.CompactHorizontal);
+        var vKey = AppSettings.BuildFullscreenPlacementKey(normalized, WindowDisplayMode.CompactVertical);
+        return (hKey is not null && settings.FullscreenStripPlacements.ContainsKey(hKey)) ||
+               (vKey is not null && settings.FullscreenStripPlacements.ContainsKey(vKey));
+    }
+
+    public bool TryAutoRememberStripPlacementIfUnremembered(string? activeAppKey, WindowDisplayMode mode, bool isCollapsed)
+    {
+        if (!_window.IsLoaded || isCollapsed || _settingsStore.Current.CompactStripAutoHideAsPet)
+            return false;
 
         if (mode is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical))
-            return;
+            return false;
 
-        if (_foregroundTracker?.CurrentApp is not { } currentApp ||
-            _settingsStore.Current.IsFullscreenPlacementExcluded(currentApp.AppKey) ||
-            !_foregroundTracker.IsForegroundWindowCurrentlyFullScreen())
-        {
-            return;
-        }
-
-        var normalizedApp = currentApp.AppKey.Trim().ToLowerInvariant();
-        _settingsStore.Update(s => s.FullscreenPreferredStripModes[normalizedApp] = mode);
+        string? appKey = ResolveTargetAppKey(activeAppKey);
+        double length = mode == WindowDisplayMode.CompactHorizontal ? _window.Width : _window.Height;
+        bool saved = TryRememberAppStripPlacementIfUnremembered(_settingsStore, appKey, mode, _window.Left, _window.Top, length);
+        if (saved)
+            StripPlacementMemoryChanged?.Invoke(this, EventArgs.Empty);
+        return saved;
     }
 
-    public void SaveGeometry(WindowDisplayMode mode, bool isCollapsed)
+    public bool RememberCurrentAppStripPlacement(string? activeAppKey, WindowDisplayMode mode, bool isCollapsed)
+    {
+        if (!_window.IsLoaded || isCollapsed)
+            return false;
+
+        if (mode is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical))
+            return false;
+
+        string? appKey = ResolveTargetAppKey(activeAppKey);
+        double length = mode == WindowDisplayMode.CompactHorizontal ? _window.Width : _window.Height;
+        bool saved = TryRememberAppStripPlacement(_settingsStore, appKey, mode, _window.Left, _window.Top, length);
+        if (saved)
+            StripPlacementMemoryChanged?.Invoke(this, EventArgs.Empty);
+        return saved;
+    }
+
+    public bool ClearAppStripPlacement(string? activeAppKey)
+    {
+        string? appKey = ResolveTargetAppKey(activeAppKey);
+        bool cleared = TryClearAppStripPlacement(_settingsStore, appKey);
+        if (cleared)
+            StripPlacementMemoryChanged?.Invoke(this, EventArgs.Empty);
+        return cleared;
+    }
+
+    private string? ResolveTargetAppKey(string? activeAppKey) =>
+        !string.IsNullOrWhiteSpace(activeAppKey) &&
+        !string.Equals(activeAppKey, AppProfile.GlobalKey, StringComparison.OrdinalIgnoreCase)
+            ? activeAppKey
+            : _foregroundTracker?.CurrentApp?.AppKey;
+
+    public void SaveGeometry(WindowDisplayMode mode, bool isCollapsed, bool autoRememberIfUnremembered = false, string? activeAppKey = null)
     {
         if (!_window.IsLoaded)
             return;
@@ -205,18 +314,6 @@ public sealed class WindowLayoutController : IDisposable
         double l = _window.Left;
         double t = _window.Top;
 
-        string? fsKey = null;
-        string? fsAppKey = null;
-        if (mode is WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical &&
-            _foregroundTracker?.CurrentApp is { } currentApp &&
-            !_settingsStore.Current.IsFullscreenPlacementExcluded(currentApp.AppKey) &&
-            _foregroundTracker.IsForegroundWindowCurrentlyFullScreen())
-        {
-            fsKey = AppSettings.BuildFullscreenPlacementKey(currentApp.AppKey, mode);
-            if (fsKey is not null)
-                fsAppKey = currentApp.AppKey.Trim().ToLowerInvariant();
-        }
-
         _settingsStore.Update(s =>
         {
             switch (mode)
@@ -225,21 +322,11 @@ public sealed class WindowLayoutController : IDisposable
                     s.CompactHorizontalWidth = w;
                     s.CompactHorizontalLeft = l;
                     s.CompactHorizontalTop = t;
-                    if (fsKey is not null && fsAppKey is not null)
-                    {
-                        s.FullscreenStripPlacements[fsKey] = new AppStripPlacement { Left = l, Top = t, Length = w };
-                        s.FullscreenPreferredStripModes[fsAppKey] = mode;
-                    }
                     break;
                 case WindowDisplayMode.CompactVertical:
                     s.CompactVerticalHeight = h;
                     s.CompactVerticalLeft = l;
                     s.CompactVerticalTop = t;
-                    if (fsKey is not null && fsAppKey is not null)
-                    {
-                        s.FullscreenStripPlacements[fsKey] = new AppStripPlacement { Left = l, Top = t, Length = h };
-                        s.FullscreenPreferredStripModes[fsAppKey] = mode;
-                    }
                     break;
                 default:
                     s.WindowWidth = w;
@@ -252,18 +339,24 @@ public sealed class WindowLayoutController : IDisposable
                     break;
             }
         });
+
+        if (autoRememberIfUnremembered)
+            TryAutoRememberStripPlacementIfUnremembered(activeAppKey, mode, isCollapsed);
     }
 
     private void OnForegroundStateChanged(object? sender, ForegroundWindowState state)
     {
-        // Edge-docked compact pet mode always has highest priority over per-app fullscreen memory
+        // Edge-docked compact pet mode always has highest priority over per-app strip memory
         if (_settingsStore.Current.CompactStripAutoHideAsPet)
             return;
 
-        if (!state.IsFullScreen || _stateProvider is null)
+        if (_stateProvider is null)
             return;
 
         if (_settingsStore.Current.IsFullscreenPlacementExcluded(state.App.AppKey))
+            return;
+
+        if (!HasRememberedAppStripPlacement(_settingsStore.Current, state.App.AppKey))
             return;
 
         _window.Dispatcher.BeginInvoke(() =>
@@ -303,8 +396,7 @@ public sealed class WindowLayoutController : IDisposable
             return null;
 
         if (_foregroundTracker?.CurrentApp is not { } app ||
-            _settingsStore.Current.IsFullscreenPlacementExcluded(app.AppKey) ||
-            !_foregroundTracker.IsForegroundWindowCurrentlyFullScreen())
+            _settingsStore.Current.IsFullscreenPlacementExcluded(app.AppKey))
         {
             return null;
         }

@@ -12,11 +12,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
-    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>502Clip</AssemblyName>
     <RootNamespace>AgyClip</RootNamespace>
-    <Version>2.4.1</Version>
+    <Version>2.5.0</Version>
     <Authors>SoonpySii</Authors>
     <Company>SoonpySii</Company>
     <Product>502Clip</Product>

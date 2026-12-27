@@ -98,6 +98,9 @@ public partial class AirDropPanelView : UserControl
     public event EventHandler<string>? DeviceNameChangedRequested;
     public event EventHandler<string>? SaveDirectoryChangedRequested;
     public event EventHandler<AirDropPeerNode>? SendCurrentClipboardRequested;
+    public event EventHandler<(AirDropPeerNode Peer, RemoteAccessPermission Permission)>? RemoteControlRequested;
+    public event EventHandler<AirDropPeerNode>? RemoteRevokeAuthRequested;
+    public Func<string?, bool>? IsRemoteAuthorizedProvider { get; set; }
 
     public AirDropPanelView()
     {
@@ -376,6 +379,23 @@ public partial class AirDropPanelView : UserControl
         var sendClip = new MenuItem { Header = AppLocalization.T("Str_AirDrop_PeerSendClipboard") };
         sendClip.Click += (_, _) => SendClipboardToPeer(peer);
         menu.Items.Add(sendClip);
+
+        menu.Items.Add(new Separator());
+
+        var remoteCtrl = new MenuItem { Header = AppLocalization.T("Str_Remote_MenuControl") };
+        remoteCtrl.Click += (_, _) => RemoteControlRequested?.Invoke(this, (peer, RemoteAccessPermission.Control));
+        menu.Items.Add(remoteCtrl);
+
+        var remoteView = new MenuItem { Header = AppLocalization.T("Str_Remote_MenuViewOnly") };
+        remoteView.Click += (_, _) => RemoteControlRequested?.Invoke(this, (peer, RemoteAccessPermission.ViewOnly));
+        menu.Items.Add(remoteView);
+
+        if (IsRemoteAuthorizedProvider?.Invoke(peer.DeviceId) == true)
+        {
+            var revokeRemote = new MenuItem { Header = AppLocalization.T("Str_Remote_MenuRevokeAuth") };
+            revokeRemote.Click += (_, _) => RemoteRevokeAuthRequested?.Invoke(this, peer);
+            menu.Items.Add(revokeRemote);
+        }
 
         menu.Items.Add(new Separator());
 
@@ -914,6 +934,7 @@ public partial class AirDropPanelView : UserControl
     private void SendFiles_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } PickAndSendFilesToPeer(_selectedPeer); }
     private void SendFolder_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } PickAndSendFolderToPeer(_selectedPeer); }
     private void SendClipboard_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } SendClipboardToPeer(_selectedPeer); }
+    private void RemoteDesktop_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } RemoteControlRequested?.Invoke(this, (_selectedPeer, RemoteAccessPermission.Control)); }
     private void CancelTransfer_Click(object sender, RoutedEventArgs e) => _activeSendCts?.Cancel();
 
     private void TogglePhoneQr_Click(object sender, RoutedEventArgs e)

@@ -7,6 +7,7 @@ using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
+using AgyClip.Services.RemoteDesktop;
 using AgyClip.Storage;
 using AgyClip.Views;
 using AgyClip.Views.Controllers;
@@ -27,6 +28,7 @@ public partial class App : System.Windows.Application
     private IGripPetGrowthService? _gripPetGrowth;
     private AppIconCoordinator? _appIconCoordinator;
     private AirDropService? _airDropService;
+    private RemoteDesktopService? _remoteDesktopService;
     private ForegroundTrackerService? _foregroundTracker;
     private ClipboardCoordinatorService? _clipboardCoordinator;
     private TrayIconController? _trayController;
@@ -64,6 +66,7 @@ public partial class App : System.Windows.Application
         _gripPetGrowth = new GripPetGrowthService(petsDir);
         _appIconCoordinator = new AppIconCoordinator(_gripPetCatalog, _gripPetGrowth, _settingsStore);
         _airDropService = new AirDropService(_settingsStore);
+        _remoteDesktopService = new RemoteDesktopService(_settingsStore, _airDropService);
         _foregroundTracker = new ForegroundTrackerService(_libraryService, _settingsStore);
         _clipboardCoordinator = new ClipboardCoordinatorService(_libraryService, _foregroundTracker, _settingsStore);
         var windowPinService = new WindowPinService(new Win32TopmostWindow());
@@ -120,6 +123,17 @@ public partial class App : System.Windows.Application
 
     private void ExitApplication()
     {
+        if (_remoteDesktopService?.HasActiveSession == true)
+        {
+            var resRemote = System.Windows.MessageBox.Show(
+                AppLocalization.T("Str_Remote_ExitConfirmMsg"),
+                AppLocalization.T("Str_PromptTitle"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (resRemote != MessageBoxResult.Yes)
+                return;
+            _remoteDesktopService.DisconnectAllSessions("Quit");
+        }
         if (_airDropService?.HasActiveTransfer == true)
         {
             var result = System.Windows.MessageBox.Show(
@@ -157,6 +171,7 @@ public partial class App : System.Windows.Application
         {
             PetSparkleOverlayWindow.Shutdown();
             RapidOcrProcessService.Shutdown();
+            _remoteDesktopService?.Dispose();
             _airDropService?.Dispose();
             _gripPetGrowth?.Flush();
             _foregroundTracker?.Dispose();

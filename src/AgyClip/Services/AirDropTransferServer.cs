@@ -599,6 +599,8 @@ public sealed class AirDropTransferServer : IDisposable
     public Func<AirDropBeacon>? BeaconProvider { get; set; }
     public Func<string, byte[]?>? AvatarProvider { get; set; }
     public Func<IReadOnlyList<AirDropEndpointInfo>>? LocalEndpointsProvider { get; set; }
+    public Func<Socket, Stream, int, string, CancellationToken, Task>? RemoteControlRequestHandler { get; set; }
+    public Func<Socket, Stream, int, string, CancellationToken, Task>? RemoteMediaOpenHandler { get; set; }
     public int OfferTimeoutMs { get; set; } = 60000;
     public int ListeningPort => _listeningPort;
     public bool IsRunning => _cts is not null;
@@ -797,6 +799,16 @@ public sealed class AirDropTransferServer : IDisposable
                         case AirDropCommand.SmallStreamOpen:
                             var smallAuth = await AirDropFraming.ReadJsonPayloadAsync<AirDropSmallStreamOpenAuth>(stream, len, ct).ConfigureAwait(false);
                             await HandleSmallStreamAsync(socket, stream, smallAuth, ct).ConfigureAwait(false);
+                            return;
+
+                        case AirDropCommand.RemoteControlRequest:
+                            if (RemoteControlRequestHandler is not null)
+                                await RemoteControlRequestHandler(socket, stream, len, remoteIp, ct).ConfigureAwait(false);
+                            return;
+
+                        case AirDropCommand.RemoteMediaOpen:
+                            if (RemoteMediaOpenHandler is not null)
+                                await RemoteMediaOpenHandler(socket, stream, len, remoteIp, ct).ConfigureAwait(false);
                             return;
                     }
                 }

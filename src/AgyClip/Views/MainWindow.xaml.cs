@@ -65,6 +65,7 @@ public partial class MainWindow : Window
 
         _dragController = new WindowDragController(this);
         _layoutController = new WindowLayoutController(this, _settingsStore, _foregroundTracker, () => (_viewModel.DisplayMode, _dragController.IsDragging), mode => SetDisplayMode(mode, isAutoSwitch: true));
+        _layoutController.StripPlacementMemoryChanged += (_, _) => _viewModel.RefreshStripPlacementMemoryState();
         _layoutController.ApplyDimensions(Settings.DisplayMode);
         _screenshotController = new ScreenshotController(this, _library, _settingsStore, _foregroundTracker, _clipboardCoordinator, _screenshotCache, _viewModel, ShowToast, RestoreAfterScreenshot, open => _isDialogOpen = open);
         _windowPinController = new WindowPinDropController(this, windowPinService, _settingsStore);
@@ -82,7 +83,7 @@ public partial class MainWindow : Window
         {
             _edgeDock.SnapAfterDrag();
             _viewModel.IsLockedExpanded = !Settings.AutoHideWhenDocked || _edgeDock.CurrentEdge == DockEdge.None;
-            _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
+            _layoutController.SaveGeometry(_viewModel.DisplayMode, _edgeDock.IsCollapsed, autoRememberIfUnremembered: true, activeAppKey: _viewModel.ActiveAppKey);
         };
 
         _hotkeys = new WindowHotkeyController();
@@ -148,7 +149,8 @@ public partial class MainWindow : Window
         StandardView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
         HorizontalView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         HorizontalView.GripPetContextMenuRequested += (_, target) => ShowGripPetMenu(target);
-        HorizontalView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
+        HorizontalView.AppSelectorClicked += (_, _) => RememberCurrentAppStripPlacement();
+        HorizontalView.AppSelectorRightClicked += (_, target) => ShowCompactAppMemoryMenu(target);
         HorizontalView.PinnedWindowsBadgeClicked += (_, _) => _windowPinController.UnpinAll();
         HorizontalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
         HorizontalView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
@@ -159,11 +161,12 @@ public partial class MainWindow : Window
         HorizontalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
         HorizontalView.ItemsReordered += (_, ids) => _viewModel.ReorderItems(ids);
         HorizontalView.ResizeWidthDelta += (_, dx) => _layoutController.ResizeHorizontalWidth(dx);
-        HorizontalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
+        HorizontalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed, _viewModel.ActiveAppKey);
 
         VerticalView.DragSurfaceMouseDown += OnDragSurfaceMouseDown;
         VerticalView.GripPetContextMenuRequested += (_, target) => ShowGripPetMenu(target);
-        VerticalView.AppSelectorClicked += (_, target) => ShowAppSelectorMenu(target);
+        VerticalView.AppSelectorClicked += (_, _) => RememberCurrentAppStripPlacement();
+        VerticalView.AppSelectorRightClicked += (_, target) => ShowCompactAppMemoryMenu(target);
         VerticalView.PinnedWindowsBadgeClicked += (_, _) => _windowPinController.UnpinAll();
         VerticalView.CaptureClipboardClicked += (_, _) => CaptureCurrentClipboardIntoActiveView();
         VerticalView.ScreenshotClicked += async (_, _) => await StartScreenshotAsync();
@@ -174,7 +177,7 @@ public partial class MainWindow : Window
         VerticalView.ItemContextMenuRequested += (_, req) => ShowClipContextMenu(req.Target, req.Item);
         VerticalView.ItemsReordered += (_, ids) => _viewModel.ReorderItems(ids);
         VerticalView.ResizeHeightDelta += (_, dy) => _layoutController.ResizeVerticalHeight(dy);
-        VerticalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed);
+        VerticalView.ResizeCompleted += (_, _) => _layoutController.CompleteResize(_viewModel.DisplayMode, _edgeDock.IsCollapsed, _viewModel.ActiveAppKey);
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -249,8 +252,7 @@ public partial class MainWindow : Window
         if (newMode != WindowDisplayMode.Standard && _viewModel.ScopeMode is ViewScopeMode.ScreenshotHistory or ViewScopeMode.AirDrop)
             _viewModel.ScopeMode = ViewScopeMode.CurrentApp;
         _settingsStore.Update(s => s.DisplayMode = newMode);
-        if (!isAutoSwitch) _layoutController.RecordManualStripModePreference(newMode);
-        if (IsVisible) { _layoutController.PositionForMode(newMode, _edgeDock.CurrentEdge); _edgeDock.SyncPolling(); AnimateShellEntrance(); }
+        if (IsVisible) { _layoutController.PositionForMode(newMode, _edgeDock.CurrentEdge); _edgeDock.SyncPolling(); AnimateShellEntrance(); if (!isAutoSwitch) _layoutController.TryAutoRememberStripPlacementIfUnremembered(_viewModel.ActiveAppKey, newMode, _edgeDock.IsCollapsed); }
     }
 
     public void InitializeHiddenInTray() { new WindowInteropHelper(this).EnsureHandle(); _viewModel.RefreshApps(); if (_foregroundTracker.CurrentApp is not null) _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true); else _viewModel.RefreshItems(); }
@@ -284,6 +286,9 @@ public partial class MainWindow : Window
     }
 
     public void ForceClose() { _allowRealClose = true; Close(); }
+
+    private void RememberCurrentAppStripPlacement() { if (_layoutController.RememberCurrentAppStripPlacement(_viewModel.ActiveAppKey, _viewModel.DisplayMode, _edgeDock.IsCollapsed)) { _viewModel.RefreshStripPlacementMemoryState(); Controls.GripPetActivityBus.PulseCopyFlash(); ShowSoftToast(AppLocalization.F("Str_ToastAppStripRemembered", _viewModel.ActiveAppDisplayName)); } }
+    private void ShowCompactAppMemoryMenu(UIElement target) { if (!_viewModel.IsActiveAppStripRemembered) return; var menu = ClipContextMenuBuilder.BuildCompactAppMemoryMenu(onClear: () => { if (_layoutController.ClearAppStripPlacement(_viewModel.ActiveAppKey)) { _viewModel.RefreshStripPlacementMemoryState(); ShowSoftToast(AppLocalization.F("Str_ToastAppStripCleared", _viewModel.ActiveAppDisplayName)); } }, onOpenStateChanged: open => _isContextMenuOpen = open); menu.PlacementTarget = target; menu.IsOpen = true; }
 
     private void ShowAppSelectorMenu(UIElement placementTarget)
     {

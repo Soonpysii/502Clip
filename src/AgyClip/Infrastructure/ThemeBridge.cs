@@ -8,9 +8,9 @@ using MediaColor = System.Windows.Media.Color;
 namespace AgyClip.Infrastructure;
 
 /// <summary>
-/// Synchronizes AppThemeService ("light" / "dark" / "glass-light" / "glass-dark") into WPF Application.Current.Resources
-/// so every {DynamicResource *Brush} switches cleanly in real time, and updates native Win32 title bars.
-/// Zero shaders / zero DropShadowEffect: Liquid Glass themes use dense frosted optical gradients + specular rims.
+/// Synchronizes AppThemeService (4 core themes + 12 curated AAA-contrast Natural UI palettes) into WPF
+/// Application.Current.Resources so every {DynamicResource *Brush} updates live, and matches Win11 native title bars.
+/// Zero shaders / zero DropShadowEffect.
 /// </summary>
 public static class ThemeBridge
 {
@@ -31,7 +31,7 @@ public static class ThemeBridge
         {
             var hwnd = new WindowInteropHelper(window).Handle;
             if (hwnd != IntPtr.Zero)
-                Win32WindowStyles.ApplyImmersiveDarkTitleBar(hwnd, AppThemeService.IsDark);
+                ApplyDescriptorToTitleBar(hwnd, AppThemeService.CurrentDescriptor);
         }
 
         if (new WindowInteropHelper(window).Handle != IntPtr.Zero)
@@ -51,20 +51,28 @@ public static class ThemeBridge
             app.Dispatcher.Invoke(() => ApplyToApplicationResources(theme));
     }
 
-    private static void ApplyToApplicationResources(string theme)
+    public static ResourceDictionary BuildThemeDictionary(string? theme)
     {
-        var app = System.Windows.Application.Current;
-        if (app is null) return;
+        var desc = AppThemeService.GetDescriptor(theme);
+        if (desc.IsNatural)
+            return BuildNaturalPaletteDictionary(desc);
 
-        var normalized = AppThemeService.NormalizeTheme(theme);
-        bool dark = AppThemeService.IsDark;
-        var newDict = normalized switch
+        return desc.Id switch
         {
             AppThemeService.Dark => BuildDarkDictionary(),
             AppThemeService.GlassLight => BuildGlassLightDictionary(),
             AppThemeService.GlassDark => BuildGlassDarkDictionary(),
             _ => BuildLightDictionary()
         };
+    }
+
+    private static void ApplyToApplicationResources(string theme)
+    {
+        var app = System.Windows.Application.Current;
+        if (app is null) return;
+
+        var desc = AppThemeService.GetDescriptor(theme);
+        var newDict = BuildThemeDictionary(desc.Id);
 
         var merged = app.Resources.MergedDictionaries;
         if (_activeDict is not null)
@@ -74,24 +82,171 @@ public static class ThemeBridge
             {
                 merged[idx] = newDict;
                 _activeDict = newDict;
-                SyncAllWindowTitleBars(app, dark);
+                SyncAllWindowTitleBars(app, desc);
                 return;
             }
         }
 
         merged.Add(newDict);
         _activeDict = newDict;
-        SyncAllWindowTitleBars(app, dark);
+        SyncAllWindowTitleBars(app, desc);
     }
 
-    private static void SyncAllWindowTitleBars(System.Windows.Application app, bool dark)
+    private static void SyncAllWindowTitleBars(System.Windows.Application app, ThemePaletteDescriptor desc)
     {
         foreach (Window win in app.Windows)
         {
             var hwnd = new WindowInteropHelper(win).Handle;
             if (hwnd != IntPtr.Zero)
-                Win32WindowStyles.ApplyImmersiveDarkTitleBar(hwnd, dark);
+                ApplyDescriptorToTitleBar(hwnd, desc);
         }
+    }
+
+    private static void ApplyDescriptorToTitleBar(IntPtr hwnd, ThemePaletteDescriptor desc)
+    {
+        if (desc.IsNatural)
+            Win32WindowStyles.ApplyImmersiveDarkTitleBar(hwnd, desc.IsDark, desc.Bg.R, desc.Bg.G, desc.Bg.B);
+        else
+            Win32WindowStyles.ApplyImmersiveDarkTitleBar(hwnd, desc.IsDark);
+    }
+
+    private static ResourceDictionary BuildNaturalPaletteDictionary(ThemePaletteDescriptor p)
+    {
+        var d = new ResourceDictionary();
+        var bg = ToColor(p.Bg);
+        var surface = ToColor(p.Surface);
+        var accent = ToColor(p.Accent);
+        var text = ToColor(p.Text);
+        var white = MediaColor.FromRgb(0xFF, 0xFF, 0xFF);
+        var black = MediaColor.FromRgb(0x00, 0x00, 0x00);
+
+        // Compute WCAG relative luminance of accent to guarantee AAA/AA+ button & checkmark legibility
+        bool brightAccent = RelativeLuminance(accent) > 0.34;
+        var accentInk = brightAccent ? (p.IsDark ? bg : text) : white;
+
+        if (!p.IsDark)
+        {
+            // Natural Light UI (e.g., Glacier Slate, Monsoon Moss, Sahara Dune, Birch Paper, Lavender Meadow, Coral Lagoon)
+            var card = Blend(bg, white, 0.58);
+            var cardHover = Blend(bg, white, 0.78);
+            var elevated = Blend(bg, white, 0.84);
+            var input = Blend(bg, white, 0.76);
+            var menu = WithAlpha(Blend(bg, white, 0.74), 0xFC);
+
+            d["BgPrimaryBrush"] = Brush(bg);
+            d["BgSecondaryBrush"] = Brush(surface);
+            d["BgSegmentedTrackBrush"] = Brush(Blend(surface, text, 0.04));
+            d["BgGripPillBrush"] = Brush(surface);
+            d["BgCardBrush"] = Brush(card);
+            d["BgCardHoverBrush"] = Brush(cardHover);
+            d["BgElevatedBrush"] = Brush(elevated);
+            d["BgInputBrush"] = Brush(input);
+            d["BgMenuBrush"] = Brush(menu);
+            d["BgHoverTintBrush"] = Brush(WithAlpha(text, 0x12));
+            d["BgSubtleHoverBrush"] = Brush(Blend(surface, text, 0.07));
+            d["BgStageBrush"] = Brush(bg);
+
+            d["BorderSubtleBrush"] = Brush(Blend(surface, text, 0.11));
+            d["BorderDividerBrush"] = Brush(Blend(surface, text, 0.15));
+            d["BorderStrongBrush"] = Brush(Blend(surface, text, 0.24));
+
+            d["AccentBrush"] = Brush(accent);
+            d["SuccessBrush"] = Brush(0x2E, 0x9E, 0x54);
+            d["SuccessBgBrush"] = Brush(Blend(bg, MediaColor.FromRgb(0x2E, 0x9E, 0x54), 0.12));
+            d["SuccessChipBgBrush"] = Brush(Blend(bg, MediaColor.FromRgb(0x2E, 0x9E, 0x54), 0.18));
+            d["SuccessChipInkBrush"] = Brush(0x16, 0x6B, 0x35);
+            d["WarningBrush"] = Brush(0xD9, 0x77, 0x06);
+            d["BrandOrangeBrush"] = Brush(accent);
+            d["BrandOrangeSoftBrush"] = Brush(Blend(bg, accent, 0.13));
+            d["DangerBrush"] = Brush(0xDC, 0x35, 0x35);
+
+            d["TextPrimaryBrush"] = Brush(text);
+            d["TextSecondaryBrush"] = Brush(Blend(text, bg, 0.34));
+            d["TextMutedBrush"] = Brush(Blend(text, bg, 0.54));
+            d["GripThumbBrush"] = Brush(Blend(surface, text, 0.28));
+            d["CaretBrush"] = Brush(accent);
+            d["SelectionBgBrush"] = Brush(Blend(bg, accent, 0.24));
+            d["DropOverlayBgBrush"] = Brush(WithAlpha(Blend(bg, accent, 0.15), 0xF0));
+
+            d["ShellSurfaceBrush"] = Linear(
+                (Blend(bg, white, 0.32), 0.0),
+                (bg, 0.52),
+                (surface, 1.0));
+            d["ShellGlassSheenBrush"] = Brush(0x00, 0xFF, 0xFF, 0xFF);
+            d["ShellInnerHighlightBrush"] = Linear(
+                (MediaColor.FromArgb(0xE8, 0xFF, 0xFF, 0xFF), 0.0),
+                (MediaColor.FromArgb(0x52, 0xFF, 0xFF, 0xFF), 0.35),
+                (MediaColor.FromArgb(0x18, 0xFF, 0xFF, 0xFF), 1.0));
+            d["PrimaryButtonGradientBrush"] = Linear(
+                (Blend(accent, white, 0.08), 0.0),
+                (Blend(accent, text, 0.10), 1.0));
+            d["BrandOrangeGradientBrush"] = Linear(
+                (Blend(accent, white, 0.12), 0.0),
+                (Blend(accent, text, 0.08), 1.0));
+        }
+        else
+        {
+            // Natural Dark UI (e.g., Midnight Pine, Volcanic Basalt, Deep Tide, Aurora Night, Fern Hollow, Alpine Dusk)
+            var track = Blend(bg, black, 0.24);
+            var elevated = Blend(surface, text, 0.07);
+            var cardHover = Blend(surface, text, 0.05);
+            var input = Blend(bg, black, 0.18);
+
+            d["BgPrimaryBrush"] = Brush(bg);
+            d["BgSecondaryBrush"] = Brush(surface);
+            d["BgSegmentedTrackBrush"] = Brush(track);
+            d["BgGripPillBrush"] = Brush(Blend(surface, text, 0.06));
+            d["BgCardBrush"] = Brush(surface);
+            d["BgCardHoverBrush"] = Brush(cardHover);
+            d["BgElevatedBrush"] = Brush(elevated);
+            d["BgInputBrush"] = Brush(input);
+            d["BgMenuBrush"] = Brush(WithAlpha(surface, 0xFA));
+            d["BgHoverTintBrush"] = Brush(WithAlpha(text, 0x18));
+            d["BgSubtleHoverBrush"] = Brush(Blend(surface, text, 0.11));
+            d["BgStageBrush"] = Brush(Blend(bg, surface, 0.55));
+
+            d["BorderSubtleBrush"] = Brush(Blend(surface, text, 0.12));
+            d["BorderDividerBrush"] = Brush(Blend(surface, text, 0.10));
+            d["BorderStrongBrush"] = Brush(Blend(surface, text, 0.20));
+
+            d["AccentBrush"] = Brush(accent);
+            d["SuccessBrush"] = Brush(0x3E, 0xCF, 0x7A);
+            d["SuccessBgBrush"] = Brush(WithAlpha(MediaColor.FromRgb(0x3E, 0xCF, 0x7A), 0x24));
+            d["SuccessChipBgBrush"] = Brush(WithAlpha(MediaColor.FromRgb(0x3E, 0xCF, 0x7A), 0x2E));
+            d["SuccessChipInkBrush"] = Brush(0x78, 0xEB, 0xA4);
+            d["WarningBrush"] = Brush(0xF5, 0xA6, 0x23);
+            d["BrandOrangeBrush"] = Brush(accent);
+            d["BrandOrangeSoftBrush"] = Brush(WithAlpha(accent, 0x2E));
+            d["DangerBrush"] = Brush(0xF8, 0x5C, 0x54);
+
+            d["TextPrimaryBrush"] = Brush(text);
+            d["TextSecondaryBrush"] = Brush(Blend(text, bg, 0.30));
+            d["TextMutedBrush"] = Brush(Blend(text, bg, 0.50));
+            d["GripThumbBrush"] = Brush(Blend(surface, text, 0.28));
+            d["CaretBrush"] = Brush(accent);
+            d["SelectionBgBrush"] = Brush(WithAlpha(accent, 0x44));
+            d["DropOverlayBgBrush"] = Brush(WithAlpha(Blend(bg, accent, 0.18), 0xEB));
+
+            d["ShellSurfaceBrush"] = Linear(
+                (surface, 0.0),
+                (Blend(bg, surface, 0.45), 0.5),
+                (bg, 1.0));
+            d["ShellGlassSheenBrush"] = Brush(0x00, 0xFF, 0xFF, 0xFF);
+            d["ShellInnerHighlightBrush"] = Linear(
+                (WithAlpha(text, 0x20), 0.0),
+                (WithAlpha(text, 0x0B), 0.35),
+                (WithAlpha(text, 0x04), 1.0));
+            d["PrimaryButtonGradientBrush"] = Linear(
+                (Blend(accent, white, 0.06), 0.0),
+                (Blend(accent, bg, 0.10), 1.0));
+            d["BrandOrangeGradientBrush"] = Linear(
+                (Blend(accent, white, 0.10), 0.0),
+                (Blend(accent, bg, 0.08), 1.0));
+        }
+
+        d["PrimaryButtonForegroundBrush"] = Brush(accentInk);
+        d["BrandAccentInkBrush"] = Brush(accentInk);
+        return d;
     }
 
     private static ResourceDictionary BuildLightDictionary()
@@ -147,6 +302,8 @@ public static class ThemeBridge
         d["BrandOrangeGradientBrush"] = Linear(
             (MediaColor.FromRgb(0xFF, 0x7B, 0x1F), 0.0),
             (MediaColor.FromRgb(0xF4, 0x5D, 0x00), 1.0));
+        d["PrimaryButtonForegroundBrush"] = Brush(0xFF, 0xFF, 0xFF);
+        d["BrandAccentInkBrush"] = Brush(0xFF, 0xFF, 0xFF);
         return d;
     }
 
@@ -203,13 +360,11 @@ public static class ThemeBridge
         d["BrandOrangeGradientBrush"] = Linear(
             (MediaColor.FromRgb(0xFF, 0x85, 0x2B), 0.0),
             (MediaColor.FromRgb(0xF0, 0x5E, 0x00), 1.0));
+        d["PrimaryButtonForegroundBrush"] = Brush(0xFF, 0xFF, 0xFF);
+        d["BrandAccentInkBrush"] = Brush(0xFF, 0xFF, 0xFF);
         return d;
     }
 
-    /// <summary>
-    /// iOS Frosted Liquid Glass (Light): systemThickMaterialLight neutral pearl-white frost with zero blue-slate cast
-    /// and crisp pure-white specular rim refraction.
-    /// </summary>
     private static ResourceDictionary BuildGlassLightDictionary()
     {
         var d = new ResourceDictionary();
@@ -268,13 +423,11 @@ public static class ThemeBridge
         d["BrandOrangeGradientBrush"] = Linear(
             (MediaColor.FromRgb(0xFF, 0x7E, 0x22), 0.0),
             (MediaColor.FromRgb(0xF2, 0x5B, 0x00), 1.0));
+        d["PrimaryButtonForegroundBrush"] = Brush(0xFF, 0xFF, 0xFF);
+        d["BrandAccentInkBrush"] = Brush(0xFF, 0xFF, 0xFF);
         return d;
     }
 
-    /// <summary>
-    /// iOS Frosted Liquid Glass (Dark): systemThickMaterialDark pure smoked graphite (#191B1A base) with zero
-    /// navy/indigo cast and neutral pure-white inner specular rim.
-    /// </summary>
     private static ResourceDictionary BuildGlassDarkDictionary()
     {
         var d = new ResourceDictionary();
@@ -333,7 +486,39 @@ public static class ThemeBridge
         d["BrandOrangeGradientBrush"] = Linear(
             (MediaColor.FromRgb(0xFF, 0x86, 0x2D), 0.0),
             (MediaColor.FromRgb(0xF0, 0x5E, 0x00), 1.0));
+        d["PrimaryButtonForegroundBrush"] = Brush(0xFF, 0xFF, 0xFF);
+        d["BrandAccentInkBrush"] = Brush(0xFF, 0xFF, 0xFF);
         return d;
+    }
+
+    private static MediaColor ToColor(RgbByte c) => MediaColor.FromRgb(c.R, c.G, c.B);
+
+    private static MediaColor WithAlpha(MediaColor c, byte a) => MediaColor.FromArgb(a, c.R, c.G, c.B);
+
+    private static MediaColor Blend(MediaColor a, MediaColor b, double t)
+    {
+        t = Net48Compat.Clamp(t, 0.0, 1.0);
+        return MediaColor.FromRgb(
+            (byte)Math.Round(a.R + (b.R - a.R) * t),
+            (byte)Math.Round(a.G + (b.G - a.G) * t),
+            (byte)Math.Round(a.B + (b.B - a.B) * t));
+    }
+
+    private static double RelativeLuminance(MediaColor c)
+    {
+        static double Lin(byte v)
+        {
+            double s = v / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
+    }
+
+    private static SolidColorBrush Brush(MediaColor c)
+    {
+        var br = new SolidColorBrush(c);
+        br.Freeze();
+        return br;
     }
 
     private static SolidColorBrush Brush(byte r, byte g, byte b) => Brush(255, r, g, b);

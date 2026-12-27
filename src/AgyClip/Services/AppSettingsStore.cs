@@ -106,6 +106,30 @@ public sealed class AppSettingsStore : IAppSettingsStore
             .Select(id => id.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        if (!Enum.IsDefined(typeof(RemoteQualityPreset), settings.RemoteDesktopQualityPreset))
+            settings.RemoteDesktopQualityPreset = RemoteQualityPreset.SmartHybrid;
+        var cleanedRemoteAuth = new List<RemoteAuthorizedDevice>();
+        var seenRemoteIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (settings.RemoteDesktopAuthorizedDevices is not null)
+        {
+            foreach (var dev in settings.RemoteDesktopAuthorizedDevices)
+            {
+                if (dev is null || string.IsNullOrWhiteSpace(dev.DeviceId)) continue;
+                string id = dev.DeviceId.Trim();
+                if (!seenRemoteIds.Add(id)) continue;
+                var perm = dev.Permission is RemoteAccessPermission.Control or RemoteAccessPermission.ViewOnly
+                    ? dev.Permission
+                    : RemoteAccessPermission.ViewOnly;
+                cleanedRemoteAuth.Add(new RemoteAuthorizedDevice
+                {
+                    DeviceId = id,
+                    DeviceName = string.IsNullOrWhiteSpace(dev.DeviceName) ? id : dev.DeviceName.Trim(),
+                    Permission = perm,
+                    AuthorizedAtUtcTicks = dev.AuthorizedAtUtcTicks > 0 ? dev.AuthorizedAtUtcTicks : DateTime.UtcNow.Ticks
+                });
+            }
+        }
+        settings.RemoteDesktopAuthorizedDevices = cleanedRemoteAuth;
         settings.IgnoredProcesses = (settings.IgnoredProcesses ?? new List<string>())
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Select(p => p.Trim())

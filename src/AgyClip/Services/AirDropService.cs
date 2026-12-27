@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using AgyClip.Models;
 
 namespace AgyClip.Services;
@@ -36,8 +37,12 @@ public sealed class AirDropService : IDisposable
     private bool _disposed;
     private int _netRefreshScheduled;
 
+    private Func<Socket, Stream, int, string, CancellationToken, Task>? _remoteControlHandler;
+    private Func<Socket, Stream, int, string, CancellationToken, Task>? _remoteMediaHandler;
+
     public TimeSpan IdleDeactivateTimeout { get; set; } = TimeSpan.FromMinutes(5);
     public Func<AirDropLocalIdentity>? LocalIdentityProvider { get; set; }
+    public Func<bool>? ExternalActivityHoldProvider { get; set; }
 
     public bool IsActive => _server?.IsRunning == true;
     public bool IsRunning => IsActive;
@@ -49,6 +54,7 @@ public sealed class AirDropService : IDisposable
     public int ListeningPort => _server?.ListeningPort ?? 0;
     public AirDropWifiDirectService WifiDirect => _wifiDirect;
     public AirDropWebDropService WebDrop => _webDrop;
+    public RemoteDesktop.RemoteDesktopService? RemoteDesktop { get; internal set; }
     public string DeviceId => _settingsStore.Current.AirDropDeviceId ?? _instanceId;
 
     public event EventHandler<bool>? EnabledChanged;
@@ -137,11 +143,47 @@ public sealed class AirDropService : IDisposable
     public void ClearTrustedDevices() =>
         _settingsStore.Update(s => s.AirDropTrustedDeviceIds.Clear());
 
+    public void AttachRemoteServerHandlers(
+        Func<Socket, Stream, int, string, CancellationToken, Task>? controlHandler,
+        Func<Socket, Stream, int, string, CancellationToken, Task>? mediaHandler)
+    {
+        lock (_lifecycleLock)
+        {
+            _remoteControlHandler = controlHandler;
+            _remoteMediaHandler = mediaHandler;
+            if (_server is not null)
+            {
+                _server.RemoteControlRequestHandler = controlHandler;
+                _server.RemoteMediaOpenHandler = mediaHandler;
+            }
+        }
+    }
+
+    public void NotifyExternalActivityChanged()
+    {
+        if (IsExternallyHeld)
+        {
+            CancelIdleTimer();
+            if (_settingsStore.Current.AirDropEnabled && !IsActive)
+                Activate();
+        }
+        else
+        {
+            ScheduleIdleDeactivateIfEligible();
+        }
+    }
+
+    private bool IsExternallyHeld =>
+        _settingsStore.Current.RemoteDesktopAllowBackgroundStandby ||
+        (ExternalActivityHoldProvider?.Invoke() == true);
+
+    public AirDropLocalIdentity GetCurrentLocalIdentity() => GetLocalIdentitySafe();
+
     public void StartIfEnabled()
     {
-        // Standby by default on app startup: only activate when AirDrop UI is actually opened.
+        // Standby by default on app startup unless UI is open or Remote Desktop background standby is enabled.
         if (_disposed) return;
-        if (_isUiOpen && _settingsStore.Current.AirDropEnabled)
+        if (_settingsStore.Current.AirDropEnabled && (_isUiOpen || IsExternallyHeld))
             Activate();
     }
 
@@ -188,7 +230,7 @@ public sealed class AirDropService : IDisposable
 
         if (enabled)
         {
-            if (_isUiOpen)
+            if (_isUiOpen || IsExternallyHeld)
                 Activate();
         }
         else
@@ -320,7 +362,7 @@ public sealed class AirDropService : IDisposable
         lock (_lifecycleLock)
         {
             CancelIdleTimerLocked();
-            if (_disposed || _server is null || _isUiOpen || HasActiveTransfer || _wifiDirect.IsRunning || _webDrop.IsRunning)
+            if (_disposed || _server is null || _isUiOpen || HasActiveTransfer || _wifiDirect.IsRunning || _webDrop.IsRunning || IsExternallyHeld)
                 return;
             _idleTimer = new System.Threading.Timer(OnIdleTimerElapsed, null, IdleDeactivateTimeout, Timeout.InfiniteTimeSpan);
         }
@@ -328,7 +370,7 @@ public sealed class AirDropService : IDisposable
 
     private void OnIdleTimerElapsed(object? _)
     {
-        if (_disposed || !IsActive || _isUiOpen || HasActiveTransfer || _wifiDirect.IsRunning || _webDrop.IsRunning)
+        if (_disposed || !IsActive || _isUiOpen || HasActiveTransfer || _wifiDirect.IsRunning || _webDrop.IsRunning || IsExternallyHeld)
             return;
         Deactivate();
     }
@@ -374,7 +416,9 @@ public sealed class AirDropService : IDisposable
                         ? cur.AvatarPng
                         : null;
                 },
-                LocalEndpointsProvider = () => GetLocalEndpoints()
+                LocalEndpointsProvider = () => GetLocalEndpoints(),
+                RemoteControlRequestHandler = _remoteControlHandler,
+                RemoteMediaOpenHandler = _remoteMediaHandler
             };
             server.OfferReceived += OnServerOfferReceived;
             server.ProgressChanged += OnServerProgressChanged;
@@ -486,7 +530,7 @@ public sealed class AirDropService : IDisposable
             Deactivate();
             EnabledChanged?.Invoke(this, false);
         }
-        else if (settings.AirDropEnabled && _isUiOpen && !IsActive)
+        else if (settings.AirDropEnabled && (_isUiOpen || IsExternallyHeld) && !IsActive)
         {
             Activate();
             EnabledChanged?.Invoke(this, true);
@@ -494,6 +538,8 @@ public sealed class AirDropService : IDisposable
         else if (settings.AirDropEnabled && IsActive)
         {
             NotifyLocalIdentityChanged();
+            if (!IsExternallyHeld && !_isUiOpen)
+                ScheduleIdleDeactivateIfEligible();
         }
     }
 

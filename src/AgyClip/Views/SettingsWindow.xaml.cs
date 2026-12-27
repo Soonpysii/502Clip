@@ -78,7 +78,7 @@ public partial class SettingsWindow : Window
             AutoPasteCheckBox.IsChecked = settings.AutoPasteOnClick;
             AutoCaptureCheckBox.IsChecked = settings.AutoCaptureClipboard;
             SelectComboByTag(LanguageComboBox, AppLocalization.NormalizeLanguage(settings.Language));
-            SelectComboByTag(ThemeComboBox, AppThemeService.NormalizeTheme(settings.Theme));
+            RefreshThemeList(AppThemeService.NormalizeTheme(settings.Theme));
             SelectComboByTag(DisplayModeComboBox, settings.DisplayMode.ToString());
             SelectComboByTag(DockEdgeComboBox, settings.DefaultDockEdge.ToString());
             AutoFollowCheckBox.IsChecked = settings.AutoFollowForegroundApp;
@@ -144,6 +144,10 @@ public partial class SettingsWindow : Window
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "502Clip")
                 : settings.AirDropSaveDirectory;
             AirDropTrustedCountText.Text = AppLocalization.F("Str_AirDrop_TrustedCountFmt", settings.AirDropTrustedDeviceIds.Count);
+            RemoteBackgroundStandbyCheckBox.IsChecked = settings.RemoteDesktopAllowBackgroundStandby;
+            RemoteClipboardSyncCheckBox.IsChecked = settings.RemoteDesktopClipboardSync;
+            SelectComboByTag(RemoteQualityComboBox, settings.RemoteDesktopQualityPreset.ToString());
+            RefreshRemoteAuthorizedList();
 
             RefreshDbStats();
             RefreshShotCacheStats();
@@ -164,10 +168,58 @@ public partial class SettingsWindow : Window
         if (!string.IsNullOrWhiteSpace(langTag))
         {
             AppLocalization.SetLanguage(langTag);
+            RefreshThemeList((ThemeComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? _settingsStore.Current.Theme);
             RefreshDbStats();
             RefreshGripPetList((GripPetComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? _settingsStore.Current.GripPetId);
             RefreshLocalizedHeaders();
+            RefreshRemoteAuthorizedList();
         }
+    }
+
+    private void RefreshThemeList(string selectedThemeId)
+    {
+        bool prevLoading = _isLoadingUi;
+        _isLoadingUi = true;
+        try
+        {
+            ThemeComboBox.Items.Clear();
+            foreach (var theme in AppThemeService.AllThemes)
+            {
+                var row = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                row.Children.Add(BuildThemeSwatchDot(theme.Bg));
+                row.Children.Add(BuildThemeSwatchDot(theme.Surface));
+                row.Children.Add(BuildThemeSwatchDot(theme.Accent, rightMargin: 7));
+                row.Children.Add(new TextBlock
+                {
+                    Text = AppLocalization.T(theme.LocalizationKey),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                ThemeComboBox.Items.Add(new ComboBoxItem { Content = row, Tag = theme.Id });
+            }
+            SelectComboByTag(ThemeComboBox, AppThemeService.NormalizeTheme(selectedThemeId));
+        }
+        finally
+        {
+            _isLoadingUi = prevLoading;
+        }
+    }
+
+    private static Border BuildThemeSwatchDot(RgbByte rgb, double rightMargin = 2.5)
+    {
+        var fill = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(rgb.R, rgb.G, rgb.B));
+        fill.Freeze();
+        var border = new Border
+        {
+            Width = 9,
+            Height = 9,
+            CornerRadius = new CornerRadius(4.5),
+            Background = fill,
+            BorderThickness = new Thickness(0.75),
+            Margin = new Thickness(0, 0, rightMargin, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        border.SetResourceReference(Border.BorderBrushProperty, "BorderStrongBrush");
+        return border;
     }
 
     private void ThemeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -285,6 +337,11 @@ public partial class SettingsWindow : Window
             s.AirDropEnabled = AirDropEnabledCheckBox.IsChecked == true;
             s.AirDropDeviceName = string.IsNullOrWhiteSpace(AirDropDeviceNameBox.Text) ? null : AirDropDeviceNameBox.Text.Trim();
             s.AirDropSaveDirectory = string.IsNullOrWhiteSpace(AirDropSaveDirBox.Text) ? null : AirDropSaveDirBox.Text.Trim();
+            s.RemoteDesktopAllowBackgroundStandby = RemoteBackgroundStandbyCheckBox.IsChecked == true;
+            s.RemoteDesktopClipboardSync = RemoteClipboardSyncCheckBox.IsChecked == true;
+            var rqTag = (RemoteQualityComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+            if (Enum.TryParse<RemoteQualityPreset>(rqTag, out var parsedRq))
+                s.RemoteDesktopQualityPreset = parsedRq;
 
             s.IgnoredProcesses = IgnoredProcessesBox.Text
                 .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
@@ -351,6 +408,74 @@ public partial class SettingsWindow : Window
     {
         _settingsStore.Update(s => s.AirDropTrustedDeviceIds.Clear());
         AirDropTrustedCountText.Text = AppLocalization.F("Str_AirDrop_TrustedCountFmt", 0);
+    }
+
+    private void RefreshRemoteAuthorizedList()
+    {
+        RemoteAuthorizedListPanel.Children.Clear();
+        var devices = _settingsStore.Current.RemoteDesktopAuthorizedDevices;
+        ClearRemoteAuthBtn.Visibility = devices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        if (devices.Count == 0)
+        {
+            var empty = new TextBlock
+            {
+                Text = AppLocalization.T("Str_Remote_AuthorizedEmpty"),
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap
+            };
+            empty.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+            RemoteAuthorizedListPanel.Children.Add(empty);
+            return;
+        }
+
+        foreach (var dev in devices)
+        {
+            var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            string permText = AppLocalization.T(
+                dev.Permission == RemoteAccessPermission.Control ? "Str_Remote_PermControl" : "Str_Remote_PermViewOnly");
+            var label = new TextBlock
+            {
+                Text = $"{dev.DeviceName} · {permText}",
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+            Grid.SetColumn(label, 0);
+
+            string capturedId = dev.DeviceId;
+            var removeBtn = new System.Windows.Controls.Button
+            {
+                Content = AppLocalization.T("Str_Remote_BtnRevoke"),
+                MinHeight = 24,
+                Height = 24,
+                Padding = new Thickness(9, 0, 9, 0),
+                FontSize = 11,
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            removeBtn.SetResourceReference(FrameworkElement.StyleProperty, "SecondaryButtonStyle");
+            removeBtn.Click += (_, _) =>
+            {
+                _settingsStore.Update(s => s.RemoteDesktopAuthorizedDevices.RemoveAll(
+                    d => string.Equals(d.DeviceId, capturedId, StringComparison.OrdinalIgnoreCase)));
+                RefreshRemoteAuthorizedList();
+            };
+            Grid.SetColumn(removeBtn, 1);
+
+            row.Children.Add(label);
+            row.Children.Add(removeBtn);
+            RemoteAuthorizedListPanel.Children.Add(row);
+        }
+    }
+
+    private void ClearRemoteAuthorized_Click(object sender, RoutedEventArgs e)
+    {
+        _settingsStore.Update(s => s.RemoteDesktopAuthorizedDevices.Clear());
+        RefreshRemoteAuthorizedList();
     }
 
     private void RepoHyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)

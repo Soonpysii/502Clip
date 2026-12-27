@@ -17,7 +17,12 @@ public enum AirDropCommand : byte
     PingProbe = 0x0B,
     PongProbe = 0x0C,
     AvatarRequest = 0x0D,
-    AvatarResponse = 0x0E
+    AvatarResponse = 0x0E,
+    RemoteControlRequest = 0x20,
+    RemoteControlAccept = 0x21,
+    RemoteControlReject = 0x22,
+    RemoteMediaOpen = 0x23,
+    RemoteEncryptedFrame = 0x24
 }
 
 public enum AirDropTransferState

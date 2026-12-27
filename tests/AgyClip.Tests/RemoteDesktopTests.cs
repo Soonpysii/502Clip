@@ -1,0 +1,414 @@
+using System.Drawing;
+using System.IO;
+using System.Security.Cryptography;
+using AgyClip.Models;
+using AgyClip.Native.RemoteDesktop;
+using AgyClip.Services;
+using AgyClip.Services.RemoteDesktop;
+using AgyClip.Storage;
+using Xunit;
+
+namespace AgyClip.Tests;
+
+public sealed class RemoteDesktopTests : IDisposable
+{
+    private readonly string _tempDir;
+
+    public RemoteDesktopTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), "AgyClipRemoteTests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempDir);
+    }
+
+    [Fact]
+    public void RemoteCryptoChannel_EcdhEncryptDecrypt_RoundTrips_AndRejectsTamperingAndReplay()
+    {
+        using var hostKey = new RemoteEcdhKeyPair();
+        using var viewerKey = new RemoteEcdhKeyPair();
+
+        byte[] hostSecret = hostKey.DeriveSharedSecret(viewerKey.PublicKeyBase64);
+        byte[] viewerSecret = viewerKey.DeriveSharedSecret(hostKey.PublicKeyBase64);
+        Assert.Equal(hostSecret, viewerSecret);
+
+        byte[] cNonce = RemoteEcdhKeyPair.CreateRandomNonce(16);
+        byte[] sNonce = RemoteEcdhKeyPair.CreateRandomNonce(16);
+        var hostKeys = RemoteSessionKeys.Derive(hostSecret, cNonce, sNonce, "ctrl");
+        var viewerKeys = RemoteSessionKeys.Derive(viewerSecret, cNonce, sNonce, "ctrl");
+
+        using var ms = new MemoryStream();
+        using var hostChan = new RemoteCryptoChannel(ms, hostKeys, isHost: true);
+        using var viewerChan = new RemoteCryptoChannel(ms, viewerKeys, isHost: false);
+
+        byte[] payload = System.Text.Encoding.UTF8.GetBytes("Hello 502Clip Encrypted LAN Remote Desktop!");
+        byte[] env0 = hostChan.EncryptEnvelope(0, RemoteFrameType.ClipboardSync, payload, 0, payload.Length);
+        var dec0 = viewerChan.DecryptEnvelope(env0);
+
+        Assert.Equal(RemoteFrameType.ClipboardSync, dec0.Type);
+        Assert.Equal(payload, dec0.Payload);
+
+        // Replay of seq 0 must fail
+        Assert.Throws<CryptographicException>(() => viewerChan.DecryptEnvelope(env0));
+
+        // Tampering any ciphertext or MAC byte must fail
+        byte[] env1 = hostChan.EncryptEnvelope(1, RemoteFrameType.KeyEvent, new byte[] { 1, 2, 3, 4, 5 }, 0, 5);
+        byte[] tampered = (byte[])env1.Clone();
+        tampered[tampered.Length - 1] ^= 0xFF;
+        Assert.Throws<CryptographicException>(() => viewerChan.DecryptEnvelope(tampered));
+
+        // Valid seq 1 still succeeds
+        var dec1 = viewerChan.DecryptEnvelope(env1);
+        Assert.Equal(RemoteFrameType.KeyEvent, dec1.Type);
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5 }, dec1.Payload);
+    }
+
+    [Fact]
+    public void RemoteWireProtocol_AllBinaryMessages_RoundTripExactly()
+    {
+        var mm = new RemoteMouseMoveMessage(12345, 54321, 1, 999);
+        Assert.Equal(mm, RemoteWireProtocol.DecodeMouseMove(RemoteWireProtocol.EncodeMouseMove(mm), 9));
+
+        var mb = new RemoteMouseButtonMessage(100, 200, RemoteMouseButtonKind.Right, true, 0);
+        Assert.Equal(mb, RemoteWireProtocol.DecodeMouseButton(RemoteWireProtocol.EncodeMouseButton(mb), 7));
+
+        var mw = new RemoteMouseWheelMessage(500, 600, -120, 60, 1);
+        Assert.Equal(mw, RemoteWireProtocol.DecodeMouseWheel(RemoteWireProtocol.EncodeMouseWheel(mw), 9));
+
+        var ke = new RemoteKeyMessage(0x5B, 0x5B, RemoteKeyFlags.Extended | RemoteKeyFlags.KeyUp);
+        Assert.Equal(ke, RemoteWireProtocol.DecodeKeyEvent(RemoteWireProtocol.EncodeKeyEvent(ke), 5));
+
+        var ack = new RemoteVideoAckMessage(42, 7);
+        Assert.Equal(ack, RemoteWireProtocol.DecodeVideoAck(RemoteWireProtocol.EncodeVideoAck(ack), 6));
+
+        var cm = new RemoteCursorMoveMessage(1024, 512, true, 0xCAFEBABE12345678UL);
+        Assert.Equal(cm, RemoteWireProtocol.DecodeCursorMove(RemoteWireProtocol.EncodeCursorMove(cm), 13));
+
+        var h264 = new RemoteH264FrameMessage
+        {
+            FrameSeq = 7,
+            Width = 1920,
+            Height = 1080,
+            MonitorIndex = 1,
+            Flags = RemoteVideoFrameFlags.KeyFrame | RemoteVideoFrameFlags.HardwareEncoded,
+            CaptureTimestampMs = 123456789,
+            AnnexBData = new byte[] { 0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1F }
+        };
+        var decH264 = RemoteWireProtocol.DecodeH264Frame(RemoteWireProtocol.EncodeH264Frame(h264), RemoteWireProtocol.EncodeH264Frame(h264).Length);
+        Assert.Equal(h264.FrameSeq, decH264.FrameSeq);
+        Assert.Equal(h264.Width, decH264.Width);
+        Assert.Equal(h264.Height, decH264.Height);
+        Assert.Equal(h264.Flags, decH264.Flags);
+        Assert.Equal(h264.AnnexBData, decH264.AnnexBData);
+    }
+
+    [Fact]
+    public void PixelColorConverter_AndDirtyTileCodec_LosslessSettle_RestoresExactPixels()
+    {
+        const int w = 256, h = 128, stride = w * 4;
+        var src = new byte[stride * h];
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int o = y * stride + x * 4;
+                // Crisp synthetic code/PLC ladder lines + colored pixels
+                bool grid = (x % 16 == 0) || (y % 16 == 0);
+                src[o] = grid ? (byte)220 : (byte)24;      // B
+                src[o + 1] = grid ? (byte)40 : (byte)28;   // G
+                src[o + 2] = grid ? (byte)255 : (byte)32;  // R
+                src[o + 3] = 255;                          // A
+            }
+        }
+
+        // Verify BT.709 BGRA -> NV12 -> BGRA accuracy
+        var nv12 = new byte[PixelColorConverter.GetNv12BufferSize(w, h)];
+        PixelColorConverter.BgraToNv12(src, w, h, stride, nv12);
+        var roundTrip = new byte[stride * h];
+        PixelColorConverter.Nv12ToBgra(nv12, w, h, w, w * h, roundTrip, stride);
+        // Flat background pixel (24,28,32) must match within +-4 after YUV round-trip
+        int sampleOff = 4 * stride + 4 * 4;
+        Assert.InRange(Math.Abs(roundTrip[sampleOff] - src[sampleOff]), 0, 5);
+        Assert.InRange(Math.Abs(roundTrip[sampleOff + 1] - src[sampleOff + 1]), 0, 5);
+        Assert.InRange(Math.Abs(roundTrip[sampleOff + 2] - src[sampleOff + 2]), 0, 5);
+
+        // Verify 4:4:4 lossless sharp settle patch restores 100% byte-identical RGB pixels!
+        var batch = DirtyTileCodec.EncodeDirtyRects(1, src, w, h, stride, 0, new[] { new Rectangle(0, 0, w, h) }, losslessOnly: true);
+        Assert.NotEmpty(batch.Tiles);
+        Assert.All(batch.Tiles, t => Assert.Equal(RemoteTileEncoding.DeflateBgr24, t.Encoding));
+
+        byte[] wire = RemoteWireProtocol.EncodeTileBatch(batch);
+        var decodedBatch = RemoteWireProtocol.DecodeTileBatch(wire, wire.Length);
+        var dst = new byte[stride * h];
+        var dirtyOut = new List<Rectangle>();
+        DirtyTileCodec.DecodeAndApplyBatch(decodedBatch, dst, w, h, stride, dirtyOut);
+
+        Assert.NotEmpty(dirtyOut);
+        Assert.Equal(src, dst);
+    }
+
+    [Fact]
+    public void MfH264StreamCodec_EncodeAndDecode_RoundTripsOnWindows()
+    {
+        const int w = 640, h = 360, stride = w * 4;
+        using var encoder = MfH264StreamEncoder.TryCreate(w, h, fps: 30, bitrateBps: 4_000_000U, preferHardware: true);
+        Assert.True(encoder is not null, "Encoder failed: " + MfH264StreamEncoder.LastCreateError);
+
+        using var decoder = MfH264StreamDecoder.TryCreate(w, h);
+        Assert.True(decoder is not null, "Decoder failed: " + MfH264StreamDecoder.LastCreateError);
+
+        var src = new byte[stride * h];
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int o = y * stride + x * 4;
+                src[o] = (byte)(x < w / 2 ? 200 : 30);
+                src[o + 1] = (byte)(y < h / 2 ? 180 : 40);
+                src[o + 2] = 60;
+                src[o + 3] = 255;
+            }
+        }
+
+        var decoded = new byte[stride * h];
+        bool gotEncoded = false;
+        bool gotDecoded = false;
+
+        for (int f = 0; f < 6; f++)
+        {
+            byte[]? nal = encoder!.EncodeBgraFrame(src, stride, forceKeyFrame: f == 0, out _);
+            if (nal is { Length: > 8 })
+            {
+                gotEncoded = true;
+                if (decoder!.DecodeFrame(nal, w, h, decoded, stride))
+                {
+                    gotDecoded = true;
+                    break;
+                }
+            }
+        }
+
+        Assert.True(gotEncoded, "Native Media Foundation H.264 MFT encoder must emit Annex-B frame.");
+        Assert.True(gotDecoded, "Native Media Foundation H.264 MFT decoder must decode emitted Annex-B frame.");
+    }
+
+    [Fact]
+    public void DesktopCapturer_EnumerateAndCaptureLivePrimaryDisplay_WorksCleanly()
+    {
+        var displays = RemoteDisplayEnumerator.EnumerateDisplays();
+        Assert.NotEmpty(displays);
+        var primary = displays[0];
+        Assert.True(primary.Width >= 320 && primary.Height >= 240);
+
+        // Exercise Tier-1 DXGI Desktop Duplication (or Tier-2 GDI fallback in headless sessions)
+        using IRemoteScreenCapturer cap = (IRemoteScreenCapturer?)DxgiDesktopDuplicator.TryCreate(primary)
+                                          ?? new GdiDirtyTileCapturer(primary);
+        var buf = new byte[cap.Stride * cap.Height];
+        var dirty = new List<Rectangle>();
+        CaptureFrameStatus status = CaptureFrameStatus.NoChange;
+        for (int i = 0; i < 4; i++)
+        {
+            status = cap.TryCaptureFrame(60, buf, dirty, out _);
+            if (status == CaptureFrameStatus.Updated) break;
+        }
+        Assert.NotEqual(CaptureFrameStatus.FatalError, status);
+    }
+
+    [Fact]
+    public void Win32RemoteInputInjector_NegativeSecondaryMonitor_MapsToExactVirtualDesktopCoords()
+    {
+        // Mirrors real dual-monitor layout: DISPLAY1 (0,0,2048,1280) + DISPLAY2 (-1536,857,1536,864)
+        // Virtual Desktop bounding box: Left=-1536, Top=0, Width=3584, Height=1721
+        const int vx = -1536, vy = 0, vw = 3584, vh = 1721;
+        var secondary = new RemoteDisplayInfo
+        {
+            Index = 1,
+            DeviceName = @"\\.\DISPLAY2",
+            Left = -1536,
+            Top = 857,
+            Width = 1536,
+            Height = 864,
+            IsPrimary = false
+        };
+
+        var topLeft = Win32RemoteInputInjector.MapNormalizedMonitorToVirtualDesktop(secondary, 0, 0, vx, vy, vw, vh);
+        Assert.Equal(0, topLeft.AbsDx);
+        int expectedTopY = (int)Math.Round(857.0 / (vh - 1) * 65535.0);
+        Assert.InRange(Math.Abs(topLeft.AbsDy - expectedTopY), 0, 1);
+
+        var bottomRight = Win32RemoteInputInjector.MapNormalizedMonitorToVirtualDesktop(secondary, 65535, 65535, vx, vy, vw, vh);
+        int expectedRightX = (int)Math.Round((1535.0 / (vw - 1)) * 65535.0);
+        Assert.InRange(Math.Abs(bottomRight.AbsDx - expectedRightX), 0, 1);
+        Assert.Equal(65535, bottomRight.AbsDy);
+    }
+
+    [Fact]
+    public async Task RemoteDesktopService_LoopbackEndToEnd_FirstAuthPopup_AutoReconnect_ViewOnlyGuard_AndRevoke()
+    {
+        using var hostRepo = new SqliteClipRepository(Path.Combine(_tempDir, "host.db"));
+        using var viewerRepo = new SqliteClipRepository(Path.Combine(_tempDir, "viewer.db"));
+        hostRepo.Initialize();
+        viewerRepo.Initialize();
+
+        var hostSettings = new AppSettingsStore(hostRepo);
+        var viewerSettings = new AppSettingsStore(viewerRepo);
+        hostSettings.Update(s =>
+        {
+            s.AirDropEnabled = true;
+            s.AirDropDeviceName = "Host-PC";
+            s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb;
+        });
+        viewerSettings.Update(s =>
+        {
+            s.AirDropEnabled = true;
+            s.AirDropDeviceName = "Viewer-PC";
+            s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb;
+        });
+
+        var mockInjector = new MockRemoteInputInjector();
+        var syntheticDisplay = new RemoteDisplayInfo { Index = 0, DeviceName = "TEST1", Left = 0, Top = 0, Width = 256, Height = 128, IsPrimary = true };
+
+        using var hostAirDrop = new AirDropService(hostSettings);
+        using var viewerAirDrop = new AirDropService(viewerSettings);
+        using var hostRemote = new RemoteDesktopService(
+            hostSettings,
+            hostAirDrop,
+            injectorFactory: () => mockInjector,
+            displayEnumerator: () => new List<RemoteDisplayInfo> { syntheticDisplay },
+            capturerFactory: d => new SyntheticTestCapturer(d.Width, d.Height));
+        using var viewerRemote = new RemoteDesktopService(viewerSettings, viewerAirDrop);
+
+        hostAirDrop.Activate();
+        viewerAirDrop.Activate();
+        Assert.True(hostAirDrop.ListeningPort > 0);
+
+        var hostPeer = new AirDropPeerNode
+        {
+            InstanceId = "host-inst",
+            DeviceId = hostAirDrop.DeviceId,
+            DeviceName = "Host-PC",
+            BestIp = "127.0.0.1",
+            TcpPort = hostAirDrop.ListeningPort
+        };
+
+        int authPromptCount = 0;
+        RemoteAccessPermission promptGrant = RemoteAccessPermission.Control;
+        hostRemote.IncomingAuthPromptRequired += (_, e) =>
+        {
+            Interlocked.Increment(ref authPromptCount);
+            e.Complete(RemoteAuthDecision.Grant(promptGrant));
+        };
+
+        // 1. First connection MUST show authorization prompt and persist device
+        var r1 = await viewerRemote.ConnectToPeerAsync(hostPeer, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.True(r1.Success, r1.ErrorCode + " " + r1.ErrorMessage);
+        Assert.Equal(1, Volatile.Read(ref authPromptCount));
+        Assert.True(hostRemote.IsDeviceAuthorized(viewerAirDrop.DeviceId));
+
+        var frameReceived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        r1.Session!.FrameUpdated += (_, _) => frameReceived.TrySetResult(true);
+        Assert.Same(frameReceived.Task, await Task.WhenAny(frameReceived.Task, Task.Delay(5000)));
+
+        // Verify input injection works under Control permission
+        r1.Session.SendKeyEvent(0x41, 0x1E, RemoteKeyFlags.None);
+        await WaitUntilAsync(() => mockInjector.KeyEventsCount > 0, 2000);
+        Assert.True(mockInjector.KeyEventsCount > 0);
+
+        r1.Session.Disconnect("TestDone");
+        await WaitUntilAsync(() => hostRemote.ActiveHostSessionInfo is null, 3000);
+
+        // 2. Second connection from SAME device MUST auto-approve with ZERO popup!
+        var r2 = await viewerRemote.ConnectToPeerAsync(hostPeer, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.True(r2.Success, r2.ErrorCode + " " + r2.ErrorMessage);
+        Assert.Equal(1, Volatile.Read(ref authPromptCount));
+
+        // 3. Revoking authorization MUST immediately disconnect active session and release all held keys
+        int releaseBefore = mockInjector.ReleaseAllCount;
+        Assert.True(hostRemote.RevokeDevice(viewerAirDrop.DeviceId));
+        Assert.False(hostRemote.IsDeviceAuthorized(viewerAirDrop.DeviceId));
+        await WaitUntilAsync(() => hostRemote.ActiveHostSessionInfo is null, 3000);
+        Assert.True(mockInjector.ReleaseAllCount > releaseBefore);
+        r2.Session!.Dispose();
+
+        // 4. Third connection after revocation MUST prompt again; ViewOnly blocks input injection!
+        promptGrant = RemoteAccessPermission.ViewOnly;
+        int keysBeforeView = mockInjector.KeyEventsCount;
+        var r3 = await viewerRemote.ConnectToPeerAsync(hostPeer, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.True(r3.Success, r3.ErrorCode + " " + r3.ErrorMessage);
+        Assert.Equal(2, Volatile.Read(ref authPromptCount));
+        Assert.Equal(RemoteAccessPermission.ViewOnly, r3.Session!.GrantedPermission);
+
+        r3.Session.SendKeyEvent(0x42, 0x30, RemoteKeyFlags.None);
+        await Task.Delay(150);
+        Assert.Equal(keysBeforeView, mockInjector.KeyEventsCount);
+
+        r3.Session.Dispose();
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (predicate()) return;
+            await Task.Delay(25);
+        }
+    }
+
+    private sealed class MockRemoteInputInjector : IRemoteInputInjector
+    {
+        public int MouseMovesCount;
+        public int KeyEventsCount;
+        public int ReleaseAllCount;
+
+        public void InjectMouseMove(RemoteDisplayInfo display, ushort normX, ushort normY) => Interlocked.Increment(ref MouseMovesCount);
+        public void InjectMouseButton(RemoteDisplayInfo display, ushort normX, ushort normY, RemoteMouseButtonKind button, bool isDown) { }
+        public void InjectMouseWheel(RemoteDisplayInfo display, ushort normX, ushort normY, short deltaY, short deltaX) { }
+        public void InjectKey(ushort virtualKey, ushort scanCode, RemoteKeyFlags flags) => Interlocked.Increment(ref KeyEventsCount);
+        public void InjectSpecialShortcut(RemoteSpecialShortcut shortcut) { }
+        public void ReleaseAllInputs() => Interlocked.Increment(ref ReleaseAllCount);
+        public bool IsForegroundWindowElevated() => false;
+        public bool IsCurrentProcessElevated() => false;
+    }
+
+    private sealed class SyntheticTestCapturer : IRemoteScreenCapturer
+    {
+        private bool _sentFirst;
+
+        public int Width { get; }
+        public int Height { get; }
+        public int Stride => Width * 4;
+        public bool IsHardwareAccelerated => false;
+        public bool SupportsSeparateCursor => false;
+
+        public SyntheticTestCapturer(int width, int height)
+        {
+            Width = width;
+            Height = height;
+        }
+
+        public CaptureFrameStatus TryCaptureFrame(int timeoutMs, byte[] destinationBgra, List<Rectangle> dirtyRectsOut, out RemoteCapturedCursor? cursorUpdate)
+        {
+            dirtyRectsOut.Clear();
+            cursorUpdate = null;
+            if (_sentFirst)
+                return CaptureFrameStatus.NoChange;
+
+            _sentFirst = true;
+            for (int i = 0; i < destinationBgra.Length; i += 4)
+            {
+                destinationBgra[i] = 240;
+                destinationBgra[i + 1] = 120;
+                destinationBgra[i + 2] = 40;
+                destinationBgra[i + 3] = 255;
+            }
+            dirtyRectsOut.Add(new Rectangle(0, 0, Width, Height));
+            return CaptureFrameStatus.Updated;
+        }
+
+        public void Dispose() { }
+    }
+
+    public void Dispose()
+    {
+        try { if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, recursive: true); } catch { }
+    }
+}

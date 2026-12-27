@@ -137,9 +137,10 @@ public static class Win32WindowStyles
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     /// <summary>
-    /// Applies Windows 10 (1903+) / Windows 11 native dark or light title bar chrome.
+    /// Applies Windows 10 (1903+) / Windows 11 native dark or light title bar chrome,
+    /// optionally matching a theme-specific caption RGB color on Windows 11.
     /// </summary>
-    public static void ApplyImmersiveDarkTitleBar(IntPtr hwnd, bool isDark)
+    public static void ApplyImmersiveDarkTitleBar(IntPtr hwnd, bool isDark, byte? captionR = null, byte? captionG = null, byte? captionB = null)
     {
         if (hwnd == IntPtr.Zero) return;
         try
@@ -150,7 +151,9 @@ public static class Win32WindowStyles
                 _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, ref useDark, sizeof(int));
             }
 
-            int captionColor = isDark ? DARK_CAPTION_COLORREF : DEFAULT_CAPTION_COLORREF;
+            int captionColor = captionR.HasValue && captionG.HasValue && captionB.HasValue
+                ? (captionB.Value << 16) | (captionG.Value << 8) | captionR.Value
+                : (isDark ? DARK_CAPTION_COLORREF : DEFAULT_CAPTION_COLORREF);
             _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref captionColor, sizeof(int));
         }
         catch

@@ -35,8 +35,18 @@
             <Button Width="26" Height="26"
                     Style="{StaticResource IconButtonStyle}"
                     Click="AppSelector_Click"
-                    ToolTip="{Binding ActiveAppDisplayName}">
-                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ActiveAppIconTemplate}" />
+                    MouseRightButtonUp="AppSelector_MouseRightButtonUp"
+                    ToolTip="{Binding CompactAppRememberTooltip}">
+                <Grid>
+                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ActiveAppIconTemplate}" />
+                    <Ellipse Width="5" Height="5"
+                             HorizontalAlignment="Right"
+                             VerticalAlignment="Bottom"
+                             Margin="0,0,1,1"
+                             Fill="{DynamicResource BrandOrangeBrush}"
+                             IsHitTestVisible="False"
+                             Visibility="{Binding IsActiveAppStripRemembered, Converter={StaticResource BoolToVis}}" />
+                </Grid>
             </Button>
 
             <Button Width="26" Height="26"

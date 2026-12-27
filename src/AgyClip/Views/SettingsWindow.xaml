@@ -56,12 +56,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource Str_LabelTheme}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <ComboBox x:Name="ThemeComboBox" Grid.Column="1" Height="30" SelectionChanged="ThemeComboBox_SelectionChanged">
-                                <ComboBoxItem Content="{DynamicResource Str_ThemeLight}" Tag="light" />
-                                <ComboBoxItem Content="{DynamicResource Str_ThemeDark}" Tag="dark" />
-                                <ComboBoxItem Content="{DynamicResource Str_ThemeGlassLight}" Tag="glass-light" />
-                                <ComboBoxItem Content="{DynamicResource Str_ThemeGlassDark}" Tag="glass-dark" />
-                            </ComboBox>
+                            <ComboBox x:Name="ThemeComboBox" Grid.Column="1" Height="30" MaxDropDownHeight="340" SelectionChanged="ThemeComboBox_SelectionChanged" />
                         </Grid>
 
                         <Grid Margin="0,0,0,10">
@@ -243,6 +238,36 @@
                             <TextBlock x:Name="AirDropTrustedCountText" DockPanel.Dock="Left" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
                             <Button DockPanel.Dock="Right" Content="{DynamicResource Str_AirDrop_BtnClearTrusted}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Height="28" Padding="10,0" FontSize="11.5" Click="ClearAirDropTrusted_Click" />
                         </DockPanel>
+
+                        <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,14" />
+
+                        <TextBlock Text="{DynamicResource Str_Remote_SectionTitle}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,0,10" Foreground="{DynamicResource TextPrimaryBrush}" />
+
+                        <CheckBox x:Name="RemoteBackgroundStandbyCheckBox" Content="{DynamicResource Str_Remote_OptBackgroundStandby}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                        <CheckBox x:Name="RemoteClipboardSyncCheckBox" Content="{DynamicResource Str_Remote_OptClipboardSync}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Str_Remote_LabelQuality}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <ComboBox x:Name="RemoteQualityComboBox" Grid.Column="1" Height="30">
+                                <ComboBoxItem Content="{DynamicResource Str_Remote_QualitySmart}" Tag="SmartHybrid" />
+                                <ComboBoxItem Content="{DynamicResource Str_Remote_QualityPerf}" Tag="Performance" />
+                                <ComboBoxItem Content="{DynamicResource Str_Remote_QualityRgb}" Tag="CrispRgb" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Border Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,14">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                    <TextBlock Text="{DynamicResource Str_Remote_AuthorizedHeader}" DockPanel.Dock="Left" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                    <Button x:Name="ClearRemoteAuthBtn" DockPanel.Dock="Right" Content="{DynamicResource Str_Remote_BtnClearAll}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="24" Height="24" Padding="9,0" FontSize="11" Click="ClearRemoteAuthorized_Click" />
+                                </DockPanel>
+                                <StackPanel x:Name="RemoteAuthorizedListPanel" />
+                            </StackPanel>
+                        </Border>
 
                         <Border Height="1" Background="{DynamicResource BorderDividerBrush}" Margin="0,0,0,14" />
 

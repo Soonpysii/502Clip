@@ -11,13 +11,13 @@
 [![Release](https://img.shields.io/github/v/release/Soonpysii/502Clip?color=FF6B00&label=Release&style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework%204.8-Zero%20Runtime-10B981?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
-[![Portable](https://img.shields.io/badge/Portable-2.01%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
+[![Portable](https://img.shields.io/badge/Portable-2.08%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Website](https://img.shields.io/badge/Website-502clip.com-0EA5E9?style=flat-square)](https://502clip.com/en/)
 [![License](https://img.shields.io/badge/Open%20Source-100%25%20Free-22C55E?style=flat-square)](https://github.com/Soonpysii/502Clip)
 
 <br />
 
-<img src="docs/assets/hero-banner.png" alt="502Clip v2.4.1 — An intuitive, open-source clipboard manager, radiant and fluid." width="100%" />
+<img src="docs/assets/hero-banner.png" alt="502Clip v2.5.0 — An intuitive, open-source clipboard manager, radiant and fluid." width="100%" />
 
 </div>
 
@@ -29,7 +29,7 @@ Most clipboard tools are either bloated with cluttered popups or limited to plai
 
 | Highlight | What You Get |
 | :--- | :--- |
-| **Zero-Runtime Native** | Built on Windows' built-in `.NET Framework 4.8` — runs out of the box on Windows 10 / 11 (`2.01 MB` portable, `3.49 MB` installer) |
+| **Zero-Runtime Native** | Built on Windows' built-in `.NET Framework 4.8` — runs out of the box on Windows 10 / 11 (`2.08 MB` portable, `3.54 MB` installer) |
 | **Quiet Edge-Docked Default** | Fresh installs launch as a **right-edge dark frosted Pixel Cat capsule** that glides open on hover — switch freely between Panel, Horizontal, and Vertical strips with independent position memory |
 | **Local-First Privacy** | 100% offline with everything stored in a single local `502clip.db` (SQLite) file; LAN transfers never touch any cloud server; one-click backup & merge restore |
 | **Lightweight & Smooth** | Pure 2D high-refresh rendering with zero shader overhead; AirDrop activates on demand only when the tab is open, and pets auto-sleep after 10 min idle |
@@ -86,6 +86,7 @@ Share files and clipboard payloads across PCs on the same network without third-
 - **Physical NIC Isolation (Zero VPN/TUN Conflicts)**: Pins sockets directly to the physical LAN interface (`IP_UNICAST_IF`) so transfers never break your VPN proxy routes.
 - **Right-Click Clipboard AirDrop**: Right-click any clipboard entry and choose **Send via AirDrop** to transmit text, images, files, or proprietary binary formats directly into the peer's system clipboard and `502clip.db`.
 - **Safe Wi-Fi Direct Hotspot Fallback**: Direct PC-to-PC transfer when no router is available, with an explicit warning prompt before starting a hotspot if an active TUN adapter is detected.
+- **Native LAN Remote Desktop (`v2.5.0`)**: Right-click any peer pet on the AirDrop radar to launch **Remote Control** or **View Screen Only**; powered by pure Windows-native **DXGI Desktop Duplication + low-latency HW/SW H.264 60fps + 250ms idle 4:4:4 lossless text sharpening + dirty-tile fallback** over dual ECDH P-256 + AES-256 encrypted TCP channels, with zero-password first-approval remembering (one-click revoke anytime), multi-monitor switching, negative-coord mouse & ScanCode input, bidirectional clipboard sync, and drag-and-drop file transfer.
 
 <div align="center">
   <img src="docs/assets/demo-airdrop.png" alt="502Clip LAN AirDrop pet radar, transfer history, and Wi-Fi Direct" width="96%" />
@@ -112,7 +113,8 @@ On the same Wi-Fi, any iPhone or Android phone scans the QR code with Camera or 
 - **Synchronized Prevent Sleep Toggle**: Available from both the **pet right-click menu** and the **system tray menu** — activates a crisp **2px orange border** across all window modes and resets cleanly on restart (session-only).
 - **Refined Menus, Independent Effect Toggles & iOS Neutral Themes**: Click-to-Paste moved into the pet menu (aligned vector orange check column & `1.5px` orange border); separate toggles for Pet Sparkle and Edge Glow; pure charcoal Dark (`#191B1A`) and neutral iOS Light/Dark Frosted themes with matching Win11 dark title bar and rounded orange CheckBoxes.
 - **11 Built-In 32×32 Pixel Pets & Out-of-Bounds Sparkles**: Includes **Pixel Cat (default)**, **Merit Wooden Fish**, **Spark Mouse**, **Pixel Mario**, **Iron Hero**, **Princess Zelda**, and more with bursting 4-point sparkle effects. Level any pet to `Lv.5` to unlock it as your custom taskbar/window/tray icon, or import `.502pet` packages.
-- **4 iOS Neutral / Glass Themes & 5%–100% Opacity**: Charcoal Dark, Classic Light, and pure neutral iOS Light/Dark Frosted Liquid Glass keep pet-capsule translucency matched with full panels, plus a built-in update checker on Settings → About backed by `502clip.com`.
+- **16 Themes (4 Classic/Glass + 12 Natural UI Palettes) & 5%–100% Opacity**: Includes Light, Charcoal Dark, iOS Light/Dark Liquid Glass, plus 12 curated AAA-contrast Natural UI palettes (**Glacier Slate, Midnight Pine, Monsoon Moss, Volcanic Basalt, Sahara Dune, Deep Tide, Birch Paper, Aurora Night, Lavender Meadow, Fern Hollow, Coral Lagoon, Alpine Dusk**) with matched Win11 title bar colors, harmonious strip swatches, and live color-dot previews in Settings.
+- **Smart Hybrid Strip Layout Memory**: Automatically remembers a compact Horizontal/Vertical strip layout once on first move/resize/mode switch (lit orange dot), then stays locked against accidental edits until updated by left-clicking the app icon or cleared via right-click (Standard panel is never recorded).
 
 <div align="center">
   <img src="docs/assets/demo-companion-extras.png" alt="502Clip pet context menu Prevent Sleep and dark/light screenshot history" width="96%" />

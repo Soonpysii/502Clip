@@ -11,13 +11,13 @@
 [![Release](https://img.shields.io/github/v/release/Soonpysii/502Clip?color=FF6B00&label=Release&style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework%204.8-免装运行库-10B981?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
-[![Portable](https://img.shields.io/badge/Portable-2.01%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
+[![Portable](https://img.shields.io/badge/Portable-2.08%20MB-6366F1?style=flat-square)](https://github.com/Soonpysii/502Clip/releases/latest)
 [![Website](https://img.shields.io/badge/Website-502clip.com-0EA5E9?style=flat-square)](https://502clip.com)
 [![License](https://img.shields.io/badge/Open%20Source-100%25%20Free-22C55E?style=flat-square)](https://github.com/Soonpysii/502Clip)
 
 <br />
 
-<img src="docs/assets/hero-banner.png" alt="502Clip v2.4.1 — 符合直觉的开源剪贴板管理工具，流光溢彩。" width="100%" />
+<img src="docs/assets/hero-banner.png" alt="502Clip v2.5.0 — 符合直觉的开源剪贴板管理工具，流光溢彩。" width="100%" />
 
 </div>
 
@@ -29,7 +29,7 @@
 
 | 维度 | 502Clip 体验 |
 | :--- | :--- |
-| **开箱即用** | 基于系统自带 `.NET Framework 4.8`，Windows 10 / 11 无需额外安装运行库；便携版仅 `2.01 MB`，安装包 `3.49 MB` |
+| **开箱即用** | 基于系统自带 `.NET Framework 4.8`，Windows 10 / 11 无需额外安装运行库；便携版仅 `2.08 MB`，安装包 `3.54 MB` |
 | **默认贴边不打扰** | 全新安装默认以 **右侧贴边深色磨砂橘猫桌宠胶囊** 启动，悬停平滑展开，支持在完整面板、横条与竖条间自由切换并独立记忆位置 |
 | **隐私安全** | 100% 纯本地运行，所有记录保存在单文件 `502clip.db`（SQLite）中，局域网快传不经任何云端服务器，支持随时备份与合并恢复 |
 | **克制流畅** | 纯 2D 高刷渲染、零离屏着色器开销；隔空快传仅在切至页签时按需激活，桌宠闲置 10 分钟自动进入低功耗休眠 |
@@ -86,6 +86,7 @@
 - **物理网卡隔离（杜绝 VPN/TUN 冲突）**：强制绑定物理局域网网卡（`IP_UNICAST_IF`），彻底避开代理虚拟网卡，传完文件 VPN 与外网依然正常。
 - **任意剪贴板右键直传**：在任意剪贴板条目上右键选择「隔空快传给」，支持文本、图片、文件及私有二进制格式直发对方并自动写入对方系统剪贴板与 `502clip.db`。
 - **无网 Wi-Fi 直连热点兜底**：无路由器场景可按需建热点/连对方热点；若检测到活动 TUN 代理网卡，开启前会给出明确安全确认提示。
+- **局域网原生远程桌面（`v2.5.0` 新增）**：在隔空快传桌宠雷达上右键对方即可发起「远程桌面控制 / 仅观看屏幕」；基于纯 Windows 原生 **DXGI 抓屏 + 硬件/软件低延迟 H.264 60fps + 静止 250ms 自动 4:4:4 无损文字锐化 + 脏矩形兜底**，ECDH P-256 + AES-256 加密双通道，**免密码首次弹窗授权后永久记住（支持随时一键移除）**，完整支持多屏热切换、负坐标键鼠、双向剪贴板同步与拖放文件直传。
 
 <div align="center">
   <img src="docs/assets/demo-airdrop.png" alt="502Clip 局域网隔空快传桌宠雷达、传输记录与无网 Wi-Fi 直连" width="96%" />
@@ -112,7 +113,8 @@
 - **双端同步「禁止电脑休眠」**：桌宠右键菜单与系统托盘右键菜单均内置 **「禁止电脑休眠」** 开关，开启后所有窗口形态边缘亮起 **2px 橙色指示线**；仅在当前运行会话生效，重启自动关闭不残留状态。
 - **精修菜单、特效独立开关 & iOS 中性配色**：点击直贴移入桌宠右键菜单（橙色矢量勾选列与 `1.5px` 橙边）；设置支持独立开关「桌宠星光特效」与「边缘流光特效」；重写炭黑深色（`#191B1A`）与纯净 iOS 浅/深磨砂主题，同步 Win11 深色标题栏与橙色圆角复选框。
 - **11 只 32×32 动画桌宠与越界星光**：包含 **像素橘猫（默认）**、**功德木鱼**、**电电鼠**、**马里奥**、**钢铁侠**、**塞尔达** 等，互动时支持越界 4 角星光散射动画；满 `Lv.5` 解锁设为任务栏/窗口/托盘图标，并支持导入自定义 `.502pet`。
-- **四大磨砂主题 & 5%–100% 透度**：内置炭黑深色、经典浅色及纯净 iOS 浅/深磨砂液态玻璃主题，桌宠胶囊底色与完整形态保持一致；偏好设置「关于」页内置来自 `502clip.com` 的一键检查更新。
+- **16 套主题（4 套经典/液态玻璃 + 12 套自然 UI 配色）& 5%–100% 透度**：除经典浅色、炭黑深色与纯净 iOS 浅/深磨砂液态玻璃外，新增 **冰川青灰、午夜松林、季风苔藓、火山玄武、撒哈拉沙丘、深海暗潮、白桦暖纸、极光夜幕、薰衣草田、蕨影幽谷、珊瑚礁湖、高山暮色** 共 12 套 AAA 对比度自然配色，同步 Win11 原生标题栏底色与横竖条和谐色板；设置支持色卡圆点实时预览，关于页内置来自 `502clip.com` 的一键检查更新。
+- **智能工具条位置记忆**：首次拖动、缩放或切形态自动记住当前软件的横/竖工具条位置与形态并点亮橙色标记点；记录后锁定防误碰，点击软件图标即可手动更新、右键清除（完整形态不记录）。
 
 <div align="center">
   <img src="docs/assets/demo-companion-extras.png" alt="502Clip 桌宠右键禁止电脑休眠与深浅双主题截图收录重命名" width="96%" />

@@ -1,0 +1,575 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using AgyClip.Infrastructure;
+using AgyClip.Models;
+using AgyClip.Native.RemoteDesktop;
+
+namespace AgyClip.Services.RemoteDesktop;
+
+public sealed class RemoteConnectResult
+{
+    public bool Success { get; set; }
+    public RemoteDesktopClientSession? Session { get; set; }
+    public string? ErrorCode { get; set; }
+    public string? ErrorMessage { get; set; }
+}
+
+/// <summary>
+/// Application-lifetime LAN Remote Desktop coordinator built directly atop AirDropService's
+/// LAN discovery, TCP port, and physical-NIC routing (VPN/TUN bypass).
+/// Authorization policy:
+/// - Zero passwords, popup-only on first connection per Viewer DeviceId.
+/// - Once granted (Control or ViewOnly), permanently remembered in AppSettings until manually revoked.
+/// </summary>
+public sealed class RemoteDesktopService : IDisposable
+{
+    private const int AuthPromptTimeoutMs = 45_000;
+
+    private readonly IAppSettingsStore _settingsStore;
+    private readonly AirDropService _airDropService;
+    private readonly Func<IRemoteInputInjector> _injectorFactory;
+    private readonly Func<List<RemoteDisplayInfo>> _displayEnumerator;
+    private readonly Func<RemoteDisplayInfo, IRemoteScreenCapturer>? _capturerFactory;
+
+    private readonly object _hostLock = new();
+    private readonly ConcurrentDictionary<string, RemoteDesktopClientSession> _viewerSessions = new(StringComparer.OrdinalIgnoreCase);
+    private RemoteDesktopHostSession? _activeHostSession;
+    private int _pendingAuthPrompts;
+    private bool _disposed;
+
+    public bool HasActiveSession =>
+        _activeHostSession is not null ||
+        Volatile.Read(ref _pendingAuthPrompts) > 0 ||
+        !_viewerSessions.IsEmpty;
+
+    public RemoteHostSessionInfo? ActiveHostSessionInfo => _activeHostSession?.BuildInfo();
+
+    public event EventHandler<RemoteIncomingAuthEventArgs>? IncomingAuthPromptRequired;
+    public event EventHandler<RemoteHostSessionInfo>? HostSessionStarted;
+    public event EventHandler<RemoteHostSessionInfo>? HostSessionUpdated;
+    public event EventHandler<string>? HostSessionEnded;
+    public event EventHandler<RemoteClipboardPayload>? HostClipboardReceived;
+    public event EventHandler? AuthorizedDevicesChanged;
+    public event EventHandler<bool>? ActivityChanged;
+
+    public RemoteDesktopService(
+        IAppSettingsStore settingsStore,
+        AirDropService airDropService,
+        Func<IRemoteInputInjector>? injectorFactory = null,
+        Func<List<RemoteDisplayInfo>>? displayEnumerator = null,
+        Func<RemoteDisplayInfo, IRemoteScreenCapturer>? capturerFactory = null)
+    {
+        _settingsStore = settingsStore;
+        _airDropService = airDropService;
+        _injectorFactory = injectorFactory ?? (() => new Win32RemoteInputInjector());
+        _displayEnumerator = displayEnumerator ?? RemoteDisplayEnumerator.EnumerateDisplays;
+        _capturerFactory = capturerFactory;
+
+        _airDropService.RemoteDesktop = this;
+        _airDropService.ExternalActivityHoldProvider = () => HasActiveSession;
+        _airDropService.AttachRemoteServerHandlers(HandleIncomingControlRequestAsync, HandleIncomingMediaOpenAsync);
+        _settingsStore.SettingsChanged += OnSettingsChanged;
+        _airDropService.StartIfEnabled();
+    }
+
+    private void OnSettingsChanged(object? sender, AppSettings settings)
+    {
+        if (_disposed) return;
+        RemoteDesktopHostSession? toStop = null;
+        lock (_hostLock)
+        {
+            if (_activeHostSession is not null)
+            {
+                bool stillAuthorized = settings.RemoteDesktopAuthorizedDevices
+                    .Any(d => string.Equals(d.DeviceId, _activeHostSession.ViewerDeviceId, StringComparison.OrdinalIgnoreCase));
+                if (!stillAuthorized)
+                    toStop = _activeHostSession;
+            }
+        }
+        toStop?.Stop("Revoked");
+    }
+
+    public IReadOnlyList<RemoteAuthorizedDevice> GetAuthorizedDevices() =>
+        _settingsStore.Current.RemoteDesktopAuthorizedDevices.ToList();
+
+    public RemoteAccessPermission GetAuthorizedPermission(string? deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return RemoteAccessPermission.None;
+        var found = _settingsStore.Current.RemoteDesktopAuthorizedDevices
+            .FirstOrDefault(d => string.Equals(d.DeviceId, deviceId!.Trim(), StringComparison.OrdinalIgnoreCase));
+        return found?.Permission ?? RemoteAccessPermission.None;
+    }
+
+    public bool IsDeviceAuthorized(string? deviceId) =>
+        GetAuthorizedPermission(deviceId) != RemoteAccessPermission.None;
+
+    public void AuthorizeDevice(string deviceId, string deviceName, RemoteAccessPermission permission)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId) || permission == RemoteAccessPermission.None)
+            return;
+
+        string id = deviceId.Trim();
+        string name = string.IsNullOrWhiteSpace(deviceName) ? id : deviceName.Trim();
+        _settingsStore.Update(s =>
+        {
+            s.RemoteDesktopAuthorizedDevices.RemoveAll(d => string.Equals(d.DeviceId, id, StringComparison.OrdinalIgnoreCase));
+            s.RemoteDesktopAuthorizedDevices.Add(new RemoteAuthorizedDevice
+            {
+                DeviceId = id,
+                DeviceName = name,
+                Permission = permission,
+                AuthorizedAtUtcTicks = DateTime.UtcNow.Ticks
+            });
+        });
+        AuthorizedDevicesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public bool RevokeDevice(string? deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return false;
+        string id = deviceId!.Trim();
+        bool removed = false;
+        _settingsStore.Update(s =>
+        {
+            removed = s.RemoteDesktopAuthorizedDevices.RemoveAll(d => string.Equals(d.DeviceId, id, StringComparison.OrdinalIgnoreCase)) > 0;
+        });
+
+        // Immediately terminate active host session if it belongs to the revoked peer
+        RemoteDesktopHostSession? toStop = null;
+        lock (_hostLock)
+        {
+            if (_activeHostSession is not null &&
+                string.Equals(_activeHostSession.ViewerDeviceId, id, StringComparison.OrdinalIgnoreCase))
+            {
+                toStop = _activeHostSession;
+            }
+        }
+        toStop?.Stop("Revoked");
+
+        if (removed)
+            AuthorizedDevicesChanged?.Invoke(this, EventArgs.Empty);
+        return removed;
+    }
+
+    public void ClearAuthorizedDevices()
+    {
+        _settingsStore.Update(s => s.RemoteDesktopAuthorizedDevices.Clear());
+        DisconnectActiveHostSession("Revoked");
+        AuthorizedDevicesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void DisconnectActiveHostSession(string reason = "HostEnded")
+    {
+        RemoteDesktopHostSession? host;
+        lock (_hostLock) host = _activeHostSession;
+        host?.Stop(reason);
+    }
+
+    public void SendClipboardToActiveHostViewer(RemoteClipboardPayload payload)
+    {
+        RemoteDesktopHostSession? host;
+        lock (_hostLock) host = _activeHostSession;
+        host?.SendClipboardUpdate(payload);
+    }
+
+    public void DisconnectAllSessions(string reason = "AppClosing")
+    {
+        DisconnectActiveHostSession(reason);
+        foreach (var kv in _viewerSessions.ToList())
+        {
+            try { kv.Value.Disconnect(reason); } catch { }
+        }
+        _viewerSessions.Clear();
+    }
+
+    /// <summary>
+    /// Initiates a dual-channel encrypted LAN Remote Desktop connection to the specified AirDrop peer.
+    /// </summary>
+    public async Task<RemoteConnectResult> ConnectToPeerAsync(
+        AirDropPeerNode peer,
+        RemoteAccessPermission requestedPermission,
+        CancellationToken ct)
+    {
+        if (_disposed)
+            return new RemoteConnectResult { Success = false, ErrorCode = "Disposed" };
+
+        if (peer is null || string.IsNullOrWhiteSpace(peer.BestIp) || peer.TcpPort <= 0)
+            return new RemoteConnectResult { Success = false, ErrorCode = "InvalidPeer" };
+
+        if (_airDropService.IsEnabled && !_airDropService.IsActive)
+            _airDropService.Activate();
+
+        Socket? ctrlSocket = null;
+        Socket? mediaSocket = null;
+        RemoteCryptoChannel? ctrlCrypto = null;
+        RemoteCryptoChannel? mediaCrypto = null;
+
+        try
+        {
+            if (!IPAddress.TryParse(peer.BestIp, out var targetAddr))
+                return new RemoteConnectResult { Success = false, ErrorCode = "InvalidIp" };
+
+            using var ecdh = new RemoteEcdhKeyPair();
+            byte[] clientNonce = RemoteEcdhKeyPair.CreateRandomNonce(16);
+            string sessionId = Guid.NewGuid().ToString("N").Substring(0, 12);
+            var localId = _airDropService.GetCurrentLocalIdentity();
+
+            // 1. Connect TCP #1 (Control & Input channel, pinned to physical LAN NIC)
+            ctrlSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            ConfigureControlSocket(ctrlSocket);
+            AirDropFraming.TryBindPhysicalLanInterface(ctrlSocket, targetAddr, _airDropService.GetLocalEndpoints(), bindLocalEndpoint: true);
+
+            using (AirDropFraming.BindSocketCancellation(ctrlSocket, ct))
+            {
+                await ctrlSocket.ConnectAsync(targetAddr, peer.TcpPort).ConfigureAwait(false);
+            }
+
+            var ctrlStream = new NetworkStream(ctrlSocket, ownsSocket: false);
+            var request = new RemoteControlRequestPayload
+            {
+                ProtocolVersion = 1,
+                SessionId = sessionId,
+                ViewerInstanceId = _airDropService.DeviceId,
+                ViewerDeviceId = _airDropService.DeviceId,
+                ViewerName = _airDropService.GetEffectiveDeviceName(),
+                ViewerPetId = localId.PetId,
+                ViewerPetHash = localId.PetHash,
+                RequestedPermission = requestedPermission,
+                PreferredQuality = _settingsStore.Current.RemoteDesktopQualityPreset,
+                PublicKeyBase64 = ecdh.PublicKeyBase64,
+                ClientNonceBase64 = Convert.ToBase64String(clientNonce)
+            };
+
+            await AirDropFraming.WriteJsonFrameAsync(ctrlStream, AirDropCommand.RemoteControlRequest, request, ct).ConfigureAwait(false);
+
+            var header = new byte[AirDropConstants.HeaderSize];
+            if (!await AirDropFraming.ReadFrameHeaderAsync(ctrlStream, header, ct).ConfigureAwait(false))
+                return new RemoteConnectResult { Success = false, ErrorCode = "Closed" };
+
+            var respCmd = AirDropFraming.GetCommand(header);
+            int respLen = AirDropFraming.GetPayloadLength(header);
+
+            if (respCmd == AirDropCommand.RemoteControlReject)
+            {
+                var rej = await AirDropFraming.ReadJsonPayloadAsync<RemoteControlRejectPayload>(ctrlStream, respLen, ct).ConfigureAwait(false);
+                ctrlSocket.Close();
+                return new RemoteConnectResult
+                {
+                    Success = false,
+                    ErrorCode = rej?.ReasonCode ?? "Rejected",
+                    ErrorMessage = rej?.Message
+                };
+            }
+
+            if (respCmd != AirDropCommand.RemoteControlAccept)
+            {
+                ctrlSocket.Close();
+                return new RemoteConnectResult { Success = false, ErrorCode = "ProtocolError" };
+            }
+
+            var accept = await AirDropFraming.ReadJsonPayloadAsync<RemoteControlAcceptPayload>(ctrlStream, respLen, ct).ConfigureAwait(false);
+            if (accept is null || string.IsNullOrWhiteSpace(accept.PublicKeyBase64) || string.IsNullOrWhiteSpace(accept.ServerNonceBase64))
+            {
+                ctrlSocket.Close();
+                return new RemoteConnectResult { Success = false, ErrorCode = "ProtocolError" };
+            }
+
+            byte[] sharedSecret = ecdh.DeriveSharedSecret(accept.PublicKeyBase64);
+            byte[] serverNonce = Convert.FromBase64String(accept.ServerNonceBase64);
+            var ctrlKeys = RemoteSessionKeys.Derive(sharedSecret, clientNonce, serverNonce, "ctrl");
+            var mediaKeys = RemoteSessionKeys.Derive(sharedSecret, clientNonce, serverNonce, "media");
+            ctrlCrypto = new RemoteCryptoChannel(ctrlStream, ctrlKeys, isHost: false);
+
+            // 2. Connect TCP #2 (Dedicated Low-Buffer Media channel)
+            mediaSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            ConfigureMediaSocket(mediaSocket);
+            AirDropFraming.TryBindPhysicalLanInterface(mediaSocket, targetAddr, _airDropService.GetLocalEndpoints(), bindLocalEndpoint: true);
+
+            using (AirDropFraming.BindSocketCancellation(mediaSocket, ct))
+            {
+                await mediaSocket.ConnectAsync(targetAddr, peer.TcpPort).ConfigureAwait(false);
+            }
+
+            var mediaStream = new NetworkStream(mediaSocket, ownsSocket: false);
+            var openPayload = new RemoteMediaOpenPayload { SessionId = accept.SessionId, MediaToken = accept.MediaToken };
+            await AirDropFraming.WriteJsonFrameAsync(mediaStream, AirDropCommand.RemoteMediaOpen, openPayload, ct).ConfigureAwait(false);
+
+            mediaCrypto = new RemoteCryptoChannel(mediaStream, mediaKeys, isHost: false);
+
+            var session = new RemoteDesktopClientSession(
+                accept.SessionId,
+                peer,
+                accept,
+                ctrlSocket,
+                ctrlCrypto,
+                mediaSocket,
+                mediaCrypto);
+
+            ctrlSocket = null;
+            mediaSocket = null;
+            ctrlCrypto = null;
+            mediaCrypto = null;
+
+            _viewerSessions[session.SessionId] = session;
+            session.Disconnected += (_, _) =>
+            {
+                _viewerSessions.TryRemove(session.SessionId, out _);
+                NotifyActivityChanged();
+            };
+            session.Start();
+            NotifyActivityChanged();
+
+            return new RemoteConnectResult { Success = true, Session = session };
+        }
+        catch (OperationCanceledException)
+        {
+            return new RemoteConnectResult { Success = false, ErrorCode = "Canceled" };
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("RemoteDesktopService.ConnectToPeerAsync", ex);
+            return new RemoteConnectResult { Success = false, ErrorCode = "ConnectFailed", ErrorMessage = ex.Message };
+        }
+        finally
+        {
+            try { mediaCrypto?.Dispose(); } catch { }
+            try { ctrlCrypto?.Dispose(); } catch { }
+            try { mediaSocket?.Close(); } catch { }
+            try { ctrlSocket?.Close(); } catch { }
+        }
+    }
+
+    private async Task HandleIncomingControlRequestAsync(Socket socket, Stream stream, int len, string remoteIp, CancellationToken ct)
+    {
+        var req = await AirDropFraming.ReadJsonPayloadAsync<RemoteControlRequestPayload>(stream, len, ct).ConfigureAwait(false);
+        if (req is null || string.IsNullOrWhiteSpace(req.SessionId) || string.IsNullOrWhiteSpace(req.ViewerDeviceId) || string.IsNullOrWhiteSpace(req.PublicKeyBase64))
+        {
+            await SendRejectSafeAsync(stream, req?.SessionId ?? string.Empty, "InvalidRequest", ct).ConfigureAwait(false);
+            return;
+        }
+
+        // Only 1 active controller allowed on Host at a time
+        bool isBusy;
+        lock (_hostLock) isBusy = _activeHostSession is not null;
+        if (isBusy)
+        {
+            await SendRejectSafeAsync(stream, req.SessionId, "Busy", ct).ConfigureAwait(false);
+            return;
+        }
+
+        // Check permanent authorization store first (zero-password remembered device)
+        RemoteAccessPermission grantedPerm = GetAuthorizedPermission(req.ViewerDeviceId);
+        if (grantedPerm != RemoteAccessPermission.None)
+        {
+            // Honor downgrade if viewer only requested ViewOnly
+            if (req.RequestedPermission == RemoteAccessPermission.ViewOnly)
+                grantedPerm = RemoteAccessPermission.ViewOnly;
+        }
+        else
+        {
+            // First-time connection: must be approved via Host popup (no password!)
+            var prompt = IncomingAuthPromptRequired;
+            if (prompt is null)
+            {
+                await SendRejectSafeAsync(stream, req.SessionId, "Rejected", ct).ConfigureAwait(false);
+                return;
+            }
+
+            Interlocked.Increment(ref _pendingAuthPrompts);
+            NotifyActivityChanged();
+            try
+            {
+                var args = new RemoteIncomingAuthEventArgs(req, remoteIp);
+                prompt.Invoke(this, args);
+
+                var completed = await Task.WhenAny(args.Decision, Task.Delay(AuthPromptTimeoutMs, ct)).ConfigureAwait(false);
+                if (completed != args.Decision)
+                {
+                    args.MarkExpired("Timeout");
+                    await SendRejectSafeAsync(stream, req.SessionId, "Timeout", ct).ConfigureAwait(false);
+                    return;
+                }
+
+                var decision = await args.Decision.ConfigureAwait(false);
+                if (!decision.Allow || decision.Permission == RemoteAccessPermission.None)
+                {
+                    await SendRejectSafeAsync(stream, req.SessionId, decision.ReasonCode ?? "Rejected", ct).ConfigureAwait(false);
+                    return;
+                }
+
+                grantedPerm = decision.Permission;
+                // Permanently remember this device's authorization until manually revoked!
+                AuthorizeDevice(req.ViewerDeviceId, req.ViewerName, grantedPerm);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _pendingAuthPrompts);
+                NotifyActivityChanged();
+            }
+        }
+
+        // Double-check busy after async prompt
+        ConfigureControlSocket(socket);
+
+        using var hostEcdh = new RemoteEcdhKeyPair();
+        byte[] sharedSecret = hostEcdh.DeriveSharedSecret(req.PublicKeyBase64);
+        byte[] clientNonce = Convert.FromBase64String(req.ClientNonceBase64);
+        byte[] serverNonce = RemoteEcdhKeyPair.CreateRandomNonce(16);
+
+        var ctrlKeys = RemoteSessionKeys.Derive(sharedSecret, clientNonce, serverNonce, "ctrl");
+        var mediaKeys = RemoteSessionKeys.Derive(sharedSecret, clientNonce, serverNonce, "media");
+        string mediaToken = Guid.NewGuid().ToString("N");
+        var displays = _displayEnumerator();
+        var injector = _injectorFactory();
+        var ctrlCrypto = new RemoteCryptoChannel(stream, ctrlKeys, isHost: true);
+
+        var hostSession = new RemoteDesktopHostSession(
+            req.SessionId,
+            mediaToken,
+            req.ViewerDeviceId,
+            string.IsNullOrWhiteSpace(req.ViewerName) ? remoteIp : req.ViewerName,
+            remoteIp,
+            grantedPerm,
+            req.PreferredQuality,
+            socket,
+            ctrlCrypto,
+            mediaKeys,
+            injector,
+            displays,
+            _displayEnumerator,
+            _capturerFactory);
+
+        bool busyAfterLock = false;
+        lock (_hostLock)
+        {
+            if (_activeHostSession is not null)
+                busyAfterLock = true;
+            else
+                _activeHostSession = hostSession;
+        }
+        if (busyAfterLock)
+        {
+            hostSession.Dispose();
+            await SendRejectSafeAsync(stream, req.SessionId, "Busy", ct).ConfigureAwait(false);
+            return;
+        }
+
+        var acceptPayload = new RemoteControlAcceptPayload
+        {
+            ProtocolVersion = 1,
+            SessionId = req.SessionId,
+            MediaToken = mediaToken,
+            HostDeviceId = _airDropService.DeviceId,
+            HostName = _airDropService.GetEffectiveDeviceName(),
+            GrantedPermission = grantedPerm,
+            InitialCodec = req.PreferredQuality == RemoteQualityPreset.CrispRgb
+                ? RemoteVideoCodecKind.DirtyTilesRgb
+                : RemoteVideoCodecKind.H264Software,
+            PublicKeyBase64 = hostEcdh.PublicKeyBase64,
+            ServerNonceBase64 = Convert.ToBase64String(serverNonce),
+            Topology = hostSession.BuildTopologyPayload()
+        };
+
+        await AirDropFraming.WriteJsonFrameAsync(stream, AirDropCommand.RemoteControlAccept, acceptPayload, ct).ConfigureAwait(false);
+
+        hostSession.SessionInfoUpdated += (_, info) => HostSessionUpdated?.Invoke(this, info);
+        hostSession.ClipboardReceived += (_, clip) => HostClipboardReceived?.Invoke(this, clip);
+        hostSession.Ended += (_, reason) =>
+        {
+            lock (_hostLock)
+            {
+                if (ReferenceEquals(_activeHostSession, hostSession))
+                    _activeHostSession = null;
+            }
+            HostSessionEnded?.Invoke(this, reason);
+            NotifyActivityChanged();
+        };
+
+        HostSessionStarted?.Invoke(this, hostSession.BuildInfo());
+        NotifyActivityChanged();
+
+        // Keep TCP #1 open for the full lifetime of the session
+        await hostSession.RunAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleIncomingMediaOpenAsync(Socket socket, Stream stream, int len, string remoteIp, CancellationToken ct)
+    {
+        var open = await AirDropFraming.ReadJsonPayloadAsync<RemoteMediaOpenPayload>(stream, len, ct).ConfigureAwait(false);
+        if (open is null || string.IsNullOrWhiteSpace(open.SessionId) || string.IsNullOrWhiteSpace(open.MediaToken))
+            return;
+
+        RemoteDesktopHostSession? host;
+        lock (_hostLock) host = _activeHostSession;
+
+        if (host is null ||
+            !string.Equals(host.SessionId, open.SessionId, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(host.MediaToken, open.MediaToken, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ConfigureMediaSocket(socket);
+        var mediaCrypto = new RemoteCryptoChannel(stream, host.MediaKeys, isHost: true);
+        if (!host.AttachMediaChannel(socket, mediaCrypto))
+        {
+            mediaCrypto.Dispose();
+            return;
+        }
+
+        // Keep TCP #2 alive inside HandleClientAsync until the host session finishes
+        using var reg = AirDropFraming.BindSocketCancellation(socket, ct);
+        await host.SessionEndedTask.ConfigureAwait(false);
+    }
+
+    private static Task SendRejectSafeAsync(Stream stream, string sessionId, string reasonCode, CancellationToken ct)
+    {
+        try
+        {
+            return AirDropFraming.WriteJsonFrameAsync(
+                stream,
+                AirDropCommand.RemoteControlReject,
+                new RemoteControlRejectPayload { SessionId = sessionId, ReasonCode = reasonCode },
+                ct);
+        }
+        catch { return Task.CompletedTask; }
+    }
+
+    private static void ConfigureControlSocket(Socket socket)
+    {
+        try { socket.NoDelay = true; } catch { }
+        try { socket.SendBufferSize = 64 * 1024; } catch { }
+        try { socket.ReceiveBufferSize = 64 * 1024; } catch { }
+        try { socket.SendTimeout = 10_000; } catch { }
+        try { socket.ReceiveTimeout = 15_000; } catch { }
+    }
+
+    private static void ConfigureMediaSocket(Socket socket)
+    {
+        try { socket.NoDelay = true; } catch { }
+        // Bounded 128 KB send buffer prevents TCP bufferbloat so latency never snowballs!
+        try { socket.SendBufferSize = 128 * 1024; } catch { }
+        try { socket.ReceiveBufferSize = 256 * 1024; } catch { }
+        try { socket.SendTimeout = 10_000; } catch { }
+        try { socket.ReceiveTimeout = 15_000; } catch { }
+    }
+
+    private void NotifyActivityChanged()
+    {
+        _airDropService.NotifyExternalActivityChanged();
+        ActivityChanged?.Invoke(this, HasActiveSession);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _settingsStore.SettingsChanged -= OnSettingsChanged;
+        DisconnectAllSessions("Disposed");
+        _airDropService.ExternalActivityHoldProvider = null;
+        _airDropService.AttachRemoteServerHandlers(null, null);
+        if (ReferenceEquals(_airDropService.RemoteDesktop, this))
+            _airDropService.RemoteDesktop = null;
+    }
+}

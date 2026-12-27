@@ -20,14 +20,14 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Windowed / Floating Top Control Toolbar (Pure 2D, zero DropShadowEffect) -->
+        <!-- Minimal Windows mstsc-style Top Bar (Pure 2D, zero DropShadowEffect) -->
         <Border x:Name="ToolbarHost"
                 Grid.Row="0"
                 Panel.ZIndex="30"
                 Background="{DynamicResource ShellSurfaceBrush}"
                 BorderBrush="{DynamicResource BorderSubtleBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="10,6">
+                Padding="12,6">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -35,20 +35,21 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Left: Peer Identity + Permission Badge + Monitor Selector -->
+                <!-- Left: Peer Name + ViewOnly Badge (if applicable) + Monitor Selector (only when multi-monitor) -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse Width="7" Height="7" Fill="{DynamicResource SuccessBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
                     <TextBlock x:Name="PeerTitleText"
-                               FontSize="12"
+                               FontSize="12.5"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimaryBrush}"
                                VerticalAlignment="Center"
-                               MaxWidth="160"
+                               MaxWidth="220"
                                TextTrimming="CharacterEllipsis" />
                     <Border x:Name="PermissionBadge"
+                            Visibility="Collapsed"
                             CornerRadius="6"
                             Padding="6,2"
-                            Margin="7,0,10,0"
+                            Margin="8,0,0,0"
                             Background="{DynamicResource BrandOrangeSoftBrush}"
                             VerticalAlignment="Center">
                         <TextBlock x:Name="PermissionBadgeText"
@@ -58,103 +59,36 @@
                     </Border>
 
                     <ComboBox x:Name="DisplayComboBox"
+                              Visibility="Collapsed"
                               Height="26"
-                              MinWidth="124"
-                              MaxWidth="185"
-                              FontSize="11"
-                              Padding="7,0,22,0"
-                              Margin="0,0,6,0"
+                              MinWidth="136"
+                              MaxWidth="220"
+                              FontSize="11.5"
+                              Padding="8,0,22,0"
+                              Margin="10,0,0,0"
                               Focusable="False"
                               SelectionChanged="DisplayComboBox_SelectionChanged" />
-
-                    <ComboBox x:Name="QualityComboBox"
-                              Height="26"
-                              Width="96"
-                              FontSize="11"
-                              Padding="7,0,22,0"
-                              Margin="0,0,6,0"
-                              Focusable="False"
-                              SelectionChanged="QualityComboBox_SelectionChanged">
-                        <ComboBoxItem Content="{DynamicResource Str_Remote_QualityShortSmart}" Tag="SmartHybrid" />
-                        <ComboBoxItem Content="{DynamicResource Str_Remote_QualityShortPerf}" Tag="Performance" />
-                        <ComboBoxItem Content="{DynamicResource Str_Remote_QualityShortRgb}" Tag="CrispRgb" />
-                    </ComboBox>
-
-                    <ComboBox x:Name="BitrateComboBox"
-                              Height="26"
-                              Width="82"
-                              FontSize="11"
-                              Padding="7,0,22,0"
-                              Margin="0,0,6,0"
-                              Focusable="False"
-                              ToolTip="{DynamicResource Str_Remote_BitrateTip}"
-                              SelectionChanged="BitrateComboBox_SelectionChanged">
-                        <ComboBoxItem Content="{DynamicResource Str_Remote_BitrateAuto}" Tag="0" />
-                        <ComboBoxItem Content="20 Mbps" Tag="20" />
-                        <ComboBoxItem Content="40 Mbps" Tag="40" />
-                        <ComboBoxItem Content="60 Mbps" Tag="60" />
-                        <ComboBoxItem Content="80 Mbps" Tag="80" />
-                        <ComboBoxItem Content="100 Mbps" Tag="100" />
-                    </ComboBox>
-
-                    <Button x:Name="ScaleModeBtn"
-                            Content="{DynamicResource Str_Remote_ScaleFit}"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            MinHeight="26" Height="26" Padding="9,0" FontSize="11"
-                            Margin="0,0,6,0"
-                            Focusable="False"
-                            Click="ScaleModeBtn_Click" />
-
-                    <Button x:Name="ShortcutsBtn"
-                            Content="{DynamicResource Str_Remote_ShortcutsBtn}"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            MinHeight="26" Height="26" Padding="9,0" FontSize="11"
-                            Margin="0,0,6,0"
-                            Focusable="False"
-                            Click="ShortcutsBtn_Click" />
                 </StackPanel>
 
-                <!-- Center: Live Telemetry Pill -->
+                <!-- Center: Concise Live Status -->
                 <TextBlock x:Name="TelemetryText"
                            Grid.Column="1"
                            FontFamily="Consolas"
-                           FontSize="10.5"
+                           FontSize="11"
                            Foreground="{DynamicResource TextMutedBrush}"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis"
-                           Margin="8,0" />
+                           Margin="12,0" />
 
-                <!-- Right: Clipboard Sync, Grab Keys, Pin Toolbar (fullscreen), Fullscreen, Disconnect -->
+                <!-- Right: Pin Toolbar (fullscreen only), Fullscreen, Disconnect -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ToggleButton x:Name="ClipboardSyncToggle"
-                                  Height="26"
-                                  Padding="8,0"
-                                  FontSize="11"
-                                  Margin="0,0,5,0"
-                                  Focusable="False"
-                                  Style="{StaticResource CompactTogglePillStyle}"
-                                  ToolTip="{DynamicResource Str_Remote_ClipboardTip}"
-                                  Content="{DynamicResource Str_AirDrop_BtnSendClipboard}"
-                                  Click="ClipboardSyncToggle_Click" />
-
-                    <ToggleButton x:Name="GrabKeysToggle"
-                                  Height="26"
-                                  Padding="8,0"
-                                  FontSize="11"
-                                  Margin="0,0,5,0"
-                                  Focusable="False"
-                                  Style="{StaticResource CompactTogglePillStyle}"
-                                  ToolTip="{DynamicResource Str_Remote_GrabKeysTip}"
-                                  Content="Win"
-                                  Click="GrabKeysToggle_Click" />
-
                     <ToggleButton x:Name="PinToolbarToggle"
                                   Visibility="Collapsed"
                                   Height="26"
                                   Width="28"
                                   FontSize="11"
-                                  Margin="0,0,5,0"
+                                  Margin="0,0,6,0"
                                   Focusable="False"
                                   Style="{StaticResource CompactTogglePillStyle}"
                                   ToolTip="{DynamicResource Str_Remote_PinToolbarTip}"
@@ -162,17 +96,17 @@
                                   Click="PinToolbarToggle_Click" />
 
                     <Button x:Name="FullscreenBtn"
+                            Content="{DynamicResource Str_Remote_BtnFullscreen}"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            MinHeight="26" Height="26" Padding="9,0" FontSize="11"
+                            MinHeight="26" Height="26" Padding="11,0" FontSize="11.5"
                             Margin="0,0,6,0"
                             Focusable="False"
                             ToolTip="{DynamicResource Str_Remote_FullscreenTip}"
-                            Content="F11"
                             Click="FullscreenBtn_Click" />
 
                     <Button Content="{DynamicResource Str_Remote_BtnDisconnect}"
                             Style="{StaticResource PrimaryButtonStyle}"
-                            MinHeight="26" Height="26" Padding="11,0" FontSize="11"
+                            MinHeight="26" Height="26" Padding="12,0" FontSize="11.5"
                             Focusable="False"
                             Click="DisconnectBtn_Click" />
                 </StackPanel>
@@ -187,26 +121,13 @@
               SizeChanged="CanvasViewport_SizeChanged"
               MouseMove="CanvasViewport_MouseMove">
 
-            <!-- Fit-to-Window Mode (Viewbox keeps exact aspect ratio with zero letterbox coordinate drift) -->
+            <!-- Automatic Uniform Fit with Exact 1:1 Physical Pixel Snapping -->
             <Viewbox x:Name="FitViewbox"
                      Stretch="Uniform"
                      HorizontalAlignment="Center"
                      VerticalAlignment="Center">
                 <Grid x:Name="FitSurfaceHost" Background="Transparent" />
             </Viewbox>
-
-            <!-- 1:1 Native Physical Pixel Mode -->
-            <ScrollViewer x:Name="OriginalScrollViewer"
-                          Visibility="Collapsed"
-                          HorizontalScrollBarVisibility="Auto"
-                          VerticalScrollBarVisibility="Auto"
-                          Focusable="False"
-                          Background="#0E1012">
-                <Grid x:Name="OriginalSurfaceHost"
-                      HorizontalAlignment="Center"
-                      VerticalAlignment="Center"
-                      Background="Transparent" />
-            </ScrollViewer>
 
             <!-- Fullscreen Top Hover Reveal Sensor Strip -->
             <Border x:Name="FullscreenTopTrigger"
@@ -235,7 +156,7 @@
                            Foreground="{DynamicResource BrandOrangeBrush}" />
             </Border>
 
-            <!-- Inline Toast Pill (e.g. Drag-Drop AirDrop File Upload feedback) -->
+            <!-- Inline Toast Pill -->
             <Border x:Name="ViewerToastBanner"
                     Visibility="Collapsed"
                     VerticalAlignment="Bottom"

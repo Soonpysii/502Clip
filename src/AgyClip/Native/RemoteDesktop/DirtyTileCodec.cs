@@ -74,9 +74,7 @@ public static unsafe class DirtyTileCodec
         if (!anyDirty)
             return batch;
 
-        // Pack reusable temporary strip buffer (max 256 * 64 * 3 = 48 KB)
-        var rawBgr = new byte[MaxMergedStripTiles * TileSize * TileSize * 3];
-
+        var strips = new List<(int X, int Y, int W, int H)>(rows * cols);
         for (int ry = 0; ry < rows; ry++)
         {
             int rowBase = ry * cols;
@@ -99,10 +97,39 @@ public static unsafe class DirtyTileCodec
                 int ph = Math.Min(TileSize, height - py);
                 if (pw <= 0 || ph <= 0) continue;
 
-                batch.Tiles.Add(EncodeStrip(bgra, stride, px, py, pw, ph, rawBgr, losslessOnly));
+                strips.Add((px, py, pw, ph));
             }
         }
 
+        if (strips.Count == 0)
+            return batch;
+
+        var encodedTiles = new RemoteEncodedTile[strips.Count];
+        if (strips.Count >= 8 && Environment.ProcessorCount > 1)
+        {
+            Parallel.For(
+                0,
+                strips.Count,
+                () => new byte[MaxMergedStripTiles * TileSize * TileSize * 3],
+                (i, _, threadScratch) =>
+                {
+                    var s = strips[i];
+                    encodedTiles[i] = EncodeStrip(bgra, stride, s.X, s.Y, s.W, s.H, threadScratch, losslessOnly);
+                    return threadScratch;
+                },
+                _ => { });
+        }
+        else
+        {
+            var rawBgr = new byte[MaxMergedStripTiles * TileSize * TileSize * 3];
+            for (int i = 0; i < strips.Count; i++)
+            {
+                var s = strips[i];
+                encodedTiles[i] = EncodeStrip(bgra, stride, s.X, s.Y, s.W, s.H, rawBgr, losslessOnly);
+            }
+        }
+
+        batch.Tiles.AddRange(encodedTiles);
         return batch;
     }
 

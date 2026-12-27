@@ -42,6 +42,11 @@ public sealed class RemoteDesktopHostSession : IDisposable
     private volatile bool _presetChangeRequested;
     private volatile bool _bitrateChangeRequested;
     private volatile bool _isForegroundElevated;
+    private readonly RemoteClipboardFileReceiver _clipFileReceiver = new();
+    private CancellationTokenSource? _clipFileSendCts;
+    private readonly long[] _sentTimestampBySeq = new long[64];
+    private readonly Stopwatch _sessionClock = Stopwatch.StartNew();
+    private int _lastE2eMs;
     private int _sentVideoSeq;
     private int _lastAckedVideoSeq;
     private long _lastPeerActivityTickMs;
@@ -59,6 +64,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
 
     public event EventHandler<RemoteHostSessionInfo>? SessionInfoUpdated;
     public event EventHandler<RemoteClipboardPayload>? ClipboardReceived;
+    public event EventHandler<RemoteClipboardFilesReadyEventArgs>? ClipboardFilesReceived;
     public event EventHandler<string>? Ended;
 
     public RemoteDesktopHostSession(
@@ -185,6 +191,40 @@ public sealed class RemoteDesktopHostSession : IDisposable
         });
     }
 
+    public void SendClipboardFiles(IReadOnlyList<string> localPaths, Action<string>? onStatusHint = null)
+    {
+        if (_disposed || _cts.IsCancellationRequested || localPaths is null || localPaths.Count == 0)
+            return;
+
+        var oldCts = Interlocked.Exchange(ref _clipFileSendCts, new CancellationTokenSource());
+        try { oldCts?.Cancel(); oldCts?.Dispose(); } catch { }
+        var sendCts = _clipFileSendCts!;
+
+        _ = Task.Run(async () =>
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, sendCts.Token);
+            try
+            {
+                var plan = RemoteClipboardFileTransfer.BuildBatchFromPaths(localPaths);
+                if (plan.TooLarge)
+                {
+                    onStatusHint?.Invoke("TooLarge");
+                    return;
+                }
+                if (plan.RootEntryNames.Count == 0)
+                    return;
+                if (plan.TotalBytes >= 5 * 1024 * 1024)
+                    onStatusHint?.Invoke($"Syncing:{plan.RootEntryNames.Count}");
+
+                await RemoteClipboardFileTransfer.SendBatchAsync(
+                    (type, payload, ct) => _controlChannel.SendAsync(type, payload, ct),
+                    plan,
+                    linked.Token).ConfigureAwait(false);
+            }
+            catch { }
+        });
+    }
+
     public void Stop(string reasonCode = "HostEnded")
     {
         if (Interlocked.Exchange(ref _endedFlag, 1) != 0) return;
@@ -206,6 +246,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
     private void FinalizeSession(string reason)
     {
         try { _cts.Cancel(); } catch { }
+        try { _clipFileSendCts?.Cancel(); _clipFileSendCts?.Dispose(); _clipFileSendCts = null; } catch { }
+        try { _clipFileReceiver.Dispose(); } catch { }
         try { _injector.ReleaseAllInputs(); } catch { }
         try { _captureThread?.Join(1500); } catch { }
         _captureThread = null;
@@ -307,6 +349,14 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 int curAck = Volatile.Read(ref _lastAckedVideoSeq);
                 if (ackSeq > curAck)
                     Interlocked.Exchange(ref _lastAckedVideoSeq, ackSeq);
+                long sentAt = Volatile.Read(ref _sentTimestampBySeq[ackSeq & 63]);
+                if (sentAt > 0)
+                {
+                    int sampleE2e = (int)Math.Max(0, Math.Min(2000, _sessionClock.ElapsedMilliseconds - sentAt));
+                    int prevE2e = Volatile.Read(ref _lastE2eMs);
+                    int smoothed = prevE2e <= 0 ? sampleE2e : (prevE2e * 3 + sampleE2e) / 4;
+                    Volatile.Write(ref _lastE2eMs, smoothed);
+                }
                 break;
 
             case RemoteFrameType.Ping:
@@ -318,6 +368,27 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 var clip = RemoteWireProtocol.DeserializeJson<RemoteClipboardPayload>(frame.Payload, frame.Length);
                 if (clip is not null)
                     ClipboardReceived?.Invoke(this, clip);
+                break;
+
+            case RemoteFrameType.ClipboardFileStart:
+                var startPayload = RemoteWireProtocol.DeserializeJson<RemoteClipboardFileBatchStartPayload>(frame.Payload, frame.Length);
+                if (startPayload is not null)
+                    _clipFileReceiver.HandleStart(startPayload);
+                break;
+
+            case RemoteFrameType.ClipboardFileChunk:
+                var chunkMsg = RemoteWireProtocol.DecodeClipboardFileChunk(frame.Payload, frame.Length);
+                _clipFileReceiver.HandleChunk(chunkMsg);
+                break;
+
+            case RemoteFrameType.ClipboardFileComplete:
+                var completePayload = RemoteWireProtocol.DeserializeJson<RemoteClipboardFileBatchCompletePayload>(frame.Payload, frame.Length);
+                if (completePayload is not null)
+                {
+                    var ready = _clipFileReceiver.HandleComplete(completePayload);
+                    if (ready is not null)
+                        ClipboardFilesReceived?.Invoke(this, ready);
+                }
                 break;
 
             case RemoteFrameType.Disconnect:
@@ -400,6 +471,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
         long lastFrameSendMs = 0;
         bool hasPendingSharpPatch = false;
         bool hasSentFullInitialTileFrame = false;
+        bool hasValidBgraFrame = false;
 
         try
         {
@@ -424,6 +496,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     pendingSharpRects.Clear();
                     hasPendingSharpPatch = false;
                     hasSentFullInitialTileFrame = false;
+                    hasValidBgraFrame = false;
                     _forceKeyFrameRequested = true;
                 }
 
@@ -508,11 +581,20 @@ public sealed class RemoteDesktopHostSession : IDisposable
 
                 dxgiFailStreak = 0;
 
+                if (status == CaptureFrameStatus.Updated)
+                    hasValidBgraFrame = true;
+
                 int sentSeq = Volatile.Read(ref _sentVideoSeq);
                 int ackedSeq = Volatile.Read(ref _lastAckedVideoSeq);
                 int inFlight = sentSeq - ackedSeq;
+                int e2eMs = Volatile.Read(ref _lastE2eMs);
 
-                if (status == CaptureFrameStatus.NoChange)
+                bool forceStaticKeyFrame = status == CaptureFrameStatus.NoChange &&
+                                           _forceKeyFrameRequested &&
+                                           hasValidBgraFrame &&
+                                           h264Encoder is not null;
+
+                if (status == CaptureFrameStatus.NoChange && !forceStaticKeyFrame)
                 {
                     // Smart Hybrid 150ms idle settle: emit lossless 4:4:4 sharp patch for crisp IDE/PLC text!
                     if (preset == RemoteQualityPreset.SmartHybrid &&
@@ -523,6 +605,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                         inFlight <= 2)
                     {
                         uint patchSeq = unchecked((uint)Interlocked.Increment(ref _sentVideoSeq));
+                        Volatile.Write(ref _sentTimestampBySeq[patchSeq & 63], _sessionClock.ElapsedMilliseconds);
                         var batch = DirtyTileCodec.EncodeDirtyRects(
                             patchSeq,
                             bgraBuffer!,
@@ -545,36 +628,42 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     continue;
                 }
 
-                // Moonlight-style LAN pacing: allow healthy pipeline depth (up to 6 frames in flight).
-                // If viewer falls behind, skip encoding this frame WITHOUT forcing an IDR keyframe
-                // and NEVER collapse bitrate to blurry 2 Mbps!
-                if (inFlight >= MaxInFlightFrames)
+                // Bandwidth-adaptive LAN pacing using both in-flight depth and smoothed end-to-end ack latency.
+                // Never force IDR on congestion and never collapse below 10 Mbps / 35% of target!
+                if (!forceStaticKeyFrame)
                 {
-                    lastCongestionMs = nowMs;
-                    if ((nowMs - lastBitrateDropMs) >= 450)
+                    if (inFlight >= MaxInFlightFrames || (inFlight >= 4 && e2eMs > 85))
                     {
-                        lastBitrateDropMs = nowMs;
-                        uint floorBps = Math.Max(12_000_000U, (uint)((ulong)targetBitrate * 45UL / 100UL));
-                        uint nextBps = Math.Max(floorBps, (uint)((ulong)currentBitrate * 85UL / 100UL));
-                        if (nextBps < currentBitrate)
+                        lastCongestionMs = nowMs;
+                        if ((nowMs - lastBitrateDropMs) >= 400)
                         {
-                            currentBitrate = nextBps;
-                            h264Encoder?.UpdateBitrate(currentBitrate);
+                            lastBitrateDropMs = nowMs;
+                            uint floorBps = Math.Max(10_000_000U, (uint)((ulong)targetBitrate * 35UL / 100UL));
+                            uint nextBps = Math.Max(floorBps, (uint)((ulong)currentBitrate * 85UL / 100UL));
+                            if (nextBps < currentBitrate)
+                            {
+                                currentBitrate = nextBps;
+                                h264Encoder?.UpdateBitrate(currentBitrate);
+                            }
+                        }
+                        if (inFlight >= MaxInFlightFrames)
+                        {
+                            Thread.Sleep(4);
+                            continue;
                         }
                     }
-                    Thread.Sleep(4);
-                    continue;
-                }
-                else if (inFlight <= 2 && (nowMs - lastCongestionMs) > 900 && currentBitrate < targetBitrate)
-                {
-                    uint step = Math.Max(4_000_000U, targetBitrate / 5U);
-                    currentBitrate = Math.Min(targetBitrate, currentBitrate + step);
-                    h264Encoder?.UpdateBitrate(currentBitrate);
-                    lastCongestionMs = nowMs;
+                    else if (inFlight <= 2 && e2eMs < 45 && (nowMs - lastCongestionMs) > 800 && currentBitrate < targetBitrate)
+                    {
+                        uint step = Math.Max(5_000_000U, targetBitrate / 5U);
+                        currentBitrate = Math.Min(targetBitrate, currentBitrate + step);
+                        h264Encoder?.UpdateBitrate(currentBitrate);
+                        lastCongestionMs = nowMs;
+                    }
                 }
 
                 lastFrameSendMs = nowMs;
-                lastMotionMs = nowMs;
+                if (!forceStaticKeyFrame)
+                    lastMotionMs = nowMs;
 
                 if (h264Encoder is not null)
                 {
@@ -585,6 +674,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     if (annexB is { Length: > 0 })
                     {
                         uint seq = unchecked((uint)Interlocked.Increment(ref _sentVideoSeq));
+                        Volatile.Write(ref _sentTimestampBySeq[seq & 63], _sessionClock.ElapsedMilliseconds);
                         var flags = RemoteVideoFrameFlags.None;
                         if (isKey || forceIdr) flags |= RemoteVideoFrameFlags.KeyFrame;
                         if (h264Encoder.IsHardware) flags |= RemoteVideoFrameFlags.HardwareEncoded;
@@ -602,7 +692,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                         byte[] payload = RemoteWireProtocol.EncodeH264Frame(msg);
                         media.SendAsync(RemoteFrameType.VideoH264Frame, payload, ct).GetAwaiter().GetResult();
 
-                        if (preset == RemoteQualityPreset.SmartHybrid)
+                        if (preset == RemoteQualityPreset.SmartHybrid && !forceStaticKeyFrame)
                         {
                             if (pendingSharpRects.Count < 128)
                                 pendingSharpRects.AddRange(dirtyRects);

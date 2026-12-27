@@ -88,6 +88,15 @@ public sealed class RemoteDesktopTests : IDisposable
         Assert.Equal((byte)60, legacyQc.TargetFps);
         Assert.Equal((ushort)0, legacyQc.TargetBitrateMbps);
 
+        byte[] chunkData = new byte[] { 10, 20, 30, 40, 50 };
+        byte[] chunkWire = RemoteWireProtocol.EncodeClipboardFileChunk("batch123", 3, 65536L, chunkData, chunkData.Length);
+        var decChunk = RemoteWireProtocol.DecodeClipboardFileChunk(chunkWire, chunkWire.Length);
+        Assert.Equal("batch123", decChunk.BatchId);
+        Assert.Equal(3, decChunk.FileIndex);
+        Assert.Equal(65536L, decChunk.Offset);
+        Assert.Equal(chunkData.Length, decChunk.DataLength);
+        Assert.Equal(chunkData, decChunk.Data);
+
         var cm = new RemoteCursorMoveMessage(1024, 512, true, 0xCAFEBABE12345678UL);
         Assert.Equal(cm, RemoteWireProtocol.DecodeCursorMove(RemoteWireProtocol.EncodeCursorMove(cm), 13));
 
@@ -268,6 +277,88 @@ public sealed class RemoteDesktopTests : IDisposable
         Assert.True(decodedFrames >= 8, $"Expected >= 8 decoded motion frames, got {decodedFrames}.");
         double avgPsnr = psnrSum / decodedFrames;
         Assert.True(avgPsnr >= 35.0, $"Expected Moonlight-grade motion PSNR >= 35 dB, got {avgPsnr:F2} dB (hw={encoder!.IsHardware}, name={encoder.EncoderName}).");
+    }
+
+    [Fact]
+    public void DxgiDesktopDuplicator_HdrHalfFloatToSrgbLut_NormalizesSdrWhiteAndMidGray()
+    {
+        // IEEE-754 binary16 helper sanity checks
+        Assert.Equal(0.0f, DxgiDesktopDuplicator.HalfToFloat(0x0000));
+        Assert.Equal(1.0f, DxgiDesktopDuplicator.HalfToFloat(0x3C00));
+        Assert.Equal(3.0f, DxgiDesktopDuplicator.HalfToFloat(0x4200));
+        Assert.Equal(-1.0f, DxgiDesktopDuplicator.HalfToFloat(0xBC00));
+        Assert.Equal(10.0f, DxgiDesktopDuplicator.HalfToFloat(0x4900));
+
+        byte[] lut = DxgiDesktopDuplicator.BuildHalfFloatToSrgbLut(3.0);
+        Assert.Equal(0, lut[0x0000]);   // 0.0 -> black
+        Assert.Equal(0, lut[0xBC00]);   // negative -> 0
+        Assert.Equal(255, lut[0x4200]); // 3.0 (SDR white at 240 nits) -> 255
+        Assert.Equal(255, lut[0x4900]); // 10.0 (HDR specular highlight) -> clamped 255
+
+        // Find half-float closest to 0.214 * 3.0 = 0.642 linear -> sRGB ~0.50 -> ~127
+        // 0x3922 ≈ 0.6416
+        ushort midGrayHalf = 0x3922;
+        Assert.InRange(lut[midGrayHalf], 124, 132);
+
+        byte[] pqLut = DxgiDesktopDuplicator.BuildPq10BitToSrgbLut(3.0);
+        Assert.Equal(1024, pqLut.Length);
+        Assert.Equal(0, pqLut[0]);
+        Assert.Equal(255, pqLut[1023]);
+    }
+
+    [Fact]
+    public async Task RemoteClipboardFileTransfer_ChunkedMultiFileAndFolder_RoundTripsAndBlocksTraversal()
+    {
+        string srcRoot = Path.Combine(_tempDir, "clip_src");
+        string stageRoot = Path.Combine(_tempDir, "clip_stage");
+        Directory.CreateDirectory(srcRoot);
+        Directory.CreateDirectory(Path.Combine(srcRoot, "NestedFolder", "SubEmpty"));
+        Directory.CreateDirectory(Path.Combine(srcRoot, "NestedFolder", "SubData"));
+
+        byte[] bigBytes = new byte[150 * 1024]; // spans multiple 64 KB chunks
+        new Random(123).NextBytes(bigBytes);
+        string rootFile = Path.Combine(srcRoot, "hello.bin");
+        string nestedFile = Path.Combine(srcRoot, "NestedFolder", "SubData", "note.txt");
+        File.WriteAllBytes(rootFile, bigBytes);
+        File.WriteAllText(nestedFile, "502Clip Remote Clipboard File Sync OK!");
+
+        var plan = RemoteClipboardFileTransfer.BuildBatchFromPaths(new[] { rootFile, Path.Combine(srcRoot, "NestedFolder") });
+        Assert.False(plan.TooLarge);
+        Assert.Equal(2, plan.RootEntryNames.Count);
+        Assert.Equal(2, plan.SourceFiles.Count);
+
+        using var receiver = new RemoteClipboardFileReceiver(stageRoot);
+        RemoteClipboardFilesReadyEventArgs? ready = null;
+
+        await RemoteClipboardFileTransfer.SendBatchAsync((type, payload, ct) =>
+        {
+            switch (type)
+            {
+                case RemoteFrameType.ClipboardFileStart:
+                    receiver.HandleStart(RemoteWireProtocol.DeserializeJson<RemoteClipboardFileBatchStartPayload>(payload, payload.Length)!);
+                    break;
+                case RemoteFrameType.ClipboardFileChunk:
+                    receiver.HandleChunk(RemoteWireProtocol.DecodeClipboardFileChunk(payload, payload.Length));
+                    break;
+                case RemoteFrameType.ClipboardFileComplete:
+                    ready = receiver.HandleComplete(RemoteWireProtocol.DeserializeJson<RemoteClipboardFileBatchCompletePayload>(payload, payload.Length)!);
+                    break;
+            }
+            return Task.CompletedTask;
+        }, plan, CancellationToken.None);
+
+        Assert.NotNull(ready);
+        Assert.Equal(2, ready!.LocalPaths.Count);
+        string recvFile = ready.LocalPaths.First(p => p.EndsWith("hello.bin", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(bigBytes, File.ReadAllBytes(recvFile));
+        string recvDir = ready.LocalPaths.First(p => Directory.Exists(p));
+        Assert.True(Directory.Exists(Path.Combine(recvDir, "SubEmpty")));
+        Assert.Equal("502Clip Remote Clipboard File Sync OK!", File.ReadAllText(Path.Combine(recvDir, "SubData", "note.txt")));
+
+        // Traversal & absolute paths must be rejected
+        Assert.Null(RemoteClipboardFileReceiver.SanitizeRelativePath("../evil.txt"));
+        Assert.Null(RemoteClipboardFileReceiver.SanitizeRelativePath(@"C:\Windows\System32\cmd.exe"));
+        Assert.Null(RemoteClipboardFileReceiver.SanitizeRelativePath("/etc/passwd"));
     }
 
     [Fact]

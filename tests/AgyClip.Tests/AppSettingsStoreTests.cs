@@ -331,6 +331,25 @@ public sealed class AppSettingsStoreTests : IDisposable
         Assert.Equal(new RgbByte(0xE8, 0xB1, 0x5C), dusk.Accent);
     }
 
+    [Fact]
+    public void StartupService_AutoStartArgs_AndLegacyMigration_WorkCorrectly()
+    {
+        Assert.False(StartupService.IsAutoStartArgs(null));
+        Assert.False(StartupService.IsAutoStartArgs(Array.Empty<string>()));
+        Assert.False(StartupService.IsAutoStartArgs(new[] { "--other" }));
+        Assert.True(StartupService.IsAutoStartArgs(new[] { "--autostart" }));
+        Assert.True(StartupService.IsAutoStartArgs(new[] { "--foo", "--AUTOSTART" }));
+
+        Assert.Equal("\"C:\\Apps\\502Clip.exe\" --autostart", StartupService.BuildStartupCommand(@"C:\Apps\502Clip.exe"));
+        Assert.Equal("\"C:\\Apps\\502Clip.exe\" --autostart", StartupService.BuildStartupCommand("\"C:\\Apps\\502Clip.exe\""));
+
+        Assert.Null(StartupService.TryUpgradeLegacyStartupCommand(null));
+        Assert.Null(StartupService.TryUpgradeLegacyStartupCommand("   "));
+        Assert.Null(StartupService.TryUpgradeLegacyStartupCommand("\"C:\\Apps\\502Clip.exe\" --autostart"));
+        Assert.Null(StartupService.TryUpgradeLegacyStartupCommand("\"C:\\Apps\\502Clip.exe\" --AUTOSTART"));
+        Assert.Equal("\"C:\\Apps\\502Clip.exe\" --autostart", StartupService.TryUpgradeLegacyStartupCommand("\"C:\\Apps\\502Clip.exe\""));
+    }
+
     public void Dispose()
     {
         _repo.Dispose();

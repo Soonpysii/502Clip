@@ -246,19 +246,6 @@
                         <CheckBox x:Name="RemoteBackgroundStandbyCheckBox" Content="{DynamicResource Str_Remote_OptBackgroundStandby}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
                         <CheckBox x:Name="RemoteClipboardSyncCheckBox" Content="{DynamicResource Str_Remote_OptClipboardSync}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
 
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="130" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Str_Remote_LabelQuality}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <ComboBox x:Name="RemoteQualityComboBox" Grid.Column="1" Height="30">
-                                <ComboBoxItem Content="{DynamicResource Str_Remote_QualitySmart}" Tag="SmartHybrid" />
-                                <ComboBoxItem Content="{DynamicResource Str_Remote_QualityPerf}" Tag="Performance" />
-                                <ComboBoxItem Content="{DynamicResource Str_Remote_QualityRgb}" Tag="CrispRgb" />
-                            </ComboBox>
-                        </Grid>
-
                         <Border Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,14">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,6" LastChildFill="False">

@@ -87,7 +87,7 @@ Name: "{autoprograms}\卸载 502Clip"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\502Clip"; Filename: "{app}\502Clip.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "502Clip"; ValueData: """{app}\502Clip.exe"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "502Clip"; ValueData: """{app}\502Clip.exe"" --autostart"; Flags: uninsdeletevalue; Tasks: autostart
 
 [UninstallDelete]
 Type: files; Name: "{app}\502clip-error.log"

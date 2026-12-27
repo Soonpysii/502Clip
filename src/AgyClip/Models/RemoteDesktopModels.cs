@@ -71,6 +71,9 @@ public enum RemoteFrameType : byte
     PermissionChanged = 0x10,
     Disconnect = 0x11,
     VideoAck = 0x12,
+    ClipboardFileStart = 0x13,
+    ClipboardFileChunk = 0x14,
+    ClipboardFileComplete = 0x15,
 
     // Media Channel (TCP #2)
     VideoH264Frame = 0x20,
@@ -176,6 +179,43 @@ public sealed class RemoteClipboardPayload
     public string OriginNonce { get; set; } = string.Empty;
     public string? PlainText { get; set; }
     public string? ImagePngBase64 { get; set; }
+}
+
+public sealed class RemoteClipboardFileEntry
+{
+    public int Index { get; set; }
+    public string RelativePath { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+}
+
+public sealed class RemoteClipboardFileBatchStartPayload
+{
+    public string BatchId { get; set; } = string.Empty;
+    public string OriginNonce { get; set; } = string.Empty;
+    public List<string> RootEntryNames { get; set; } = new();
+    public List<string> Directories { get; set; } = new();
+    public List<RemoteClipboardFileEntry> Files { get; set; } = new();
+}
+
+public sealed class RemoteClipboardFileBatchCompletePayload
+{
+    public string BatchId { get; set; } = string.Empty;
+    public bool Success { get; set; }
+    public string? Error { get; set; }
+}
+
+public sealed class RemoteClipboardFilesReadyEventArgs : EventArgs
+{
+    public IReadOnlyList<string> LocalPaths { get; }
+    public string OriginNonce { get; }
+    public string StagingDirectory { get; }
+
+    public RemoteClipboardFilesReadyEventArgs(IReadOnlyList<string> localPaths, string originNonce, string stagingDirectory)
+    {
+        LocalPaths = localPaths;
+        OriginNonce = originNonce;
+        StagingDirectory = stagingDirectory;
+    }
 }
 
 public sealed class RemoteAuthDecision

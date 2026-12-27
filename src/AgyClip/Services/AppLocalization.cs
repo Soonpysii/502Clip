@@ -502,7 +502,9 @@ public static class AppLocalization
         ["Str_Translate_BtnLabel"] = ("翻译", "Translate"),
         ["Str_AirDrop_MenuEnabledActive"] = ("✓ 开启隔空快传", "✓ Enable AirDrop"),
         ["Str_AirDrop_MenuDisabled"] = ("开启隔空快传", "Enable AirDrop"),
-        ["Str_AirDrop_PeerSendFiles"] = ("选择文件发送...", "Send Files..."),
+        ["Str_AirDrop_PeerSendFiles"] = ("发送文件 / 文件夹...", "Send Files / Folders..."),
+        ["Str_AirDrop_PickTitle"] = ("选择文件或文件夹", "Select Files or Folders"),
+        ["Str_AirDrop_PickOkBtn"] = ("发送", "Send"),
         ["Str_AirDrop_PeerSendFolder"] = ("选择文件夹发送...", "Send Folder..."),
         ["Str_AirDrop_PeerSendClipboard"] = ("发送当前剪贴板", "Send Clipboard"),
         ["Str_AirDrop_PeerTrust"] = ("自动接收此设备", "Auto-accept from device"),
@@ -704,6 +706,11 @@ public static class AppLocalization
         ["Str_Remote_ToastRevokedFmt"] = ("已移除 {0} 的远程授权", "Revoked remote access for {0}"),
         ["Str_Remote_ToastDisconnected"] = ("远程桌面连接已断开", "Remote desktop disconnected"),
         ["Str_Remote_ToastFileSendingFmt"] = ("正在发送 {0} 个项目到 {1}…", "Sending {0} item(s) to {1}…"),
+        ["Str_Remote_BtnFullscreen"] = ("全屏", "Fullscreen"),
+        ["Str_Remote_BtnExitFullscreen"] = ("退出全屏", "Exit Fullscreen"),
+        ["Str_Remote_ToastFilesSyncingFmt"] = ("正在同步 {0} 个剪贴板文件…", "Syncing {0} clipboard file(s)…"),
+        ["Str_Remote_ToastFilesSyncedFmt"] = ("已同步 {0} 个文件，可直接 Ctrl+V 粘贴", "{0} file(s) synced — ready to paste"),
+        ["Str_Remote_ToastFilesTooLarge"] = ("文件超过 512 MB，请直接拖入远程窗口传输", "Files exceed 512 MB — drag & drop into the remote window instead"),
         ["Str_Remote_ExitConfirmMsg"] = ("当前仍有活动远程桌面会话，退出将立即断开连接，确定要退出 502Clip 吗？", "An active remote desktop session is running. Quitting will disconnect it. Quit 502Clip anyway?")
     };
 

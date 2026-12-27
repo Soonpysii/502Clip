@@ -106,10 +106,20 @@ public partial class App : System.Windows.Application
         _mainWindow.KeepAwakeChanged += (_, enabled) => Dispatcher.BeginInvoke(() => _trayController.SyncKeepAwakeChecked(enabled));
         _appIconCoordinator.AttachTrayController(_trayController);
         SessionEnding += OnSessionEnding;
-        if (_settingsStore.Current.IsHiddenToTray)
-            _mainWindow.InitializeHiddenInTray();
+
+        bool isAutoStart = StartupService.IsAutoStartArgs(e.Args);
+        StartupService.EnsureStartupArgumentMigrated();
+        if (isAutoStart)
+        {
+            if (_settingsStore.Current.IsHiddenToTray)
+                _mainWindow.InitializeHiddenInTray();
+            else
+                _mainWindow.Show();
+        }
         else
-            _mainWindow.Show();
+        {
+            _mainWindow.ShowAndExpand();
+        }
 
         // Trim one-time cold-start pages shortly after initial render completes
         var trimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };

@@ -3,10 +3,12 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AgyClip.Models;
+using AgyClip.Native;
 using AgyClip.Services;
 using AgyClip.Views.Controllers;
 using Brush = System.Windows.Media.Brush;
@@ -95,6 +97,7 @@ public partial class AirDropPanelView : UserControl
         HotspotSsidBox.IsMouseOver || HotspotPassBox.IsMouseOver || PhoneUrlBox.IsMouseOver;
 
     public event EventHandler<(bool Focused, UIElement? Target)>? TextInputFocusChanged;
+    public event EventHandler<bool>? ModalDialogStateChanged;
     public event EventHandler<string>? DeviceNameChangedRequested;
     public event EventHandler<string>? SaveDirectoryChangedRequested;
     public event EventHandler<AirDropPeerNode>? SendCurrentClipboardRequested;
@@ -371,10 +374,6 @@ public partial class AirDropPanelView : UserControl
         var sendFiles = new MenuItem { Header = AppLocalization.T("Str_AirDrop_PeerSendFiles") };
         sendFiles.Click += (_, _) => PickAndSendFilesToPeer(peer);
         menu.Items.Add(sendFiles);
-
-        var sendFolder = new MenuItem { Header = AppLocalization.T("Str_AirDrop_PeerSendFolder") };
-        sendFolder.Click += (_, _) => PickAndSendFolderToPeer(peer);
-        menu.Items.Add(sendFolder);
 
         var sendClip = new MenuItem { Header = AppLocalization.T("Str_AirDrop_PeerSendClipboard") };
         sendClip.Click += (_, _) => SendClipboardToPeer(peer);
@@ -708,16 +707,23 @@ public partial class AirDropPanelView : UserControl
 
     private void PickAndSendFilesToPeer(AirDropPeerNode peer)
     {
-        var dlg = new OpenFileDialog { Multiselect = true };
-        if (dlg.ShowDialog() == true && dlg.FileNames.Length > 0)
-            _ = SendPathsToPeerAsync(peer, dlg.FileNames);
-    }
-
-    private void PickAndSendFolderToPeer(AirDropPeerNode peer)
-    {
-        using var dlg = new Forms.FolderBrowserDialog();
-        if (dlg.ShowDialog() == Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
-            _ = SendPathsToPeerAsync(peer, new[] { dlg.SelectedPath });
+        var owner = Window.GetWindow(this);
+        IntPtr ownerHwnd = owner is not null ? new WindowInteropHelper(owner).Handle : IntPtr.Zero;
+        string[] picked;
+        ModalDialogStateChanged?.Invoke(this, true);
+        try
+        {
+            picked = Win32FileOrFolderDialog.ShowPickFilesOrFolders(
+                ownerHwnd,
+                AppLocalization.T("Str_AirDrop_PickTitle"),
+                AppLocalization.T("Str_AirDrop_PickOkBtn"));
+        }
+        finally
+        {
+            ModalDialogStateChanged?.Invoke(this, false);
+        }
+        if (picked.Length > 0)
+            _ = SendPathsToPeerAsync(peer, picked);
     }
 
     public Task SendClipboardItemToPeerAsync(
@@ -744,7 +750,7 @@ public partial class AirDropPanelView : UserControl
         _ = RunSendAsync(peer, (p, ct) => _service.SendClipboardTextAsync(peer, text, p, ct));
     }
 
-    private Task SendPathsToPeerAsync(AirDropPeerNode peer, IEnumerable<string> paths)
+    public Task SendPathsToPeerAsync(AirDropPeerNode peer, IEnumerable<string> paths)
     {
         if (_service is null || _sending) return Task.CompletedTask;
         return RunSendAsync(peer, (p, ct) => _service.SendPathsAsync(peer, paths, p, ct));
@@ -932,7 +938,6 @@ public partial class AirDropPanelView : UserControl
     private void SendStaged_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null || _stagedFiles.Count == 0) return; var files = _stagedFiles.ToList(); _stagedFiles.Clear(); UpdateStagedBanner(); _ = SendPathsToPeerAsync(_selectedPeer, files); }
     private void ClearStaged_Click(object sender, RoutedEventArgs e) { _stagedFiles.Clear(); UpdateStagedBanner(); }
     private void SendFiles_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } PickAndSendFilesToPeer(_selectedPeer); }
-    private void SendFolder_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } PickAndSendFolderToPeer(_selectedPeer); }
     private void SendClipboard_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } SendClipboardToPeer(_selectedPeer); }
     private void RemoteDesktop_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } RemoteControlRequested?.Invoke(this, (_selectedPeer, RemoteAccessPermission.Control)); }
     private void CancelTransfer_Click(object sender, RoutedEventArgs e) => _activeSendCts?.Cancel();
@@ -1060,7 +1065,11 @@ public partial class AirDropPanelView : UserControl
     {
         if (_service is null) return;
         var dlg = new OpenFileDialog { Multiselect = true };
-        if (dlg.ShowDialog() == true && dlg.FileNames.Length > 0)
+        bool? ok;
+        ModalDialogStateChanged?.Invoke(this, true);
+        try { ok = dlg.ShowDialog(); }
+        finally { ModalDialogStateChanged?.Invoke(this, false); }
+        if (ok == true && dlg.FileNames.Length > 0)
         {
             int added = _service.WebDrop.AddSharedFiles(dlg.FileNames);
             if (added > 0)
@@ -1400,12 +1409,36 @@ public partial class AirDropPanelView : UserControl
     }
 
     private void AcceptIncoming_Click(object sender, RoutedEventArgs e) { if (_currentIncoming is null || _service is null) return; if (IncomingTrustCheck.IsChecked == true) _service.TrustDevice(_currentIncoming.Offer.SenderDeviceId); _currentIncoming.Complete(AirDropOfferDecision.Accept(_service.GetEffectiveSaveDirectory())); IncomingCard.Visibility = Visibility.Collapsed; _currentIncoming = null; ShowNextIncomingIfIdle(); }
-    private void AcceptAsIncoming_Click(object sender, RoutedEventArgs e) { if (_currentIncoming is null || _service is null) return; using var dlg = new Forms.FolderBrowserDialog { SelectedPath = _service.GetEffectiveSaveDirectory() }; if (dlg.ShowDialog() != Forms.DialogResult.OK || string.IsNullOrWhiteSpace(dlg.SelectedPath)) return; if (IncomingTrustCheck.IsChecked == true) _service.TrustDevice(_currentIncoming.Offer.SenderDeviceId); _currentIncoming.Complete(AirDropOfferDecision.Accept(dlg.SelectedPath)); IncomingCard.Visibility = Visibility.Collapsed; _currentIncoming = null; ShowNextIncomingIfIdle(); }
+    private void AcceptAsIncoming_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentIncoming is null || _service is null) return;
+        using var dlg = new Forms.FolderBrowserDialog { SelectedPath = _service.GetEffectiveSaveDirectory() };
+        Forms.DialogResult result;
+        ModalDialogStateChanged?.Invoke(this, true);
+        try { result = dlg.ShowDialog(); }
+        finally { ModalDialogStateChanged?.Invoke(this, false); }
+        if (result != Forms.DialogResult.OK || string.IsNullOrWhiteSpace(dlg.SelectedPath)) return;
+        if (IncomingTrustCheck.IsChecked == true) _service.TrustDevice(_currentIncoming.Offer.SenderDeviceId);
+        _currentIncoming.Complete(AirDropOfferDecision.Accept(dlg.SelectedPath));
+        IncomingCard.Visibility = Visibility.Collapsed;
+        _currentIncoming = null;
+        ShowNextIncomingIfIdle();
+    }
     private void RejectIncoming_Click(object sender, RoutedEventArgs e) { if (_currentIncoming is null) return; _currentIncoming.Complete(AirDropOfferDecision.Reject(AppLocalization.T("Str_AirDrop_StatusRejected"))); IncomingCard.Visibility = Visibility.Collapsed; _currentIncoming = null; ShowNextIncomingIfIdle(); }
 
     private void ToggleHistory_Click(object sender, RoutedEventArgs e) { PhoneQrCard.Visibility = Visibility.Collapsed; OfflineWifiCard.Visibility = Visibility.Collapsed; bool show = HistoryPanel.Visibility != Visibility.Visible; HistoryPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed; SyncOverlayCanvasVisibility(); if (show) RefreshHistoryList(); }
     private void CloseHistory_Click(object sender, RoutedEventArgs e) { HistoryPanel.Visibility = Visibility.Collapsed; SyncOverlayCanvasVisibility(); }
-    private void PickSaveDir_Click(object sender, RoutedEventArgs e) { if (_service is null) return; using var dlg = new Forms.FolderBrowserDialog { SelectedPath = _service.GetEffectiveSaveDirectory() }; if (dlg.ShowDialog() == Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath)) SaveDirectoryChangedRequested?.Invoke(this, dlg.SelectedPath); }
+    private void PickSaveDir_Click(object sender, RoutedEventArgs e)
+    {
+        if (_service is null) return;
+        using var dlg = new Forms.FolderBrowserDialog { SelectedPath = _service.GetEffectiveSaveDirectory() };
+        Forms.DialogResult result;
+        ModalDialogStateChanged?.Invoke(this, true);
+        try { result = dlg.ShowDialog(); }
+        finally { ModalDialogStateChanged?.Invoke(this, false); }
+        if (result == Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+            SaveDirectoryChangedRequested?.Invoke(this, dlg.SelectedPath);
+    }
     private void OpenSaveDir_Click(object sender, RoutedEventArgs e) { if (_service is not null) OpenPath(_service.GetEffectiveSaveDirectory()); }
     private static void OpenPath(string path)
     {

@@ -11,6 +11,7 @@ public readonly record struct RemoteKeyMessage(ushort VirtualKey, ushort ScanCod
 public readonly record struct RemoteQualityConfigMessage(RemoteQualityPreset Preset, byte TargetFps, ushort TargetBitrateMbps = 0);
 public readonly record struct RemoteVideoAckMessage(uint DecodedFrameSeq, ushort DecodeMs);
 public readonly record struct RemoteCursorMoveMessage(short X, short Y, bool Visible, ulong ShapeHash);
+public readonly record struct RemoteClipboardFileChunkMessage(string BatchId, int FileIndex, long Offset, byte[] Data, int DataLength);
 
 public sealed class RemoteCursorShapeMessage
 {
@@ -177,6 +178,39 @@ public static class RemoteWireProtocol
     {
         if (len < 8) throw new InvalidDataException("Invalid Ping/Pong payload.");
         return AirDropFraming.ReadInt64(b, 0);
+    }
+
+    public static byte[] EncodeClipboardFileChunk(string batchId, int fileIndex, long offset, byte[] data, int count)
+    {
+        byte[] idBytes = System.Text.Encoding.UTF8.GetBytes(batchId ?? string.Empty);
+        if (idBytes.Length > 255) throw new ArgumentException("BatchId too long.", nameof(batchId));
+        var b = new byte[1 + idBytes.Length + 4 + 8 + count];
+        b[0] = (byte)idBytes.Length;
+        if (idBytes.Length > 0)
+            Buffer.BlockCopy(idBytes, 0, b, 1, idBytes.Length);
+        int pos = 1 + idBytes.Length;
+        WriteU32(b, pos, unchecked((uint)fileIndex));
+        AirDropFraming.WriteInt64(b, pos + 4, offset);
+        if (count > 0)
+            Buffer.BlockCopy(data, 0, b, pos + 12, count);
+        return b;
+    }
+
+    public static RemoteClipboardFileChunkMessage DecodeClipboardFileChunk(byte[] b, int len)
+    {
+        if (len < 13) throw new InvalidDataException("Invalid ClipboardFileChunk payload.");
+        int idLen = b[0];
+        if (1 + idLen + 12 > len) throw new InvalidDataException("Truncated ClipboardFileChunk header.");
+        string batchId = idLen > 0 ? System.Text.Encoding.UTF8.GetString(b, 1, idLen) : string.Empty;
+        int pos = 1 + idLen;
+        int fileIndex = unchecked((int)ReadU32(b, pos));
+        long offset = AirDropFraming.ReadInt64(b, pos + 4);
+        int dataStart = pos + 12;
+        int dataLen = len - dataStart;
+        var data = dataLen > 0 ? new byte[dataLen] : Array.Empty<byte>();
+        if (dataLen > 0)
+            Buffer.BlockCopy(b, dataStart, data, 0, dataLen);
+        return new RemoteClipboardFileChunkMessage(batchId, fileIndex, offset, data, dataLen);
     }
 
     public static byte[] EncodeCursorMove(RemoteCursorMoveMessage m)

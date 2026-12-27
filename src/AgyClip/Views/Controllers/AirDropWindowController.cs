@@ -55,7 +55,8 @@ public sealed class AirDropWindowController : IDisposable
         IAppSettingsStore settingsStore,
         AirDropPanelView panelView,
         Action<string> showToast,
-        Action openAirDropTab)
+        Action openAirDropTab,
+        Action<bool>? onModalDialogStateChanged = null)
     {
         _hostWindow = hostWindow;
         _airDropService = airDropService;
@@ -76,6 +77,8 @@ public sealed class AirDropWindowController : IDisposable
         _panelView.DeviceNameChangedRequested += (_, name) => _settingsStore.Update(s => s.AirDropDeviceName = name);
         _panelView.SaveDirectoryChangedRequested += (_, dir) => _settingsStore.Update(s => s.AirDropSaveDirectory = dir);
         _panelView.SendCurrentClipboardRequested += OnSendCurrentClipboardRequested;
+        if (onModalDialogStateChanged is not null)
+            _panelView.ModalDialogStateChanged += (_, open) => onModalDialogStateChanged(open);
         if (_airDropService.RemoteDesktop is not null)
         {
             _remoteDesktopController = new RemoteDesktopWindowController(
@@ -372,6 +375,15 @@ public sealed class AirDropWindowController : IDisposable
     private void OnSendCurrentClipboardRequested(object? sender, AirDropPeerNode peer)
     {
         var formats = _clipboardCoordinator.CaptureCurrentClipboardFormats();
+
+        // Check copied files / folders FIRST (CF_HDROP is intentionally omitted from non-file clipboard payloads)
+        var dropPaths = TryCaptureClipboardFilePaths(formats);
+        if (dropPaths.Count > 0)
+        {
+            _ = _panelView.SendPathsToPeerAsync(peer, dropPaths);
+            return;
+        }
+
         string? plainText = null;
         var unicodeFmt = formats?.FirstOrDefault(f => !f.IsCustom && f.FormatId == ClipboardFormatIds.UnicodeText);
         if (unicodeFmt is { RawData.Length: > 0 })
@@ -389,6 +401,42 @@ public sealed class AirDropWindowController : IDisposable
         }
 
         _ = _panelView.SendClipboardItemToPeerAsync(peer, title: null, plainText, payloads);
+    }
+
+    private static List<string> TryCaptureClipboardFilePaths(List<ClipFormatData>? capturedFormats)
+    {
+        var paths = new List<string>();
+        try
+        {
+            if (System.Windows.Clipboard.ContainsFileDropList())
+            {
+                var dropList = System.Windows.Clipboard.GetFileDropList();
+                if (dropList is not null)
+                {
+                    foreach (string? p in dropList)
+                    {
+                        if (!string.IsNullOrWhiteSpace(p) && (File.Exists(p) || Directory.Exists(p)))
+                            paths.Add(p!);
+                    }
+                }
+            }
+        }
+        catch { }
+
+        if (paths.Count == 0 && capturedFormats is not null)
+        {
+            var dropFmt = capturedFormats.FirstOrDefault(f => !f.IsCustom && f.FormatId == ClipboardFormatIds.HDrop);
+            if (dropFmt is { RawData.Length: > 0 })
+            {
+                foreach (var p in Win32Clipboard.ParseDropFilesBytes(dropFmt.RawData))
+                {
+                    if (!string.IsNullOrWhiteSpace(p) && (File.Exists(p) || Directory.Exists(p)))
+                        paths.Add(p);
+                }
+            }
+        }
+
+        return paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private async Task SendSavedClipItemToPeerAsync(long itemId, AirDropPeerNode peer)

@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using AgyClip.Models;
 using AgyClip.Services;
 
@@ -44,9 +45,9 @@ public interface IRemoteScreenCapturer : IDisposable
 }
 
 /// <summary>
-/// Tier-1 Windows DXGI Desktop Duplication capturer (IDXGIOutputDuplication over D3D11).
-/// Event-driven zero-idle capture with native hardware dirty rectangles and separate pointer shape/position.
-/// Automatically reports AccessLost on resolution change/UAC/sleep so the session can recreate or fall back to GDI.
+/// Tier-1 Windows DXGI Desktop Duplication capturer (IDXGIOutput5::DuplicateOutput1 / IDXGIOutput1::DuplicateOutput).
+/// Handles HDR/WCG displays cleanly by requesting R16G16B16A16_FLOAT when HDR is active and tone-mapping scRGB linear
+/// light normalized by Windows' live SDRWhiteLevel into crisp SDR sRGB BGRA32 in parallel (~1-2ms at 3440x1440).
 /// </summary>
 public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
 {
@@ -55,6 +56,13 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
     private const uint D3D11_USAGE_STAGING = 3;
     private const uint D3D11_CPU_ACCESS_READ = 0x20000;
     private const uint D3D11_MAP_READ = 1;
+
+    private const uint DXGI_FORMAT_R16G16B16A16_FLOAT = 10;
+    private const uint DXGI_FORMAT_R10G10B10A2_UNORM = 24;
+    private const uint DXGI_FORMAT_R8G8B8A8_UNORM = 28;
+    private const uint DXGI_FORMAT_R8G8B8A8_UNORM_SRGB = 29;
+    private const uint DXGI_FORMAT_B8G8R8A8_UNORM = 87;
+    private const uint DXGI_FORMAT_B8G8R8A8_UNORM_SRGB = 91;
 
     private const int DXGI_ERROR_WAIT_TIMEOUT = unchecked((int)0x887A0027);
     private const int DXGI_ERROR_ACCESS_LOST = unchecked((int)0x887A0026);
@@ -65,8 +73,17 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
     private const uint DXGI_OUTDUPL_POINTER_SHAPE_TYPE_COLOR = 0x2;
     private const uint DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MASKED_COLOR = 0x4;
 
+    private const uint QDC_ONLY_ACTIVE_PATHS = 2;
+    private const uint DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1;
+    private const uint DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO = 9;
+    private const uint DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL = 11;
+
+    private const int ParallelHeightThreshold = 360;
+    private const int RowsPerBand = 64;
+
     private static readonly Guid IID_IDXGIFactory1 = new("770aae78-f26f-4dba-a829-253c83d1b387");
     private static readonly Guid IID_IDXGIOutput1 = new("00cddea8-939b-4b83-a340-a685226666cc");
+    private static readonly Guid IID_IDXGIOutput5 = new("80A07424-AB52-42EB-833C-0C42FD282D98");
     private static readonly Guid IID_ID3D11Texture2D = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
 
     [DllImport("dxgi.dll", ExactSpelling = true)]
@@ -84,6 +101,59 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
         out IntPtr ppDevice,
         out uint pFeatureLevel,
         out IntPtr ppImmediateContext);
+
+    [DllImport("user32.dll")]
+    private static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPathArrayElements, out uint numModeInfoArrayElements);
+
+    [DllImport("user32.dll")]
+    private static extern int QueryDisplayConfig(
+        uint flags,
+        ref uint numPathArrayElements,
+        [Out] DISPLAYCONFIG_PATH_INFO[] pathArray,
+        ref uint numModeInfoArrayElements,
+        [Out] DISPLAYCONFIG_MODE_INFO[] modeInfoArray,
+        IntPtr currentTopologyId);
+
+    [DllImport("user32.dll")]
+    private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_SOURCE_DEVICE_NAME requestPacket);
+
+    [DllImport("user32.dll")]
+    private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO requestPacket);
+
+    [DllImport("user32.dll")]
+    private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_SDR_WHITE_LEVEL requestPacket);
+
+    [StructLayout(LayoutKind.Sequential)] private struct LUID { public uint LowPart; public int HighPart; }
+    [StructLayout(LayoutKind.Sequential)] private struct DISPLAYCONFIG_RATIONAL { public uint Numerator; public uint Denominator; }
+    [StructLayout(LayoutKind.Sequential)] private struct DISPLAYCONFIG_PATH_SOURCE_INFO { public LUID adapterId; public uint id; public uint modeInfoIdx; public uint statusFlags; }
+    [StructLayout(LayoutKind.Sequential)] private struct DISPLAYCONFIG_PATH_TARGET_INFO { public LUID adapterId; public uint id; public uint modeInfoIdx; public uint outputTechnology; public uint rotation; public uint scaling; public DISPLAYCONFIG_RATIONAL refreshRate; public uint scanLineOrdering; public int targetAvailable; public uint statusFlags; }
+    [StructLayout(LayoutKind.Sequential)] private struct DISPLAYCONFIG_PATH_INFO { public DISPLAYCONFIG_PATH_SOURCE_INFO sourceInfo; public DISPLAYCONFIG_PATH_TARGET_INFO targetInfo; public uint flags; }
+    [StructLayout(LayoutKind.Sequential, Size = 64)] private struct DISPLAYCONFIG_MODE_INFO { public uint infoType; public uint id; public LUID adapterId; }
+    [StructLayout(LayoutKind.Sequential)] private struct DISPLAYCONFIG_DEVICE_INFO_HEADER { public uint type; public uint size; public LUID adapterId; public uint id; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DISPLAYCONFIG_SOURCE_DEVICE_NAME
+    {
+        public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string viewGdiDeviceName;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO
+    {
+        public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        public uint value;
+        public uint colorEncoding;
+        public uint bitsPerColorChannel;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_SDR_WHITE_LEVEL
+    {
+        public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        public uint SDRWhiteLevel;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
@@ -179,6 +249,8 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int DuplicateOutputDelegate(IntPtr self, IntPtr pDevice, out IntPtr ppDuplication);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int DuplicateOutput1Delegate(IntPtr self, IntPtr pDevice, uint flags, uint supportedFormatsCount, [In, MarshalAs(UnmanagedType.LPArray)] uint[] supportedFormats, out IntPtr ppOutputDuplication);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int AcquireNextFrameDelegate(IntPtr self, uint timeoutMs, out DXGI_OUTDUPL_FRAME_INFO info, out IntPtr ppResource);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetFrameDirtyRectsDelegate(IntPtr self, uint bufSize, IntPtr pRects, out uint requiredSize);
@@ -203,6 +275,13 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
     private IntPtr _context;
     private IntPtr _duplication;
     private IntPtr _stagingTex;
+    private uint _stagingFormat;
+    private int _stagingWidth;
+    private int _stagingHeight;
+    private readonly bool _hdrEnabled;
+    private readonly double _sdrWhiteScale;
+    private byte[]? _halfToSrgbLut;
+    private byte[]? _pqToSrgbLut;
     private byte[] _metaBuffer = new byte[4096];
     private byte[] _pointerBuffer = new byte[16384];
     private ulong _lastCursorHash;
@@ -214,14 +293,161 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
     public int Stride => Width * 4;
     public bool IsHardwareAccelerated => true;
     public bool SupportsSeparateCursor => true;
+    public bool IsHdrToneMappingActive => _hdrEnabled;
+    public double SdrWhiteScale => _sdrWhiteScale;
 
-    private DxgiDesktopDuplicator(IntPtr device, IntPtr context, IntPtr duplication, int width, int height)
+    private DxgiDesktopDuplicator(
+        IntPtr device,
+        IntPtr context,
+        IntPtr duplication,
+        int width,
+        int height,
+        bool hdrEnabled,
+        double sdrWhiteScale)
     {
         _device = device;
         _context = context;
         _duplication = duplication;
         Width = width;
         Height = height;
+        _hdrEnabled = hdrEnabled;
+        _sdrWhiteScale = sdrWhiteScale;
+    }
+
+    public static (bool HdrEnabled, double SdrWhiteScale) QueryDisplayHdrInfo(string? gdiDeviceName)
+    {
+        try
+        {
+            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out uint np, out uint nm) != 0 || np == 0)
+                return (false, 1.0);
+
+            var paths = new DISPLAYCONFIG_PATH_INFO[np];
+            var modes = new DISPLAYCONFIG_MODE_INFO[nm];
+            if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref np, paths, ref nm, modes, IntPtr.Zero) != 0)
+                return (false, 1.0);
+
+            for (int i = 0; i < np; i++)
+            {
+                var sn = new DISPLAYCONFIG_SOURCE_DEVICE_NAME();
+                sn.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+                sn.header.size = (uint)Marshal.SizeOf<DISPLAYCONFIG_SOURCE_DEVICE_NAME>();
+                sn.header.adapterId = paths[i].sourceInfo.adapterId;
+                sn.header.id = paths[i].sourceInfo.id;
+                if (DisplayConfigGetDeviceInfo(ref sn) != 0)
+                    continue;
+
+                if (!string.IsNullOrWhiteSpace(gdiDeviceName) &&
+                    !string.Equals(sn.viewGdiDeviceName?.Trim(), gdiDeviceName!.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var ac = new DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO();
+                ac.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+                ac.header.size = (uint)Marshal.SizeOf<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>();
+                ac.header.adapterId = paths[i].targetInfo.adapterId;
+                ac.header.id = paths[i].targetInfo.id;
+                bool hdrEnabled = DisplayConfigGetDeviceInfo(ref ac) == 0 && (ac.value & 2U) != 0;
+
+                double scale = hdrEnabled ? 3.0 : 1.0;
+                var wl = new DISPLAYCONFIG_SDR_WHITE_LEVEL();
+                wl.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
+                wl.header.size = (uint)Marshal.SizeOf<DISPLAYCONFIG_SDR_WHITE_LEVEL>();
+                wl.header.adapterId = paths[i].targetInfo.adapterId;
+                wl.header.id = paths[i].targetInfo.id;
+                if (DisplayConfigGetDeviceInfo(ref wl) == 0 && wl.SDRWhiteLevel >= 1000)
+                    scale = wl.SDRWhiteLevel / 1000.0;
+
+                scale = Math.Max(1.0, Math.Min(12.5, scale));
+                return (hdrEnabled, scale);
+            }
+        }
+        catch { }
+        return (false, 1.0);
+    }
+
+    public static float HalfToFloat(ushort h)
+    {
+        uint sign = (uint)(h >> 15) & 1U;
+        uint exp = (uint)(h >> 10) & 0x1FU;
+        uint mant = (uint)h & 0x3FFU;
+
+        if (exp == 0)
+        {
+            if (mant == 0) return 0f;
+            float sub = (float)(mant * (1.0 / 16777216.0)); // mant * 2^-24
+            return sign != 0 ? -sub : sub;
+        }
+        if (exp == 31)
+        {
+            if (mant != 0) return float.NaN;
+            return sign != 0 ? float.NegativeInfinity : float.PositiveInfinity;
+        }
+
+        uint bits = (sign << 31) | ((exp + 112U) << 23) | (mant << 13);
+        return *(float*)&bits;
+    }
+
+    public static byte[] BuildHalfFloatToSrgbLut(double sdrWhiteScale)
+    {
+        double scale = Math.Max(1.0, sdrWhiteScale);
+        var lut = new byte[65536];
+        for (int i = 0; i < 65536; i++)
+        {
+            float val = HalfToFloat((ushort)i);
+            if (float.IsNaN(val) || val <= 0f)
+            {
+                lut[i] = 0;
+                continue;
+            }
+            if (float.IsPositiveInfinity(val))
+            {
+                lut[i] = 255;
+                continue;
+            }
+
+            double c = val / scale;
+            lut[i] = LinearToSrgbByte(c);
+        }
+        return lut;
+    }
+
+    public static byte[] BuildPq10BitToSrgbLut(double sdrWhiteScale)
+    {
+        const double m1 = 2610.0 / 16384.0;
+        const double m2 = (2523.0 / 4096.0) * 128.0;
+        const double c1 = 3424.0 / 4096.0;
+        const double c2 = (2413.0 / 4096.0) * 32.0;
+        const double c3 = (2392.0 / 4096.0) * 32.0;
+
+        double whiteNits = 80.0 * Math.Max(1.0, sdrWhiteScale);
+        var lut = new byte[1024];
+        for (int i = 0; i < 1024; i++)
+        {
+            double v = i / 1023.0;
+            double vp = Math.Pow(v, 1.0 / m2);
+            double num = Math.Max(0.0, vp - c1);
+            double den = c2 - c3 * vp;
+            if (den <= 1e-12)
+            {
+                lut[i] = 255;
+                continue;
+            }
+            double nits = 10000.0 * Math.Pow(num / den, 1.0 / m1);
+            lut[i] = LinearToSrgbByte(nits / whiteNits);
+        }
+        return lut;
+    }
+
+    private static byte LinearToSrgbByte(double c)
+    {
+        if (c <= 0.0 || double.IsNaN(c)) return 0;
+        if (c >= 1.0) return 255;
+        double srgb = c <= 0.0031308
+            ? 12.92 * c
+            : 1.055 * Math.Pow(c, 1.0 / 2.4) - 0.055;
+        int b = (int)Math.Round(srgb * 255.0);
+        return b <= 0 ? (byte)0 : (b >= 255 ? (byte)255 : (byte)b);
     }
 
     public static DxgiDesktopDuplicator? TryCreate(RemoteDisplayInfo targetDisplay)
@@ -230,6 +456,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
         IntPtr matchedAdapter = IntPtr.Zero;
         IntPtr matchedOutput = IntPtr.Zero;
         IntPtr output1 = IntPtr.Zero;
+        IntPtr output5 = IntPtr.Zero;
         IntPtr device = IntPtr.Zero;
         IntPtr context = IntPtr.Zero;
         IntPtr duplication = IntPtr.Zero;
@@ -305,20 +532,37 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
             if (hrDev < 0 || device == IntPtr.Zero || context == IntPtr.Zero)
                 return null;
 
-            Guid out1Guid = IID_IDXGIOutput1;
-            if (Marshal.QueryInterface(matchedOutput, ref out1Guid, out output1) < 0 || output1 == IntPtr.Zero)
-                return null;
-
-            var dupFn = GetVtbl<DuplicateOutputDelegate>(output1, 22);
-            if (dupFn(output1, device, out duplication) < 0 || duplication == IntPtr.Zero)
-                return null;
-
             var getOutDesc = GetVtbl<OutputGetDescDelegate>(matchedOutput, 7);
             getOutDesc(matchedOutput, out var finalDesc);
             int w = Math.Max(1, finalDesc.DesktopCoordinates.Right - finalDesc.DesktopCoordinates.Left);
             int h = Math.Max(1, finalDesc.DesktopCoordinates.Bottom - finalDesc.DesktopCoordinates.Top);
 
-            var result = new DxgiDesktopDuplicator(device, context, duplication, w, h);
+            var (hdrEnabled, sdrWhiteScale) = QueryDisplayHdrInfo(finalDesc.DeviceName);
+
+            // Prefer IDXGIOutput5::DuplicateOutput1 (slot 26) so HDR displays yield linear FP16 scRGB instead of blown-out clipped BGRA8!
+            Guid out5Guid = IID_IDXGIOutput5;
+            if (Marshal.QueryInterface(matchedOutput, ref out5Guid, out output5) >= 0 && output5 != IntPtr.Zero)
+            {
+                uint[] formats = hdrEnabled
+                    ? new[] { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM }
+                    : new[] { DXGI_FORMAT_B8G8R8A8_UNORM };
+                var dup1Fn = GetVtbl<DuplicateOutput1Delegate>(output5, 26);
+                if (dup1Fn(output5, device, 0, (uint)formats.Length, formats, out duplication) < 0)
+                    duplication = IntPtr.Zero;
+            }
+
+            if (duplication == IntPtr.Zero)
+            {
+                Guid out1Guid = IID_IDXGIOutput1;
+                if (Marshal.QueryInterface(matchedOutput, ref out1Guid, out output1) < 0 || output1 == IntPtr.Zero)
+                    return null;
+
+                var dupFn = GetVtbl<DuplicateOutputDelegate>(output1, 22);
+                if (dupFn(output1, device, out duplication) < 0 || duplication == IntPtr.Zero)
+                    return null;
+            }
+
+            var result = new DxgiDesktopDuplicator(device, context, duplication, w, h, hdrEnabled, sdrWhiteScale);
             device = context = duplication = IntPtr.Zero;
             return result;
         }
@@ -331,6 +575,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
             SafeRelease(ref duplication);
             SafeRelease(ref context);
             SafeRelease(ref device);
+            SafeRelease(ref output5);
             SafeRelease(ref output1);
             SafeRelease(ref matchedOutput);
             SafeRelease(ref matchedAdapter);
@@ -364,7 +609,6 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
         IntPtr desktopTex = IntPtr.Zero;
         try
         {
-            // 1. Extract pointer updates (independent of frame pixel updates!)
             if (frameInfo.LastMouseUpdateTime != 0 || frameInfo.PointerShapeBufferSize > 0)
             {
                 cursorUpdate = new RemoteCapturedCursor
@@ -379,7 +623,6 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
                     TryExtractCursorShape(frameInfo.PointerShapeBufferSize, cursorUpdate);
             }
 
-            // 2. If only cursor moved (no desktop pixels changed) and we already captured an initial frame, skip GPU copy!
             if (frameInfo.AccumulatedFrames == 0 && _hasCapturedFirstFrame)
                 return CaptureFrameStatus.NoChange;
 
@@ -394,7 +637,6 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
             if (_stagingTex == IntPtr.Zero)
                 return CaptureFrameStatus.FatalError;
 
-            // Collect dirty + move rectangles before copying
             if (!_hasCapturedFirstFrame || frameInfo.TotalMetadataBufferSize == 0)
             {
                 dirtyRectsOut.Add(new Rectangle(0, 0, Width, Height));
@@ -406,7 +648,6 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
                     dirtyRectsOut.Add(new Rectangle(0, 0, Width, Height));
             }
 
-            // Copy desktop texture -> CPU-readable staging texture
             var copyRes = GetVtbl<CopyResourceDelegate>(_context, 47);
             copyRes(_context, _stagingTex, desktopTex);
 
@@ -417,20 +658,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
 
             try
             {
-                int rowBytes = Width * 4;
-                fixed (byte* pDstBase = destinationBgra)
-                {
-                    byte* pSrcBase = (byte*)mapped.pData;
-                    if ((int)mapped.RowPitch == rowBytes)
-                    {
-                        Buffer.MemoryCopy(pSrcBase, pDstBase, (long)Height * rowBytes, (long)Height * rowBytes);
-                    }
-                    else
-                    {
-                        for (int y = 0; y < Height; y++)
-                            Buffer.MemoryCopy(pSrcBase + y * (int)mapped.RowPitch, pDstBase + y * rowBytes, rowBytes, rowBytes);
-                    }
-                }
+                CopyMappedSurfaceToBgra((byte*)mapped.pData, (int)mapped.RowPitch, _stagingFormat, _stagingWidth, _stagingHeight, destinationBgra);
             }
             finally
             {
@@ -448,12 +676,189 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
         }
     }
 
+    private void CopyMappedSurfaceToBgra(
+        byte* pSrcBase,
+        int srcPitch,
+        uint dxgiFormat,
+        int texW,
+        int texH,
+        byte[] destinationBgra)
+    {
+        int copyW = Math.Min(Width, texW);
+        int copyH = Math.Min(Height, texH);
+        int rowBytes = Width * 4;
+
+        fixed (byte* pDstBase = destinationBgra)
+        {
+            if (dxgiFormat is DXGI_FORMAT_B8G8R8A8_UNORM or DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
+            {
+                int copyRowBytes = copyW * 4;
+                if (srcPitch == rowBytes && copyW == Width && copyH == Height)
+                {
+                    Buffer.MemoryCopy(pSrcBase, pDstBase, (long)copyH * rowBytes, (long)copyH * rowBytes);
+                }
+                else
+                {
+                    for (int y = 0; y < copyH; y++)
+                        Buffer.MemoryCopy(pSrcBase + y * srcPitch, pDstBase + y * rowBytes, copyRowBytes, copyRowBytes);
+                }
+                return;
+            }
+
+            if (dxgiFormat == DXGI_FORMAT_R16G16B16A16_FLOAT)
+            {
+                _halfToSrgbLut ??= BuildHalfFloatToSrgbLut(_sdrWhiteScale);
+                var lut = _halfToSrgbLut;
+                IntPtr srcIntPtr = (IntPtr)pSrcBase;
+                IntPtr dstIntPtr = (IntPtr)pDstBase;
+                fixed (byte* pLut = lut)
+                {
+                    IntPtr lutIntPtr = (IntPtr)pLut;
+                    RunRowBands(copyH, (yStart, yEnd) =>
+                    {
+                        byte* sBase = (byte*)srcIntPtr;
+                        byte* dBase = (byte*)dstIntPtr;
+                        byte* table = (byte*)lutIntPtr;
+                        for (int y = yStart; y < yEnd; y++)
+                        {
+                            ushort* srcRow = (ushort*)(sBase + y * srcPitch);
+                            uint* dstRow = (uint*)(dBase + y * rowBytes);
+                            for (int x = 0; x < copyW; x++)
+                            {
+                                int off = x << 2;
+                                uint r = table[srcRow[off]];
+                                uint g = table[srcRow[off + 1]];
+                                uint b = table[srcRow[off + 2]];
+                                dstRow[x] = 0xFF000000U | (r << 16) | (g << 8) | b;
+                            }
+                        }
+                    });
+                }
+                return;
+            }
+
+            if (dxgiFormat == DXGI_FORMAT_R10G10B10A2_UNORM)
+            {
+                if (_hdrEnabled)
+                {
+                    _pqToSrgbLut ??= BuildPq10BitToSrgbLut(_sdrWhiteScale);
+                    var lut = _pqToSrgbLut;
+                    IntPtr srcIntPtr = (IntPtr)pSrcBase;
+                    IntPtr dstIntPtr = (IntPtr)pDstBase;
+                    fixed (byte* pLut = lut)
+                    {
+                        IntPtr lutIntPtr = (IntPtr)pLut;
+                        RunRowBands(copyH, (yStart, yEnd) =>
+                        {
+                            byte* sBase = (byte*)srcIntPtr;
+                            byte* dBase = (byte*)dstIntPtr;
+                            byte* table = (byte*)lutIntPtr;
+                            for (int y = yStart; y < yEnd; y++)
+                            {
+                                uint* srcRow = (uint*)(sBase + y * srcPitch);
+                                uint* dstRow = (uint*)(dBase + y * rowBytes);
+                                for (int x = 0; x < copyW; x++)
+                                {
+                                    uint p = srcRow[x];
+                                    uint r = table[p & 0x3FFU];
+                                    uint g = table[(p >> 10) & 0x3FFU];
+                                    uint b = table[(p >> 20) & 0x3FFU];
+                                    dstRow[x] = 0xFF000000U | (r << 16) | (g << 8) | b;
+                                }
+                            }
+                        });
+                    }
+                }
+                else
+                {
+                    IntPtr srcIntPtr = (IntPtr)pSrcBase;
+                    IntPtr dstIntPtr = (IntPtr)pDstBase;
+                    RunRowBands(copyH, (yStart, yEnd) =>
+                    {
+                        byte* sBase = (byte*)srcIntPtr;
+                        byte* dBase = (byte*)dstIntPtr;
+                        for (int y = yStart; y < yEnd; y++)
+                        {
+                            uint* srcRow = (uint*)(sBase + y * srcPitch);
+                            uint* dstRow = (uint*)(dBase + y * rowBytes);
+                            for (int x = 0; x < copyW; x++)
+                            {
+                                uint p = srcRow[x];
+                                uint r = (p & 0x3FFU) >> 2;
+                                uint g = ((p >> 10) & 0x3FFU) >> 2;
+                                uint b = ((p >> 20) & 0x3FFU) >> 2;
+                                dstRow[x] = 0xFF000000U | (r << 16) | (g << 8) | b;
+                            }
+                        }
+                    });
+                }
+                return;
+            }
+
+            if (dxgiFormat is DXGI_FORMAT_R8G8B8A8_UNORM or DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
+            {
+                IntPtr srcIntPtr = (IntPtr)pSrcBase;
+                IntPtr dstIntPtr = (IntPtr)pDstBase;
+                RunRowBands(copyH, (yStart, yEnd) =>
+                {
+                    byte* sBase = (byte*)srcIntPtr;
+                    byte* dBase = (byte*)dstIntPtr;
+                    for (int y = yStart; y < yEnd; y++)
+                    {
+                        byte* srcRow = sBase + y * srcPitch;
+                        uint* dstRow = (uint*)(dBase + y * rowBytes);
+                        for (int x = 0; x < copyW; x++)
+                        {
+                            int off = x << 2;
+                            uint r = srcRow[off];
+                            uint g = srcRow[off + 1];
+                            uint b = srcRow[off + 2];
+                            dstRow[x] = 0xFF000000U | (r << 16) | (g << 8) | b;
+                        }
+                    }
+                });
+                return;
+            }
+
+            // Fallback direct copy for unexpected formats
+            int fallbackRowBytes = Math.Min(srcPitch, copyW * 4);
+            for (int y = 0; y < copyH; y++)
+                Buffer.MemoryCopy(pSrcBase + y * srcPitch, pDstBase + y * rowBytes, fallbackRowBytes, fallbackRowBytes);
+        }
+    }
+
+    private static void RunRowBands(int height, Action<int, int> bandAction)
+    {
+        if (height >= ParallelHeightThreshold && Environment.ProcessorCount > 1)
+        {
+            int bandCount = (height + RowsPerBand - 1) / RowsPerBand;
+            Parallel.For(0, bandCount, band =>
+            {
+                int yStart = band * RowsPerBand;
+                int yEnd = Math.Min(height, yStart + RowsPerBand);
+                bandAction(yStart, yEnd);
+            });
+        }
+        else
+        {
+            bandAction(0, height);
+        }
+    }
+
     private void EnsureStagingTexture(IntPtr desktopTex)
     {
-        if (_stagingTex != IntPtr.Zero) return;
-
         var getDesc = GetVtbl<Texture2DGetDescDelegate>(desktopTex, 10);
         getDesc(desktopTex, out var desc);
+
+        if (_stagingTex != IntPtr.Zero &&
+            _stagingFormat == desc.Format &&
+            _stagingWidth == (int)desc.Width &&
+            _stagingHeight == (int)desc.Height)
+        {
+            return;
+        }
+
+        SafeRelease(ref _stagingTex);
 
         desc.Usage = D3D11_USAGE_STAGING;
         desc.BindFlags = 0;
@@ -461,7 +866,12 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
         desc.MiscFlags = 0;
 
         var createTex = GetVtbl<CreateTexture2DDelegate>(_device, 5);
-        createTex(_device, ref desc, IntPtr.Zero, out _stagingTex);
+        if (createTex(_device, ref desc, IntPtr.Zero, out _stagingTex) >= 0 && _stagingTex != IntPtr.Zero)
+        {
+            _stagingFormat = desc.Format;
+            _stagingWidth = (int)desc.Width;
+            _stagingHeight = (int)desc.Height;
+        }
     }
 
     private void CollectDirtyAndMoveRects(uint metaSize, List<Rectangle> dirtyOut)
@@ -542,7 +952,6 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
                         }
                         else if (row[off] != 0 || row[off + 1] != 0 || row[off + 2] != 0)
                         {
-                            // XOR highlight pixel (e.g., I-beam over white background) -> visible dark outline
                             bgra[dstRow + off]     = 24;
                             bgra[dstRow + off + 1] = 24;
                             bgra[dstRow + off + 2] = 24;

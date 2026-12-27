@@ -1,7 +1,9 @@
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using AgyClip.Models;
+using AgyClip.Native;
 using Xunit;
 
 namespace AgyClip.Tests;
@@ -130,6 +132,59 @@ public sealed class ArchitectureTests
                 Assert.False(double.IsInfinity(d), $"AppSettings.{prop.Name} must not default to Infinity.");
             }
         }
+    }
+
+    [Fact]
+    public void Win32FileOrFolderDialog_ComInteropSignaturesAreSafe()
+    {
+        const BindingFlags NestedFlags = BindingFlags.NonPublic | BindingFlags.Public;
+        var hostType = typeof(Win32FileOrFolderDialog);
+
+        var fileOpenDialogType = hostType.GetNestedType("IFileOpenDialog", NestedFlags);
+        var eventsType = hostType.GetNestedType("IFileDialogEvents", NestedFlags);
+        var oleWindowType = hostType.GetNestedType("IOleWindow", NestedFlags);
+        var shellItemType = hostType.GetNestedType("IShellItem", NestedFlags);
+        var sinkType = hostType.GetNestedType("DialogEventSink", NestedFlags);
+
+        Assert.NotNull(fileOpenDialogType);
+        Assert.NotNull(eventsType);
+        Assert.NotNull(oleWindowType);
+        Assert.NotNull(shellItemType);
+        Assert.NotNull(sinkType);
+
+        var adviseMethod = fileOpenDialogType!.GetMethod("Advise");
+        Assert.NotNull(adviseMethod);
+        Assert.Equal(eventsType, adviseMethod!.GetParameters()[0].ParameterType);
+
+        var classInterfaceAttr = sinkType!.GetCustomAttribute<ClassInterfaceAttribute>();
+        Assert.NotNull(classInterfaceAttr);
+        Assert.Equal(ClassInterfaceType.None, classInterfaceAttr!.Value);
+
+        var rawPtrParamNames = new HashSet<string>(StringComparer.Ordinal) { "pfd", "psiFolder", "psi" };
+        foreach (var method in eventsType!.GetMethods())
+        {
+            foreach (var param in method.GetParameters())
+            {
+                if (param.Name is not null && rawPtrParamNames.Contains(param.Name))
+                {
+                    Assert.True(
+                        param.ParameterType == typeof(IntPtr),
+                        $"IFileDialogEvents.{method.Name}({param.Name}) must be IntPtr to avoid wrong-IID COM marshalling.");
+                }
+            }
+        }
+
+        var getDisplayName = shellItemType!.GetMethod("GetDisplayName");
+        Assert.NotNull(getDisplayName);
+        Assert.Equal(typeof(IntPtr).MakeByRefType(), getDisplayName!.GetParameters()[1].ParameterType);
+
+        var getFileName = fileOpenDialogType.GetMethod("GetFileName");
+        Assert.NotNull(getFileName);
+        Assert.Equal(typeof(IntPtr).MakeByRefType(), getFileName!.GetParameters()[0].ParameterType);
+
+        var getWindow = oleWindowType!.GetMethod("GetWindow");
+        Assert.NotNull(getWindow);
+        Assert.Equal(typeof(IntPtr).MakeByRefType(), getWindow!.GetParameters()[0].ParameterType);
     }
 
     [Fact]

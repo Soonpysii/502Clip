@@ -146,7 +146,6 @@ public partial class SettingsWindow : Window
             AirDropTrustedCountText.Text = AppLocalization.F("Str_AirDrop_TrustedCountFmt", settings.AirDropTrustedDeviceIds.Count);
             RemoteBackgroundStandbyCheckBox.IsChecked = settings.RemoteDesktopAllowBackgroundStandby;
             RemoteClipboardSyncCheckBox.IsChecked = settings.RemoteDesktopClipboardSync;
-            SelectComboByTag(RemoteQualityComboBox, settings.RemoteDesktopQualityPreset.ToString());
             RefreshRemoteAuthorizedList();
 
             RefreshDbStats();
@@ -339,10 +338,6 @@ public partial class SettingsWindow : Window
             s.AirDropSaveDirectory = string.IsNullOrWhiteSpace(AirDropSaveDirBox.Text) ? null : AirDropSaveDirBox.Text.Trim();
             s.RemoteDesktopAllowBackgroundStandby = RemoteBackgroundStandbyCheckBox.IsChecked == true;
             s.RemoteDesktopClipboardSync = RemoteClipboardSyncCheckBox.IsChecked == true;
-            var rqTag = (RemoteQualityComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
-            if (Enum.TryParse<RemoteQualityPreset>(rqTag, out var parsedRq))
-                s.RemoteDesktopQualityPreset = parsedRq;
-
             s.IgnoredProcesses = IgnoredProcessesBox.Text
                 .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(p => p.Trim())

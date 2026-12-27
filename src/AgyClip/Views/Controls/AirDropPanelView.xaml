@@ -616,22 +616,18 @@
                             Click="CancelTransfer_Click" />
                 </Grid>
 
-                <UniformGrid Columns="4">
+                <UniformGrid Columns="3">
                     <Button Content="{DynamicResource Str_AirDrop_BtnSendFiles}"
                             Style="{StaticResource PrimaryButtonStyle}"
-                            MinHeight="30" Height="30" FontSize="11" Padding="4,0" Margin="0,0,2,0"
+                            MinHeight="30" Height="30" FontSize="11.5" Padding="6,0" Margin="0,0,3,0"
                             Click="SendFiles_Click" />
-                    <Button Content="{DynamicResource Str_AirDrop_BtnSendFolder}"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            MinHeight="30" Height="30" FontSize="11" Padding="4,0" Margin="2,0,2,0"
-                            Click="SendFolder_Click" />
                     <Button Content="{DynamicResource Str_AirDrop_BtnSendClipboard}"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            MinHeight="30" Height="30" FontSize="11" Padding="4,0" Margin="2,0,2,0"
+                            MinHeight="30" Height="30" FontSize="11.5" Padding="6,0" Margin="3,0,3,0"
                             Click="SendClipboard_Click" />
                     <Button Content="{DynamicResource Str_Remote_BtnQuickConnect}"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            MinHeight="30" Height="30" FontSize="11" Padding="4,0" Margin="2,0,0,0"
+                            MinHeight="30" Height="30" FontSize="11.5" Padding="6,0" Margin="3,0,0,0"
                             Click="RemoteDesktop_Click" />
                 </UniformGrid>
             </StackPanel>

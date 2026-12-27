@@ -12,13 +12,11 @@ using AgyClip.Native.RemoteDesktop;
 using AgyClip.Services;
 using AgyClip.Services.RemoteDesktop;
 using AgyClip.Views.Controllers;
-using ContextMenu = System.Windows.Controls.ContextMenu;
 using Cursors = System.Windows.Input.Cursors;
 using DataFormats = System.Windows.DataFormats;
 using DragDropEffects = System.Windows.DragDropEffects;
 using DragEventArgs = System.Windows.DragEventArgs;
 using Image = System.Windows.Controls.Image;
-using MenuItem = System.Windows.Controls.MenuItem;
 using MouseButton = System.Windows.Input.MouseButton;
 using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 using Point = System.Windows.Point;
@@ -26,9 +24,10 @@ using Point = System.Windows.Point;
 namespace AgyClip.Views;
 
 /// <summary>
-/// Full-featured LAN Remote Desktop Viewer Window with zero-black-screen WriteableBitmap rendering,
-/// local hardware cursor overlay, multi-monitor switching, Smart Hybrid / Performance / 4:4:4 presets,
-/// Fit vs 1:1 DPI-exact scaling, system key grab, fullscreen auto-hide toolbar, and drag-and-drop AirDrop file upload.
+/// Clean Windows mstsc-style LAN Remote Desktop Viewer Window:
+/// fully automatic best quality/FPS/bandwidth adaptation, exact 1:1 physical pixel snapping,
+/// zero-black-screen instant frame display, automatic fullscreen key capture,
+/// multi-monitor switcher (only shown when >1 display), and drag-and-drop AirDrop upload.
 /// </summary>
 public partial class RemoteDesktopViewerWindow : Window
 {
@@ -62,7 +61,6 @@ public partial class RemoteDesktopViewerWindow : Window
     private int _renderScheduled;
 
     private bool _isFullscreen;
-    private bool _isOriginalScale;
     private bool _isLoadingControls;
     private bool _hasRemoteHardwareCursor;
     private ulong _activeCursorHash;
@@ -72,7 +70,7 @@ public partial class RemoteDesktopViewerWindow : Window
     private Rect _restoreBounds;
 
     public string HostDeviceId => _session.HostDeviceId;
-    public bool IsClipboardSyncEnabled => ClipboardSyncToggle.IsChecked == true;
+    public bool IsClipboardSyncEnabled => _settingsStore.Current.RemoteDesktopClipboardSync;
 
     public RemoteDesktopViewerWindow(
         RemoteDesktopClientSession session,
@@ -84,18 +82,28 @@ public partial class RemoteDesktopViewerWindow : Window
         _airDropService = airDropService;
         _settingsStore = settingsStore;
 
+        // Smart initial window size matching local display work area
+        var workArea = SystemParameters.WorkArea;
+        Width = Net48Compat.Clamp(Math.Round(workArea.Width * 0.82), 960, 1600);
+        Height = Net48Compat.Clamp(Math.Round(workArea.Height * 0.82), 600, 1000);
+
         ThemeBridge.ApplyTitleBar(this);
         AppIconCoordinator.ApplyCurrentToWindow(this);
         InputMethod.SetIsInputMethodEnabled(this, false);
 
         Title = AppLocalization.F("Str_Remote_ViewerTitleFmt", session.HostName);
         PeerTitleText.Text = session.HostName;
-        PermissionBadgeText.Text = AppLocalization.T(
-            session.GrantedPermission == RemoteAccessPermission.Control
-                ? "Str_Remote_PermControl"
-                : "Str_Remote_PermViewOnly");
 
-        // Build unified remote surface (desktop image + hardware cursor overlay inside exact pixel-aligned Grid)
+        if (session.GrantedPermission == RemoteAccessPermission.ViewOnly)
+        {
+            PermissionBadgeText.Text = AppLocalization.T("Str_Remote_PermViewOnly");
+            PermissionBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PermissionBadge.Visibility = Visibility.Collapsed;
+        }
+
         _surfaceContainer = new Grid { Background = System.Windows.Media.Brushes.Transparent, ClipToBounds = true };
         _remoteImage = new Image { Stretch = Stretch.Fill, SnapsToDevicePixels = true };
         RenderOptions.SetBitmapScalingMode(_remoteImage, BitmapScalingMode.HighQuality);
@@ -110,12 +118,12 @@ public partial class RemoteDesktopViewerWindow : Window
 
         WireSurfaceMouseEvents();
 
+        // Automatically capture system shortcuts (Win / Alt+Tab) in fullscreen Control mode; Ctrl+Alt+Home escapes
         _keyboardHook = new RemoteKeyboardHook(
-            shouldIntercept: () => IsActive && GrabKeysToggle.IsChecked == true && _session.GrantedPermission == RemoteAccessPermission.Control,
+            shouldIntercept: () => IsActive && _isFullscreen && _session.GrantedPermission == RemoteAccessPermission.Control,
             onKeyForward: (vk, scan, flags) => _session.SendKeyEvent(vk, scan, flags),
             onEscapeGrab: () => Dispatcher.BeginInvoke(() =>
             {
-                GrabKeysToggle.IsChecked = false;
                 _keyboardHook?.SetEnabled(false);
                 _session.SendReleaseAllInputs();
                 if (_isFullscreen) SetFullscreen(false);
@@ -135,12 +143,6 @@ public partial class RemoteDesktopViewerWindow : Window
         _isLoadingControls = true;
         try
         {
-            SelectQualityTag(_settingsStore.Current.RemoteDesktopQualityPreset);
-            SelectBitrateTag(_settingsStore.Current.RemoteDesktopBitrateMbps);
-            UpdateBitrateComboAvailability(_settingsStore.Current.RemoteDesktopQualityPreset);
-            ClipboardSyncToggle.IsChecked = _settingsStore.Current.RemoteDesktopClipboardSync;
-            GrabKeysToggle.IsEnabled = session.GrantedPermission == RemoteAccessPermission.Control;
-            ShortcutsBtn.IsEnabled = session.GrantedPermission == RemoteAccessPermission.Control;
             RefreshDisplayList(session.Topology);
         }
         finally
@@ -154,6 +156,24 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.CursorMoved += OnSessionCursorMoved;
         _session.TelemetryUpdated += OnSessionTelemetryUpdated;
         _session.Disconnected += OnSessionDisconnected;
+
+        // Zero-black-screen startup: present any already-decoded frame immediately, or request an IDR right away!
+        if (_session.TryGetLatestFrameSize(out int initW, out int initH))
+        {
+            lock (_renderQueueLock)
+            {
+                _pendingWidth = initW;
+                _pendingHeight = initH;
+                _pendingFullRedraw = true;
+                _pendingDirtyRects.Clear();
+            }
+            if (Interlocked.Exchange(ref _renderScheduled, 1) == 0)
+                Dispatcher.BeginInvoke(DispatcherPriority.Render, PresentPendingFrame);
+        }
+        else
+        {
+            _session.RequestKeyFrame();
+        }
 
         SourceInitialized += OnSourceInitialized;
         Deactivated += OnWindowDeactivated;
@@ -194,7 +214,6 @@ public partial class RemoteDesktopViewerWindow : Window
                 return IntPtr.Zero;
             }
 
-            // If low-level hook is active, it already forwarded the key
             if (_keyboardHook.IsInstalled)
                 return IntPtr.Zero;
 
@@ -398,36 +417,19 @@ public partial class RemoteDesktopViewerWindow : Window
     private void ApplySurfaceSizing(int pixelWidth, int pixelHeight)
     {
         if (pixelWidth <= 0 || pixelHeight <= 0) return;
-        if (_isOriginalScale)
-        {
-            var dpi = VisualTreeHelper.GetDpi(this);
-            double dipW = pixelWidth / Math.Max(0.5, dpi.DpiScaleX);
-            double dipH = pixelHeight / Math.Max(0.5, dpi.DpiScaleY);
-            _surfaceContainer.Width = dipW;
-            _surfaceContainer.Height = dipH;
-            _cursorCanvas.Width = pixelWidth;
-            _cursorCanvas.Height = pixelHeight;
-            _cursorCanvas.RenderTransform = new ScaleTransform(1.0 / Math.Max(0.5, dpi.DpiScaleX), 1.0 / Math.Max(0.5, dpi.DpiScaleY));
-            RenderOptions.SetBitmapScalingMode(_remoteImage, BitmapScalingMode.NearestNeighbor);
-        }
-        else
-        {
-            _surfaceContainer.Width = pixelWidth;
-            _surfaceContainer.Height = pixelHeight;
-            _cursorCanvas.Width = pixelWidth;
-            _cursorCanvas.Height = pixelHeight;
-            _cursorCanvas.RenderTransform = Transform.Identity;
-            UpdateAdaptiveScalingMode();
-        }
+        _surfaceContainer.Width = pixelWidth;
+        _surfaceContainer.Height = pixelHeight;
+        _cursorCanvas.Width = pixelWidth;
+        _cursorCanvas.Height = pixelHeight;
+        _cursorCanvas.RenderTransform = Transform.Identity;
+        UpdateAdaptiveScalingMode();
     }
 
     private void UpdateAdaptiveScalingMode()
     {
-        if (_isOriginalScale || _frameBitmap is null)
+        if (_frameBitmap is null)
             return;
 
-        // When Fit/Fullscreen renders at exact 1:1 physical pixels, disable subpixel resampling
-        // so desktop fonts and thin hairlines stay razor-sharp without interpolation softness.
         var dpi = VisualTreeHelper.GetDpi(this);
         double availW = CanvasViewportGrid.ActualWidth * Math.Max(0.5, dpi.DpiScaleX);
         double availH = CanvasViewportGrid.ActualHeight * Math.Max(0.5, dpi.DpiScaleY);
@@ -511,6 +513,7 @@ public partial class RemoteDesktopViewerWindow : Window
             else if (DisplayComboBox.Items.Count > 0)
                 DisplayComboBox.SelectedIndex = 0;
 
+            DisplayComboBox.Visibility = topo.Displays.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
             ElevatedWarningBanner.Visibility = topo.IsForegroundElevated ? Visibility.Visible : Visibility.Collapsed;
         }
         finally
@@ -522,14 +525,9 @@ public partial class RemoteDesktopViewerWindow : Window
     private void OnSessionTelemetryUpdated(object? sender, RemoteSessionTelemetry t) =>
         Dispatcher.BeginInvoke(() =>
         {
-            string codecLabel = t.ActiveCodec switch
-            {
-                RemoteVideoCodecKind.H264Hardware => "HW H.264",
-                RemoteVideoCodecKind.H264Software => "H.264",
-                _ => "RGB 4:4:4"
-            };
-            string sharpTag = t.IsSharpSettled && t.ActiveCodec != RemoteVideoCodecKind.DirtyTilesRgb ? " · 4:4:4" : string.Empty;
-            TelemetryText.Text = $"{t.Fps:0} FPS · {t.RttMs}ms · {t.BitrateMbps:0.0} Mbps · {codecLabel}{sharpTag}";
+            TelemetryText.Text = t.Width > 0
+                ? $"{t.Width}×{t.Height} · {t.Fps:0} FPS · {t.RttMs}ms"
+                : $"{t.Fps:0} FPS · {t.RttMs}ms";
             ElevatedWarningBanner.Visibility = t.IsForegroundElevated ? Visibility.Visible : Visibility.Collapsed;
         });
 
@@ -543,121 +541,11 @@ public partial class RemoteDesktopViewerWindow : Window
     private int GetSelectedDisplayIndex() =>
         DisplayComboBox.SelectedItem is ComboBoxItem { Tag: int idx } ? idx : 0;
 
-    private void SelectQualityTag(RemoteQualityPreset preset)
-    {
-        string target = preset.ToString();
-        foreach (ComboBoxItem item in QualityComboBox.Items)
-        {
-            if (string.Equals(item.Tag as string, target, StringComparison.OrdinalIgnoreCase))
-            {
-                QualityComboBox.SelectedItem = item;
-                return;
-            }
-        }
-        if (QualityComboBox.Items.Count > 0) QualityComboBox.SelectedIndex = 0;
-    }
-
-    private void SelectBitrateTag(int bitrateMbps)
-    {
-        string target = bitrateMbps.ToString();
-        foreach (ComboBoxItem item in BitrateComboBox.Items)
-        {
-            if (string.Equals(item.Tag as string, target, StringComparison.Ordinal))
-            {
-                BitrateComboBox.SelectedItem = item;
-                return;
-            }
-        }
-        if (BitrateComboBox.Items.Count > 0) BitrateComboBox.SelectedIndex = 0;
-    }
-
-    private int GetSelectedBitrateMbps() =>
-        BitrateComboBox.SelectedItem is ComboBoxItem { Tag: string s } && int.TryParse(s, out int v) ? v : 0;
-
-    private RemoteQualityPreset GetSelectedQualityPreset() =>
-        QualityComboBox.SelectedItem is ComboBoxItem { Tag: string tag } && Enum.TryParse<RemoteQualityPreset>(tag, out var p)
-            ? p
-            : RemoteQualityPreset.SmartHybrid;
-
-    private void UpdateBitrateComboAvailability(RemoteQualityPreset preset)
-    {
-        BitrateComboBox.IsEnabled = preset != RemoteQualityPreset.CrispRgb;
-    }
-
     private void DisplayComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isLoadingControls) return;
         _session.SwitchDisplay(GetSelectedDisplayIndex());
     }
-
-    private void QualityComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isLoadingControls) return;
-        var preset = GetSelectedQualityPreset();
-        int bitrateMbps = GetSelectedBitrateMbps();
-        UpdateBitrateComboAvailability(preset);
-        _session.SetQualityPreset(preset, 60, (ushort)Math.Max(0, bitrateMbps));
-        _settingsStore.Update(s => s.RemoteDesktopQualityPreset = preset);
-    }
-
-    private void BitrateComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isLoadingControls) return;
-        var preset = GetSelectedQualityPreset();
-        int bitrateMbps = GetSelectedBitrateMbps();
-        _session.SetQualityPreset(preset, 60, (ushort)Math.Max(0, bitrateMbps));
-        _settingsStore.Update(s => s.RemoteDesktopBitrateMbps = bitrateMbps);
-    }
-
-    private void ScaleModeBtn_Click(object sender, RoutedEventArgs e)
-    {
-        _isOriginalScale = !_isOriginalScale;
-        ScaleModeBtn.Content = AppLocalization.T(_isOriginalScale ? "Str_Remote_ScaleOriginal" : "Str_Remote_ScaleFit");
-
-        if (_isOriginalScale)
-        {
-            FitSurfaceHost.Children.Remove(_surfaceContainer);
-            OriginalSurfaceHost.Children.Add(_surfaceContainer);
-            FitViewbox.Visibility = Visibility.Collapsed;
-            OriginalScrollViewer.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            OriginalSurfaceHost.Children.Remove(_surfaceContainer);
-            FitSurfaceHost.Children.Add(_surfaceContainer);
-            OriginalScrollViewer.Visibility = Visibility.Collapsed;
-            FitViewbox.Visibility = Visibility.Visible;
-        }
-
-        if (_frameBitmap is not null)
-            ApplySurfaceSizing(_frameBitmap.PixelWidth, _frameBitmap.PixelHeight);
-    }
-
-    private void ShortcutsBtn_Click(object sender, RoutedEventArgs e)
-    {
-        var menu = new ContextMenu();
-        ContextMenuDismissHelper.AttachOutsideClickDismiss(menu);
-        AddShortcutItem(menu, "Ctrl + Shift + Esc (Task Manager)", RemoteSpecialShortcut.CtrlShiftEsc);
-        AddShortcutItem(menu, "Win + D (Desktop)", RemoteSpecialShortcut.WinD);
-        AddShortcutItem(menu, "Alt + Tab", RemoteSpecialShortcut.AltTab);
-        menu.Items.Add(new Separator());
-        AddShortcutItem(menu, "Win + L (Lock Screen)", RemoteSpecialShortcut.WinL);
-        menu.PlacementTarget = ShortcutsBtn;
-        menu.IsOpen = true;
-    }
-
-    private void AddShortcutItem(ContextMenu menu, string label, RemoteSpecialShortcut shortcut)
-    {
-        var mi = new MenuItem { Header = label };
-        mi.Click += (_, _) => _session.SendSpecialShortcut(shortcut);
-        menu.Items.Add(mi);
-    }
-
-    private void ClipboardSyncToggle_Click(object sender, RoutedEventArgs e) =>
-        _settingsStore.Update(s => s.RemoteDesktopClipboardSync = ClipboardSyncToggle.IsChecked == true);
-
-    private void GrabKeysToggle_Click(object sender, RoutedEventArgs e) =>
-        _keyboardHook.SetEnabled(GrabKeysToggle.IsChecked == true);
 
     private void PinToolbarToggle_Click(object sender, RoutedEventArgs e)
     {
@@ -674,6 +562,7 @@ public partial class RemoteDesktopViewerWindow : Window
     {
         if (_isFullscreen == fullscreen) return;
         _isFullscreen = fullscreen;
+        FullscreenBtn.Content = AppLocalization.T(fullscreen ? "Str_Remote_BtnExitFullscreen" : "Str_Remote_BtnFullscreen");
 
         if (fullscreen)
         {
@@ -693,10 +582,7 @@ public partial class RemoteDesktopViewerWindow : Window
             FullscreenTopTrigger.Visibility = Visibility.Visible;
 
             if (_session.GrantedPermission == RemoteAccessPermission.Control)
-            {
-                GrabKeysToggle.IsChecked = true;
                 _keyboardHook.SetEnabled(true);
-            }
         }
         else
         {
@@ -719,7 +605,6 @@ public partial class RemoteDesktopViewerWindow : Window
                 Height = _restoreBounds.Height;
             }
 
-            GrabKeysToggle.IsChecked = false;
             _keyboardHook.SetEnabled(false);
         }
     }
@@ -784,6 +669,7 @@ public partial class RemoteDesktopViewerWindow : Window
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
     {
+        _keyboardHook.SetEnabled(false);
         _session.SendReleaseAllInputs();
     }
 

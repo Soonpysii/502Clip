@@ -51,6 +51,7 @@ public sealed class RemoteDesktopService : IDisposable
     public event EventHandler<RemoteHostSessionInfo>? HostSessionUpdated;
     public event EventHandler<string>? HostSessionEnded;
     public event EventHandler<RemoteClipboardPayload>? HostClipboardReceived;
+    public event EventHandler<RemoteClipboardFilesReadyEventArgs>? HostClipboardFilesReceived;
     public event EventHandler? AuthorizedDevicesChanged;
     public event EventHandler<bool>? ActivityChanged;
 
@@ -72,6 +73,7 @@ public sealed class RemoteDesktopService : IDisposable
         _airDropService.AttachRemoteServerHandlers(HandleIncomingControlRequestAsync, HandleIncomingMediaOpenAsync);
         _settingsStore.SettingsChanged += OnSettingsChanged;
         _airDropService.StartIfEnabled();
+        _ = Task.Run(() => RemoteClipboardFileReceiver.CleanupStaleCache());
     }
 
     private void OnSettingsChanged(object? sender, AppSettings settings)
@@ -174,6 +176,13 @@ public sealed class RemoteDesktopService : IDisposable
         host?.SendClipboardUpdate(payload);
     }
 
+    public void SendClipboardFilesToActiveHostViewer(IReadOnlyList<string> paths, Action<string>? onStatusHint = null)
+    {
+        RemoteDesktopHostSession? host;
+        lock (_hostLock) host = _activeHostSession;
+        host?.SendClipboardFiles(paths, onStatusHint);
+    }
+
     public void DisconnectAllSessions(string reason = "AppClosing")
     {
         DisconnectActiveHostSession(reason);
@@ -238,7 +247,7 @@ public sealed class RemoteDesktopService : IDisposable
                 ViewerPetHash = localId.PetHash,
                 RequestedPermission = requestedPermission,
                 PreferredQuality = _settingsStore.Current.RemoteDesktopQualityPreset,
-                PreferredBitrateMbps = _settingsStore.Current.RemoteDesktopBitrateMbps,
+                PreferredBitrateMbps = 0, // Always Auto high-bitrate + bandwidth-adaptive
                 PublicKeyBase64 = ecdh.PublicKeyBase64,
                 ClientNonceBase64 = Convert.ToBase64String(clientNonce)
             };
@@ -478,6 +487,7 @@ public sealed class RemoteDesktopService : IDisposable
 
         hostSession.SessionInfoUpdated += (_, info) => HostSessionUpdated?.Invoke(this, info);
         hostSession.ClipboardReceived += (_, clip) => HostClipboardReceived?.Invoke(this, clip);
+        hostSession.ClipboardFilesReceived += (_, files) => HostClipboardFilesReceived?.Invoke(this, files);
         hostSession.Ended += (_, reason) =>
         {
             lock (_hostLock)

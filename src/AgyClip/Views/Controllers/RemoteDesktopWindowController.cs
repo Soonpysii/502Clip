@@ -32,6 +32,8 @@ public sealed class RemoteDesktopWindowController : IDisposable
     private RemoteDesktopHostBannerWindow? _hostBanner;
     private string? _lastSuppressedClipHash;
     private DateTime _lastSuppressedClipUtc;
+    private string? _lastReceivedStagingDir;
+    private DateTime _lastReceivedStagingUtc;
     private bool _disposed;
 
     public RemoteDesktopWindowController(
@@ -58,6 +60,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _remoteService.HostSessionUpdated += OnHostSessionUpdated;
         _remoteService.HostSessionEnded += OnHostSessionEnded;
         _remoteService.HostClipboardReceived += OnRemoteClipboardReceived;
+        _remoteService.HostClipboardFilesReceived += OnRemoteClipboardFilesReceived;
         _remoteService.ActivityChanged += OnRemoteActivityChanged;
         _clipboardCoordinator.SystemClipboardChanged += OnSystemClipboardChanged;
     }
@@ -104,6 +107,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
 
             var session = result.Session;
             session.ClipboardReceived += OnRemoteClipboardReceived;
+            session.ClipboardFilesReceived += OnRemoteClipboardFilesReceived;
 
             var viewer = new RemoteDesktopViewerWindow(session, _airDropService, _settingsStore);
             _viewerWindows[peer.DeviceId] = viewer;
@@ -112,6 +116,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
             viewer.Closed += (_, _) =>
             {
                 session.ClipboardReceived -= OnRemoteClipboardReceived;
+                session.ClipboardFilesReceived -= OnRemoteClipboardFilesReceived;
                 _viewerWindows.Remove(peer.DeviceId);
                 _viewerSessions.Remove(peer.DeviceId);
             };
@@ -167,6 +172,64 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _dispatcher.BeginInvoke(() =>
         {
             if (_disposed || !_settingsStore.Current.RemoteDesktopClipboardSync) return;
+
+            // 1. Check copied files / folders FIRST so Ctrl+C -> Ctrl+V works natively across PCs!
+            try
+            {
+                if (System.Windows.Clipboard.ContainsFileDropList())
+                {
+                    var dropList = System.Windows.Clipboard.GetFileDropList();
+                    var paths = new List<string>();
+                    if (dropList is not null)
+                    {
+                        foreach (string? p in dropList)
+                        {
+                            if (!string.IsNullOrWhiteSpace(p) && (File.Exists(p) || Directory.Exists(p)))
+                                paths.Add(p!);
+                        }
+                    }
+
+                    if (paths.Count > 0)
+                    {
+                        if (!string.IsNullOrEmpty(_lastReceivedStagingDir) &&
+                            (DateTime.UtcNow - _lastReceivedStagingUtc).TotalSeconds < 5.0 &&
+                            paths.Any(p => p.StartsWith(_lastReceivedStagingDir!, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            return;
+                        }
+
+                        string fileHash = ComputeFileListHash(paths);
+                        if (IsSuppressed(fileHash)) return;
+                        _lastSuppressedClipHash = fileHash;
+                        _lastSuppressedClipUtc = DateTime.UtcNow;
+
+                        void HandleHint(string hint)
+                        {
+                            _dispatcher.BeginInvoke(() =>
+                            {
+                                if (string.Equals(hint, "TooLarge", StringComparison.Ordinal))
+                                    _showToast(AppLocalization.T("Str_Remote_ToastFilesTooLarge"));
+                                else if (hint.StartsWith("Syncing:", StringComparison.Ordinal) &&
+                                         int.TryParse(hint.Substring("Syncing:".Length), out int cnt))
+                                    _showToast(AppLocalization.F("Str_Remote_ToastFilesSyncingFmt", cnt));
+                            });
+                        }
+
+                        if (_remoteService.ActiveHostSessionInfo is not null)
+                            _remoteService.SendClipboardFilesToActiveHostViewer(paths, HandleHint);
+
+                        foreach (var kv in _viewerSessions.ToList())
+                        {
+                            if (_viewerWindows.TryGetValue(kv.Key, out var win) && win.IsClipboardSyncEnabled)
+                                kv.Value.SendClipboardFiles(paths, HandleHint);
+                        }
+                        return;
+                    }
+                }
+            }
+            catch { }
+
+            // 2. Fallback: text or bitmap image sync
             string? text = null;
             string? imagePngB64 = null;
             try
@@ -257,6 +320,41 @@ public sealed class RemoteDesktopWindowController : IDisposable
         });
     }
 
+    private void OnRemoteClipboardFilesReceived(object? sender, RemoteClipboardFilesReadyEventArgs args)
+    {
+        if (_disposed || !_settingsStore.Current.RemoteDesktopClipboardSync || args.LocalPaths.Count == 0)
+            return;
+
+        string hash = ComputeFileListHash(args.LocalPaths);
+        _lastSuppressedClipHash = hash;
+        _lastSuppressedClipUtc = DateTime.UtcNow;
+        _lastReceivedStagingDir = args.StagingDirectory;
+        _lastReceivedStagingUtc = DateTime.UtcNow;
+
+        _dispatcher.BeginInvoke(() =>
+        {
+            using var _ = _clipboardCoordinator.SuspendAutoCapture();
+            try
+            {
+                var sc = new System.Collections.Specialized.StringCollection();
+                foreach (var p in args.LocalPaths)
+                {
+                    if (File.Exists(p) || Directory.Exists(p))
+                        sc.Add(p);
+                }
+                if (sc.Count == 0) return;
+
+                System.Windows.Clipboard.SetFileDropList(sc);
+                _clipboardCoordinator.MarkSelfWriteSequence();
+                _showToast(AppLocalization.F("Str_Remote_ToastFilesSyncedFmt", sc.Count));
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("RemoteDesktopWindowController.ApplyClipboardFiles", ex);
+            }
+        });
+    }
+
     private bool IsSuppressed(string hash) =>
         string.Equals(_lastSuppressedClipHash, hash, StringComparison.Ordinal) &&
         (DateTime.UtcNow - _lastSuppressedClipUtc).TotalSeconds < 3.0;
@@ -265,6 +363,29 @@ public sealed class RemoteDesktopWindowController : IDisposable
     {
         string raw = (text ?? string.Empty) + "|" + (pngB64 ?? string.Empty);
         return XxHash64.Compute(System.Text.Encoding.UTF8.GetBytes(raw)).ToString("x16");
+    }
+
+    private static string ComputeFileListHash(IReadOnlyList<string> paths)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var p in paths.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (File.Exists(p))
+                {
+                    var fi = new FileInfo(p);
+                    sb.Append(fi.Name).Append('|').Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks).Append(';');
+                }
+                else if (Directory.Exists(p))
+                {
+                    var di = new DirectoryInfo(p);
+                    sb.Append("D:").Append(di.Name).Append('|').Append(di.LastWriteTimeUtc.Ticks).Append(';');
+                }
+            }
+            catch { }
+        }
+        return "F:" + XxHash64.Compute(System.Text.Encoding.UTF8.GetBytes(sb.ToString())).ToString("x16");
     }
 
     private void RestartElevated()
@@ -307,6 +428,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _remoteService.HostSessionUpdated -= OnHostSessionUpdated;
         _remoteService.HostSessionEnded -= OnHostSessionEnded;
         _remoteService.HostClipboardReceived -= OnRemoteClipboardReceived;
+        _remoteService.HostClipboardFilesReceived -= OnRemoteClipboardFilesReceived;
         _remoteService.ActivityChanged -= OnRemoteActivityChanged;
         _clipboardCoordinator.SystemClipboardChanged -= OnSystemClipboardChanged;
 

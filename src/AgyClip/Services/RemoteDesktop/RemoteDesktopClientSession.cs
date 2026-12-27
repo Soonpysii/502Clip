@@ -40,6 +40,8 @@ public sealed class RemoteDesktopClientSession : IDisposable
     private readonly object _frameLock = new();
     private readonly object _mouseLock = new();
 
+    private readonly RemoteClipboardFileReceiver _clipFileReceiver = new();
+    private CancellationTokenSource? _clipFileSendCts;
     private byte[] _frameBgra = Array.Empty<byte>();
     private int _frameWidth;
     private int _frameHeight;
@@ -69,6 +71,7 @@ public sealed class RemoteDesktopClientSession : IDisposable
     public event EventHandler<RemoteCursorShapeMessage>? CursorShapeUpdated;
     public event EventHandler<RemoteCursorMoveMessage>? CursorMoved;
     public event EventHandler<RemoteClipboardPayload>? ClipboardReceived;
+    public event EventHandler<RemoteClipboardFilesReadyEventArgs>? ClipboardFilesReceived;
     public event EventHandler<RemoteSessionTelemetry>? TelemetryUpdated;
     public event EventHandler<string>? Disconnected;
 
@@ -102,6 +105,22 @@ public sealed class RemoteDesktopClientSession : IDisposable
         _ = Task.Run(() => MediaReceiveLoopAsync(ct), ct);
         _ = Task.Run(() => MouseCoalesceLoopAsync(ct), ct);
         _ = Task.Run(() => HeartbeatAndTelemetryLoopAsync(ct), ct);
+    }
+
+    public bool TryGetLatestFrameSize(out int width, out int height)
+    {
+        lock (_frameLock)
+        {
+            width = _frameWidth;
+            height = _frameHeight;
+            return _frameWidth >= 16 && _frameHeight >= 16 && _frameBgra.Length >= _frameWidth * _frameHeight * 4;
+        }
+    }
+
+    public void RequestKeyFrame()
+    {
+        if (_disposed) return;
+        SendControlFireAndForget(RemoteFrameType.RequestKeyFrame, new byte[] { 1 });
     }
 
     /// <summary>
@@ -197,6 +216,40 @@ public sealed class RemoteDesktopClientSession : IDisposable
         SendControlFireAndForget(RemoteFrameType.ClipboardSync, RemoteWireProtocol.SerializeJson(payload));
     }
 
+    public void SendClipboardFiles(IReadOnlyList<string> localPaths, Action<string>? onStatusHint = null)
+    {
+        if (_disposed || _cts.IsCancellationRequested || localPaths is null || localPaths.Count == 0)
+            return;
+
+        var oldCts = Interlocked.Exchange(ref _clipFileSendCts, new CancellationTokenSource());
+        try { oldCts?.Cancel(); oldCts?.Dispose(); } catch { }
+        var sendCts = _clipFileSendCts!;
+
+        _ = Task.Run(async () =>
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, sendCts.Token);
+            try
+            {
+                var plan = RemoteClipboardFileTransfer.BuildBatchFromPaths(localPaths);
+                if (plan.TooLarge)
+                {
+                    onStatusHint?.Invoke("TooLarge");
+                    return;
+                }
+                if (plan.RootEntryNames.Count == 0)
+                    return;
+                if (plan.TotalBytes >= 5 * 1024 * 1024)
+                    onStatusHint?.Invoke($"Syncing:{plan.RootEntryNames.Count}");
+
+                await RemoteClipboardFileTransfer.SendBatchAsync(
+                    (type, payload, ct) => _controlChannel.SendAsync(type, payload, ct),
+                    plan,
+                    linked.Token).ConfigureAwait(false);
+            }
+            catch { }
+        });
+    }
+
     public void Disconnect(string reason = "ViewerClosed")
     {
         if (Interlocked.Exchange(ref _endedFlag, 1) != 0) return;
@@ -281,6 +334,27 @@ public sealed class RemoteDesktopClientSession : IDisposable
                         var clip = RemoteWireProtocol.DeserializeJson<RemoteClipboardPayload>(frame.Value.Payload, frame.Value.Length);
                         if (clip is not null)
                             ClipboardReceived?.Invoke(this, clip);
+                        break;
+
+                    case RemoteFrameType.ClipboardFileStart:
+                        var startPayload = RemoteWireProtocol.DeserializeJson<RemoteClipboardFileBatchStartPayload>(frame.Value.Payload, frame.Value.Length);
+                        if (startPayload is not null)
+                            _clipFileReceiver.HandleStart(startPayload);
+                        break;
+
+                    case RemoteFrameType.ClipboardFileChunk:
+                        var chunkMsg = RemoteWireProtocol.DecodeClipboardFileChunk(frame.Value.Payload, frame.Value.Length);
+                        _clipFileReceiver.HandleChunk(chunkMsg);
+                        break;
+
+                    case RemoteFrameType.ClipboardFileComplete:
+                        var completePayload = RemoteWireProtocol.DeserializeJson<RemoteClipboardFileBatchCompletePayload>(frame.Value.Payload, frame.Value.Length);
+                        if (completePayload is not null)
+                        {
+                            var ready = _clipFileReceiver.HandleComplete(completePayload);
+                            if (ready is not null)
+                                ClipboardFilesReceived?.Invoke(this, ready);
+                        }
                         break;
 
                     case RemoteFrameType.Pong:
@@ -462,6 +536,8 @@ public sealed class RemoteDesktopClientSession : IDisposable
         if (_disposed) return;
         _disposed = true;
         Disconnect("Disposed");
+        try { _clipFileSendCts?.Cancel(); _clipFileSendCts?.Dispose(); _clipFileSendCts = null; } catch { }
+        _clipFileReceiver.Dispose();
         _h264Decoder?.Dispose();
         _mediaChannel.Dispose();
         _controlChannel.Dispose();

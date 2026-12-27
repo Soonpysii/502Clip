@@ -290,6 +290,32 @@ public sealed class AppSettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void WindowLayoutController_AutoApplyStripPlacement_RequiresMaximizedOrFullscreen()
+    {
+        var dbPath = Path.Combine(_tempDir, "fs_only_gate.db");
+        using var repo = new SqliteClipRepository(dbPath);
+        repo.Initialize();
+        var store = new AppSettingsStore(repo);
+        store.Update(s => s.CompactStripAutoHideAsPet = false);
+
+        Assert.True(WindowLayoutController.TryRememberAppStripPlacement(store, "inoproshop.exe", WindowDisplayMode.CompactHorizontal, 100.0, 20.0, 520.0));
+
+        // Windowed (non-maximized) focus MUST NOT trigger shape/position switch
+        Assert.False(WindowLayoutController.ShouldAutoApplyAppStripPlacement(store.Current, "inoproshop.exe", isWindowFullScreenOrMaximized: false));
+
+        // Maximized/fullscreen focus on remembered app MUST trigger
+        Assert.True(WindowLayoutController.ShouldAutoApplyAppStripPlacement(store.Current, "inoproshop.exe", isWindowFullScreenOrMaximized: true));
+
+        // Unremembered or excluded apps MUST NOT trigger even when maximized
+        Assert.False(WindowLayoutController.ShouldAutoApplyAppStripPlacement(store.Current, "notepad.exe", isWindowFullScreenOrMaximized: true));
+        Assert.False(WindowLayoutController.ShouldAutoApplyAppStripPlacement(store.Current, "explorer.exe", isWindowFullScreenOrMaximized: true));
+
+        // Compact pet auto-hide mode always takes priority over strip memory
+        store.Update(s => s.CompactStripAutoHideAsPet = true);
+        Assert.False(WindowLayoutController.ShouldAutoApplyAppStripPlacement(store.Current, "inoproshop.exe", isWindowFullScreenOrMaximized: true));
+    }
+
+    [Fact]
     public void ThemeCatalog_IncludesAll12NaturalThemes_AndBuildsCompleteResourceDictionaries()
     {
         var all = AppThemeService.AllThemes;

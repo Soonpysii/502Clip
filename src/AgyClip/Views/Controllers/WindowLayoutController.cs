@@ -251,12 +251,29 @@ public sealed class WindowLayoutController : IDisposable
                (vKey is not null && settings.FullscreenStripPlacements.ContainsKey(vKey));
     }
 
+    public static bool ShouldAutoApplyAppStripPlacement(
+        AppSettings settings,
+        string? appKey,
+        bool isWindowFullScreenOrMaximized)
+    {
+        if (settings.CompactStripAutoHideAsPet || !isWindowFullScreenOrMaximized)
+            return false;
+
+        if (string.IsNullOrWhiteSpace(appKey) || settings.IsFullscreenPlacementExcluded(appKey))
+            return false;
+
+        return HasRememberedAppStripPlacement(settings, appKey);
+    }
+
     public bool TryAutoRememberStripPlacementIfUnremembered(string? activeAppKey, WindowDisplayMode mode, bool isCollapsed)
     {
         if (!_window.IsLoaded || isCollapsed || _settingsStore.Current.CompactStripAutoHideAsPet)
             return false;
 
         if (mode is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical))
+            return false;
+
+        if (_foregroundTracker is null || !_foregroundTracker.IsForegroundWindowCurrentlyFullScreen())
             return false;
 
         string? appKey = ResolveTargetAppKey(activeAppKey);
@@ -346,23 +363,24 @@ public sealed class WindowLayoutController : IDisposable
 
     private void OnForegroundStateChanged(object? sender, ForegroundWindowState state)
     {
-        // Edge-docked compact pet mode always has highest priority over per-app strip memory
-        if (_settingsStore.Current.CompactStripAutoHideAsPet)
-            return;
-
         if (_stateProvider is null)
             return;
 
-        if (_settingsStore.Current.IsFullscreenPlacementExcluded(state.App.AppKey))
-            return;
-
-        if (!HasRememberedAppStripPlacement(_settingsStore.Current, state.App.AppKey))
+        // Edge-docked compact pet mode always has highest priority, and auto-switching only fires when maximized/fullscreen
+        if (!ShouldAutoApplyAppStripPlacement(_settingsStore.Current, state.App.AppKey, state.IsFullScreen))
             return;
 
         _window.Dispatcher.BeginInvoke(() =>
         {
             if (!_window.IsLoaded)
                 return;
+
+            if (_foregroundTracker is not null &&
+                (!_foregroundTracker.IsCurrentWindowFullScreen ||
+                 !string.Equals(_foregroundTracker.CurrentApp?.AppKey, state.App.AppKey, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
 
             var (currentMode, isBusy) = _stateProvider();
             if (isBusy || IsResizing || currentMode is not (WindowDisplayMode.CompactHorizontal or WindowDisplayMode.CompactVertical))
@@ -396,7 +414,8 @@ public sealed class WindowLayoutController : IDisposable
             return null;
 
         if (_foregroundTracker?.CurrentApp is not { } app ||
-            _settingsStore.Current.IsFullscreenPlacementExcluded(app.AppKey))
+            _settingsStore.Current.IsFullscreenPlacementExcluded(app.AppKey) ||
+            !_foregroundTracker.IsForegroundWindowCurrentlyFullScreen())
         {
             return null;
         }

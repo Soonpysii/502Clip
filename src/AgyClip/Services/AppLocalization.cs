@@ -662,6 +662,8 @@ public static class AppLocalization
         ["Str_Remote_QualityShortSmart"] = ("智能清晰", "Smart Crisp"),
         ["Str_Remote_QualityShortPerf"] = ("极速流畅", "Performance"),
         ["Str_Remote_QualityShortRgb"] = ("无损像素", "Lossless 4:4:4"),
+        ["Str_Remote_BitrateAuto"] = ("自动", "Auto"),
+        ["Str_Remote_BitrateTip"] = ("视频码率（越高动态画面越清晰）", "Video bitrate (higher = sharper motion)"),
         ["Str_Remote_OptClipboardSync"] = ("远程会话自动双向同步剪贴板", "Bidirectional clipboard sync"),
         ["Str_Remote_AuthorizedHeader"] = ("已授权设备", "Authorized Devices"),
         ["Str_Remote_AuthorizedEmpty"] = ("暂无已授权设备（首次被连接时弹窗确认后自动记住）", "No authorized devices yet (saved after first approval)"),

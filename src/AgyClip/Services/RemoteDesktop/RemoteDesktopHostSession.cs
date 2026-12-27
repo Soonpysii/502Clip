@@ -16,7 +16,8 @@ namespace AgyClip.Services.RemoteDesktop;
 public sealed class RemoteDesktopHostSession : IDisposable
 {
     private const int HeartbeatTimeoutMs = 10_000;
-    private const int SettleDelayMs = 250;
+    private const int SettleDelayMs = 150;
+    private const int MaxInFlightFrames = 6;
 
     private readonly Socket _controlSocket;
     private readonly RemoteCryptoChannel _controlChannel;
@@ -34,10 +35,12 @@ public sealed class RemoteDesktopHostSession : IDisposable
     private List<RemoteDisplayInfo> _displays;
     private volatile int _selectedDisplayIndex;
     private volatile RemoteQualityPreset _qualityPreset;
+    private volatile int _preferredBitrateMbps;
     private volatile int _targetFps = 60;
     private volatile bool _forceKeyFrameRequested = true;
     private volatile bool _displaySwitchRequested;
     private volatile bool _presetChangeRequested;
+    private volatile bool _bitrateChangeRequested;
     private volatile bool _isForegroundElevated;
     private int _sentVideoSeq;
     private int _lastAckedVideoSeq;
@@ -66,6 +69,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
         string viewerIp,
         RemoteAccessPermission permission,
         RemoteQualityPreset initialQuality,
+        int initialBitrateMbps,
         Socket controlSocket,
         RemoteCryptoChannel controlChannel,
         RemoteSessionKeys mediaKeys,
@@ -81,6 +85,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
         ViewerIp = viewerIp;
         Permission = permission;
         _qualityPreset = initialQuality;
+        _preferredBitrateMbps = initialBitrateMbps;
         _controlSocket = controlSocket;
         _controlChannel = controlChannel;
         MediaKeys = mediaKeys;
@@ -280,10 +285,16 @@ public sealed class RemoteDesktopHostSession : IDisposable
 
             case RemoteFrameType.QualityConfig:
                 var q = RemoteWireProtocol.DecodeQualityConfig(frame.Payload, frame.Length);
+                bool presetChanged = _qualityPreset != q.Preset;
                 _qualityPreset = q.Preset;
                 _targetFps = Math.Max(15, Math.Min(60, q.TargetFps == 0 ? 60 : q.TargetFps));
-                _presetChangeRequested = true;
-                _forceKeyFrameRequested = true;
+                _preferredBitrateMbps = q.TargetBitrateMbps;
+                _bitrateChangeRequested = true;
+                if (presetChanged)
+                {
+                    _presetChangeRequested = true;
+                    _forceKeyFrameRequested = true;
+                }
                 break;
 
             case RemoteFrameType.RequestKeyFrame:
@@ -381,9 +392,11 @@ public sealed class RemoteDesktopHostSession : IDisposable
         int dxgiFailStreak = 0;
         bool forceGdiFallback = false;
         bool h264Unavailable = false;
-        uint currentBitrate = 12_000_000U;
+        uint targetBitrate = 45_000_000U;
+        uint currentBitrate = 45_000_000U;
         long lastMotionMs = 0;
         long lastCongestionMs = 0;
+        long lastBitrateDropMs = 0;
         long lastFrameSendMs = 0;
         bool hasPendingSharpPatch = false;
         bool hasSentFullInitialTileFrame = false;
@@ -419,6 +432,15 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 int evenW = Math.Max(64, capturer!.Width & ~1);
                 int evenH = Math.Max(64, capturer.Height & ~1);
 
+                uint desiredBitrate = ResolveTargetBitrate(evenW, evenH, _targetFps);
+                if (desiredBitrate != targetBitrate || _bitrateChangeRequested)
+                {
+                    _bitrateChangeRequested = false;
+                    targetBitrate = desiredBitrate;
+                    currentBitrate = targetBitrate;
+                    h264Encoder?.UpdateBitrate(currentBitrate);
+                }
+
                 if (_presetChangeRequested)
                 {
                     _presetChangeRequested = false;
@@ -430,6 +452,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 if (wantH264 && (h264Encoder is null || h264Encoder.Width != evenW || h264Encoder.Height != evenH))
                 {
                     h264Encoder?.Dispose();
+                    targetBitrate = ResolveTargetBitrate(evenW, evenH, _targetFps);
+                    currentBitrate = targetBitrate;
                     h264Encoder = MfH264StreamEncoder.TryCreate(evenW, evenH, _targetFps, currentBitrate, preferHardware: true);
                     if (h264Encoder is null)
                         h264Unavailable = true;
@@ -441,10 +465,10 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     h264Encoder = null;
                 }
 
-                int frameIntervalMs = Math.Max(15, 1000 / Math.Max(15, _targetFps));
+                int frameIntervalMs = Math.Max(14, 1000 / Math.Max(15, _targetFps));
                 long nowMs = sw.ElapsedMilliseconds;
                 int waitMs = capturer.IsHardwareAccelerated
-                    ? Math.Max(4, Math.Min(16, frameIntervalMs))
+                    ? Math.Max(4, Math.Min(12, frameIntervalMs))
                     : 0;
 
                 if (!capturer.IsHardwareAccelerated)
@@ -490,13 +514,13 @@ public sealed class RemoteDesktopHostSession : IDisposable
 
                 if (status == CaptureFrameStatus.NoChange)
                 {
-                    // Smart Hybrid 250ms idle settle: emit lossless 4:4:4 sharp patch for crisp IDE/PLC text!
+                    // Smart Hybrid 150ms idle settle: emit lossless 4:4:4 sharp patch for crisp IDE/PLC text!
                     if (preset == RemoteQualityPreset.SmartHybrid &&
                         h264Encoder is not null &&
                         hasPendingSharpPatch &&
                         pendingSharpRects.Count > 0 &&
                         (nowMs - lastMotionMs) >= SettleDelayMs &&
-                        inFlight <= 1)
+                        inFlight <= 2)
                     {
                         uint patchSeq = unchecked((uint)Interlocked.Increment(ref _sentVideoSeq));
                         var batch = DirtyTileCodec.EncodeDirtyRects(
@@ -521,19 +545,30 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     continue;
                 }
 
-                // Congestion & bufferbloat protection: never queue > 3 unacked frames into TCP!
-                if (inFlight >= 3)
+                // Moonlight-style LAN pacing: allow healthy pipeline depth (up to 6 frames in flight).
+                // If viewer falls behind, skip encoding this frame WITHOUT forcing an IDR keyframe
+                // and NEVER collapse bitrate to blurry 2 Mbps!
+                if (inFlight >= MaxInFlightFrames)
                 {
                     lastCongestionMs = nowMs;
-                    currentBitrate = Math.Max(2_000_000U, (uint)(currentBitrate * 0.75));
-                    h264Encoder?.UpdateBitrate(currentBitrate);
-                    _forceKeyFrameRequested = true;
-                    Thread.Sleep(8);
+                    if ((nowMs - lastBitrateDropMs) >= 450)
+                    {
+                        lastBitrateDropMs = nowMs;
+                        uint floorBps = Math.Max(12_000_000U, (uint)((ulong)targetBitrate * 45UL / 100UL));
+                        uint nextBps = Math.Max(floorBps, (uint)((ulong)currentBitrate * 85UL / 100UL));
+                        if (nextBps < currentBitrate)
+                        {
+                            currentBitrate = nextBps;
+                            h264Encoder?.UpdateBitrate(currentBitrate);
+                        }
+                    }
+                    Thread.Sleep(4);
                     continue;
                 }
-                else if (inFlight <= 1 && (nowMs - lastCongestionMs) > 1500 && currentBitrate < 16_000_000U)
+                else if (inFlight <= 2 && (nowMs - lastCongestionMs) > 900 && currentBitrate < targetBitrate)
                 {
-                    currentBitrate = Math.Min(16_000_000U, currentBitrate + 1_000_000U);
+                    uint step = Math.Max(4_000_000U, targetBitrate / 5U);
+                    currentBitrate = Math.Min(targetBitrate, currentBitrate + step);
                     h264Encoder?.UpdateBitrate(currentBitrate);
                     lastCongestionMs = nowMs;
                 }
@@ -650,6 +685,17 @@ public sealed class RemoteDesktopHostSession : IDisposable
             }
             catch { }
         }, ct);
+    }
+
+    private uint ResolveTargetBitrate(int width, int height, int fps)
+    {
+        int preferred = _preferredBitrateMbps;
+        if (preferred > 0)
+        {
+            ulong bps = (ulong)preferred * 1_000_000UL;
+            return (uint)Math.Max(MfH264StreamEncoder.MinBitrateBps, Math.Min(MfH264StreamEncoder.MaxBitrateBps, bps));
+        }
+        return MfH264StreamEncoder.RecommendBitrateForResolution(width, height, fps);
     }
 
     private static IRemoteScreenCapturer CreateBestCapturer(RemoteDisplayInfo display)

@@ -108,6 +108,8 @@ public sealed class AppSettingsStore : IAppSettingsStore
             .ToList();
         if (!Enum.IsDefined(typeof(RemoteQualityPreset), settings.RemoteDesktopQualityPreset))
             settings.RemoteDesktopQualityPreset = RemoteQualityPreset.SmartHybrid;
+        if (settings.RemoteDesktopBitrateMbps != 0)
+            settings.RemoteDesktopBitrateMbps = Net48Compat.Clamp(settings.RemoteDesktopBitrateMbps, 10, 120);
         var cleanedRemoteAuth = new List<RemoteAuthorizedDevice>();
         var seenRemoteIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (settings.RemoteDesktopAuthorizedDevices is not null)

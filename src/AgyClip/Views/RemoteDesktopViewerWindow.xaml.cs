@@ -136,6 +136,8 @@ public partial class RemoteDesktopViewerWindow : Window
         try
         {
             SelectQualityTag(_settingsStore.Current.RemoteDesktopQualityPreset);
+            SelectBitrateTag(_settingsStore.Current.RemoteDesktopBitrateMbps);
+            UpdateBitrateComboAvailability(_settingsStore.Current.RemoteDesktopQualityPreset);
             ClipboardSyncToggle.IsChecked = _settingsStore.Current.RemoteDesktopClipboardSync;
             GrabKeysToggle.IsEnabled = session.GrantedPermission == RemoteAccessPermission.Control;
             ShortcutsBtn.IsEnabled = session.GrantedPermission == RemoteAccessPermission.Control;
@@ -415,9 +417,26 @@ public partial class RemoteDesktopViewerWindow : Window
             _cursorCanvas.Width = pixelWidth;
             _cursorCanvas.Height = pixelHeight;
             _cursorCanvas.RenderTransform = Transform.Identity;
-            RenderOptions.SetBitmapScalingMode(_remoteImage, BitmapScalingMode.HighQuality);
+            UpdateAdaptiveScalingMode();
         }
     }
+
+    private void UpdateAdaptiveScalingMode()
+    {
+        if (_isOriginalScale || _frameBitmap is null)
+            return;
+
+        // When Fit/Fullscreen renders at exact 1:1 physical pixels, disable subpixel resampling
+        // so desktop fonts and thin hairlines stay razor-sharp without interpolation softness.
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double availW = CanvasViewportGrid.ActualWidth * Math.Max(0.5, dpi.DpiScaleX);
+        double availH = CanvasViewportGrid.ActualHeight * Math.Max(0.5, dpi.DpiScaleY);
+        double scale = Math.Min(availW / Math.Max(1, _frameBitmap.PixelWidth), availH / Math.Max(1, _frameBitmap.PixelHeight));
+        bool isExactNativePixel = Math.Abs(scale - 1.0) <= 0.01;
+        RenderOptions.SetBitmapScalingMode(_remoteImage, isExactNativePixel ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
+    }
+
+    private void CanvasViewport_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateAdaptiveScalingMode();
 
     private void OnSessionCursorShapeUpdated(object? sender, RemoteCursorShapeMessage shape)
     {
@@ -538,6 +557,33 @@ public partial class RemoteDesktopViewerWindow : Window
         if (QualityComboBox.Items.Count > 0) QualityComboBox.SelectedIndex = 0;
     }
 
+    private void SelectBitrateTag(int bitrateMbps)
+    {
+        string target = bitrateMbps.ToString();
+        foreach (ComboBoxItem item in BitrateComboBox.Items)
+        {
+            if (string.Equals(item.Tag as string, target, StringComparison.Ordinal))
+            {
+                BitrateComboBox.SelectedItem = item;
+                return;
+            }
+        }
+        if (BitrateComboBox.Items.Count > 0) BitrateComboBox.SelectedIndex = 0;
+    }
+
+    private int GetSelectedBitrateMbps() =>
+        BitrateComboBox.SelectedItem is ComboBoxItem { Tag: string s } && int.TryParse(s, out int v) ? v : 0;
+
+    private RemoteQualityPreset GetSelectedQualityPreset() =>
+        QualityComboBox.SelectedItem is ComboBoxItem { Tag: string tag } && Enum.TryParse<RemoteQualityPreset>(tag, out var p)
+            ? p
+            : RemoteQualityPreset.SmartHybrid;
+
+    private void UpdateBitrateComboAvailability(RemoteQualityPreset preset)
+    {
+        BitrateComboBox.IsEnabled = preset != RemoteQualityPreset.CrispRgb;
+    }
+
     private void DisplayComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isLoadingControls) return;
@@ -547,12 +593,20 @@ public partial class RemoteDesktopViewerWindow : Window
     private void QualityComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isLoadingControls) return;
-        if (QualityComboBox.SelectedItem is ComboBoxItem { Tag: string tag } &&
-            Enum.TryParse<RemoteQualityPreset>(tag, out var preset))
-        {
-            _session.SetQualityPreset(preset, 60);
-            _settingsStore.Update(s => s.RemoteDesktopQualityPreset = preset);
-        }
+        var preset = GetSelectedQualityPreset();
+        int bitrateMbps = GetSelectedBitrateMbps();
+        UpdateBitrateComboAvailability(preset);
+        _session.SetQualityPreset(preset, 60, (ushort)Math.Max(0, bitrateMbps));
+        _settingsStore.Update(s => s.RemoteDesktopQualityPreset = preset);
+    }
+
+    private void BitrateComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingControls) return;
+        var preset = GetSelectedQualityPreset();
+        int bitrateMbps = GetSelectedBitrateMbps();
+        _session.SetQualityPreset(preset, 60, (ushort)Math.Max(0, bitrateMbps));
+        _settingsStore.Update(s => s.RemoteDesktopBitrateMbps = bitrateMbps);
     }
 
     private void ScaleModeBtn_Click(object sender, RoutedEventArgs e)

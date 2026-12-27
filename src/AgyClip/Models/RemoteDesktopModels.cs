@@ -133,6 +133,7 @@ public sealed class RemoteControlRequestPayload
     public string ViewerPetHash { get; set; } = string.Empty;
     public RemoteAccessPermission RequestedPermission { get; set; } = RemoteAccessPermission.Control;
     public RemoteQualityPreset PreferredQuality { get; set; } = RemoteQualityPreset.SmartHybrid;
+    public int PreferredBitrateMbps { get; set; }
     public string PublicKeyBase64 { get; set; } = string.Empty;
     public string ClientNonceBase64 { get; set; } = string.Empty;
 }

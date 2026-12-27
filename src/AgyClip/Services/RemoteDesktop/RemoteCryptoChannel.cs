@@ -134,7 +134,9 @@ public readonly struct RemoteDecryptedFrame
 }
 
 /// <summary>
-/// Thread-safe authenticated encrypted framing over an AirDrop TCP stream.
+/// High-throughput, low-allocation authenticated encrypted framing over an AirDrop TCP stream.
+/// Reuses persistent AES-256-CBC and HMAC-SHA256 instances + scratch buffers to avoid per-frame GC stalls
+/// at 60-120 Mbps LAN video bitrates.
 /// Wire format inside AirDropCommand.RemoteEncryptedFrame:
 ///   [Seq:8B LE][IV:16B][AES-256-CBC(InnerType:1B || PlainPayload)][HMAC-SHA256(Seq||IV||Ciphertext):32B]
 /// </summary>
@@ -147,12 +149,20 @@ public sealed class RemoteCryptoChannel : IDisposable
 
     private readonly Stream _stream;
     private readonly byte[] _txEncKey;
-    private readonly byte[] _txMacKey;
     private readonly byte[] _rxEncKey;
-    private readonly byte[] _rxMacKey;
+    private readonly Aes _txAes;
+    private readonly Aes _rxAes;
+    private readonly HMACSHA256 _txHmac;
+    private readonly HMACSHA256 _rxHmac;
+    private readonly object _txCryptoLock = new();
+    private readonly object _rxCryptoLock = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly RandomNumberGenerator _rng = RandomNumberGenerator.Create();
     private readonly byte[] _rxHeaderBuf = new byte[AirDropConstants.HeaderSize];
+    private readonly byte[] _txIvBuf = new byte[IvSize];
+    private readonly byte[] _rxIvBuf = new byte[IvSize];
+    private byte[] _txPlainBuf = new byte[4096];
+    private byte[] _rxPlainBuf = new byte[4096];
     private ulong _txSeq;
     private ulong _rxExpectedSeq;
     private bool _disposed;
@@ -160,20 +170,37 @@ public sealed class RemoteCryptoChannel : IDisposable
     public RemoteCryptoChannel(Stream stream, RemoteSessionKeys keys, bool isHost)
     {
         _stream = stream ?? throw new ArgumentNullException(nameof(stream));
+        byte[] txMacKey;
+        byte[] rxMacKey;
         if (isHost)
         {
             _txEncKey = keys.HostToViewerEncKey;
-            _txMacKey = keys.HostToViewerMacKey;
+            txMacKey = keys.HostToViewerMacKey;
             _rxEncKey = keys.ViewerToHostEncKey;
-            _rxMacKey = keys.ViewerToHostMacKey;
+            rxMacKey = keys.ViewerToHostMacKey;
         }
         else
         {
             _txEncKey = keys.ViewerToHostEncKey;
-            _txMacKey = keys.ViewerToHostMacKey;
+            txMacKey = keys.ViewerToHostMacKey;
             _rxEncKey = keys.HostToViewerEncKey;
-            _rxMacKey = keys.HostToViewerMacKey;
+            rxMacKey = keys.HostToViewerMacKey;
         }
+
+        _txAes = CreateAes(_txEncKey);
+        _rxAes = CreateAes(_rxEncKey);
+        _txHmac = new HMACSHA256(txMacKey);
+        _rxHmac = new HMACSHA256(rxMacKey);
+    }
+
+    private static Aes CreateAes(byte[] key)
+    {
+        var aes = Aes.Create();
+        aes.KeySize = 256;
+        aes.Mode = CipherMode.CBC;
+        aes.Padding = PaddingMode.PKCS7;
+        aes.Key = key;
+        return aes;
     }
 
     public Task SendAsync(RemoteFrameType frameType, byte[]? payload, CancellationToken ct) =>
@@ -220,41 +247,39 @@ public sealed class RemoteCryptoChannel : IDisposable
 
     public byte[] EncryptEnvelope(ulong seq, RemoteFrameType frameType, byte[]? payload, int offset, int count)
     {
-        var iv = new byte[IvSize];
-        _rng.GetBytes(iv);
-
-        byte[] ciphertext;
-        using (var aes = Aes.Create())
+        lock (_txCryptoLock)
         {
-            aes.KeySize = 256;
-            aes.Mode = CipherMode.CBC;
-            aes.Padding = PaddingMode.PKCS7;
-            aes.Key = _txEncKey;
-            aes.IV = iv;
+            _rng.GetBytes(_txIvBuf);
 
-            using var ms = new MemoryStream(count + 32);
-            using (var cs = new CryptoStream(ms, aes.CreateEncryptor(), CryptoStreamMode.Write))
+            int plainLen = 1 + count;
+            if (_txPlainBuf.Length < plainLen)
+                _txPlainBuf = new byte[Math.Max(plainLen, _txPlainBuf.Length * 2)];
+
+            _txPlainBuf[0] = (byte)frameType;
+            if (payload is not null && count > 0)
+                Buffer.BlockCopy(payload, offset, _txPlainBuf, 1, count);
+
+            int cipherLen = ((plainLen / 16) + 1) * 16;
+            int macOffset = SeqSize + IvSize + cipherLen;
+            var envelope = new byte[macOffset + MacSize];
+
+            AirDropFraming.WriteUInt64(envelope, 0, seq);
+            Buffer.BlockCopy(_txIvBuf, 0, envelope, SeqSize, IvSize);
+
+            using (var enc = _txAes.CreateEncryptor(_txEncKey, _txIvBuf))
             {
-                cs.WriteByte((byte)frameType);
-                if (payload is not null && count > 0)
-                    cs.Write(payload, offset, count);
-                cs.FlushFinalBlock();
+                int fullBlocks = (plainLen / 16) * 16;
+                int written = 0;
+                if (fullBlocks > 0)
+                    written = enc.TransformBlock(_txPlainBuf, 0, fullBlocks, envelope, SeqSize + IvSize);
+                byte[] tail = enc.TransformFinalBlock(_txPlainBuf, fullBlocks, plainLen - fullBlocks);
+                Buffer.BlockCopy(tail, 0, envelope, SeqSize + IvSize + written, tail.Length);
             }
-            ciphertext = ms.ToArray();
-        }
 
-        int macOffset = SeqSize + IvSize + ciphertext.Length;
-        var envelope = new byte[macOffset + MacSize];
-        AirDropFraming.WriteUInt64(envelope, 0, seq);
-        Buffer.BlockCopy(iv, 0, envelope, SeqSize, IvSize);
-        Buffer.BlockCopy(ciphertext, 0, envelope, SeqSize + IvSize, ciphertext.Length);
-
-        using (var hmac = new HMACSHA256(_txMacKey))
-        {
-            byte[] tag = hmac.ComputeHash(envelope, 0, macOffset);
+            byte[] tag = _txHmac.ComputeHash(envelope, 0, macOffset);
             Buffer.BlockCopy(tag, 0, envelope, macOffset, MacSize);
+            return envelope;
         }
-        return envelope;
     }
 
     public RemoteDecryptedFrame DecryptEnvelope(byte[] envelope)
@@ -262,54 +287,62 @@ public sealed class RemoteCryptoChannel : IDisposable
         if (envelope.Length < MinEnvelopeSize)
             throw new CryptographicException("Truncated remote crypto envelope.");
 
-        int macOffset = envelope.Length - MacSize;
-        byte[] computedTag;
-        using (var hmac = new HMACSHA256(_rxMacKey))
-            computedTag = hmac.ComputeHash(envelope, 0, macOffset);
-
-        if (!ConstantTimeEquals(computedTag, 0, envelope, macOffset, MacSize))
-            throw new CryptographicException("Remote crypto MAC verification failed.");
-
-        ulong seq = AirDropFraming.ReadUInt64(envelope, 0);
-        if (seq != _rxExpectedSeq)
-            throw new CryptographicException($"Remote frame sequence mismatch: expected {_rxExpectedSeq}, got {seq}.");
-        _rxExpectedSeq++;
-
-        var iv = new byte[IvSize];
-        Buffer.BlockCopy(envelope, SeqSize, iv, 0, IvSize);
-        int cipherLen = macOffset - SeqSize - IvSize;
-        if (cipherLen <= 0 || (cipherLen % 16) != 0)
-            throw new CryptographicException("Invalid AES-CBC ciphertext block length.");
-
-        byte[] plaintext;
-        using (var aes = Aes.Create())
+        lock (_rxCryptoLock)
         {
-            aes.KeySize = 256;
-            aes.Mode = CipherMode.CBC;
-            aes.Padding = PaddingMode.PKCS7;
-            aes.Key = _rxEncKey;
-            aes.IV = iv;
+            int macOffset = envelope.Length - MacSize;
+            byte[] computedTag = _rxHmac.ComputeHash(envelope, 0, macOffset);
 
-            using var ms = new MemoryStream(cipherLen);
-            using (var cs = new CryptoStream(ms, aes.CreateDecryptor(), CryptoStreamMode.Write))
+            if (!ConstantTimeEquals(computedTag, 0, envelope, macOffset, MacSize))
+                throw new CryptographicException("Remote crypto MAC verification failed.");
+
+            ulong seq = AirDropFraming.ReadUInt64(envelope, 0);
+            if (seq != _rxExpectedSeq)
+                throw new CryptographicException($"Remote frame sequence mismatch: expected {_rxExpectedSeq}, got {seq}.");
+            _rxExpectedSeq++;
+
+            Buffer.BlockCopy(envelope, SeqSize, _rxIvBuf, 0, IvSize);
+            int cipherLen = macOffset - SeqSize - IvSize;
+            if (cipherLen <= 0 || (cipherLen % 16) != 0)
+                throw new CryptographicException("Invalid AES-CBC ciphertext block length.");
+
+            int bulk = cipherLen - 16;
+            if (bulk > 0 && _rxPlainBuf.Length < bulk)
+                _rxPlainBuf = new byte[Math.Max(bulk, _rxPlainBuf.Length * 2)];
+
+            int written = 0;
+            byte[] tail;
+            using (var dec = _rxAes.CreateDecryptor(_rxEncKey, _rxIvBuf))
             {
-                cs.Write(envelope, SeqSize + IvSize, cipherLen);
-                cs.FlushFinalBlock();
+                if (bulk > 0)
+                    written = dec.TransformBlock(envelope, SeqSize + IvSize, bulk, _rxPlainBuf, 0);
+                tail = dec.TransformFinalBlock(envelope, SeqSize + IvSize + bulk, 16);
             }
-            plaintext = ms.ToArray();
+
+            int plainLen = written + tail.Length;
+            if (plainLen < 1)
+                throw new CryptographicException("Empty decrypted remote frame.");
+
+            var type = (RemoteFrameType)(written > 0 ? _rxPlainBuf[0] : tail[0]);
+            int payloadLen = plainLen - 1;
+            if (payloadLen == 0)
+                return new RemoteDecryptedFrame(type, Array.Empty<byte>(), 0);
+
+            var payload = new byte[payloadLen];
+            if (written > 0)
+            {
+                int fromBulk = written - 1;
+                if (fromBulk > 0)
+                    Buffer.BlockCopy(_rxPlainBuf, 1, payload, 0, fromBulk);
+                if (tail.Length > 0)
+                    Buffer.BlockCopy(tail, 0, payload, fromBulk, tail.Length);
+            }
+            else
+            {
+                Buffer.BlockCopy(tail, 1, payload, 0, payloadLen);
+            }
+
+            return new RemoteDecryptedFrame(type, payload, payloadLen);
         }
-
-        if (plaintext.Length < 1)
-            throw new CryptographicException("Empty decrypted remote frame.");
-
-        var type = (RemoteFrameType)plaintext[0];
-        int payloadLen = plaintext.Length - 1;
-        if (payloadLen == 0)
-            return new RemoteDecryptedFrame(type, Array.Empty<byte>(), 0);
-
-        var payload = new byte[payloadLen];
-        Buffer.BlockCopy(plaintext, 1, payload, 0, payloadLen);
-        return new RemoteDecryptedFrame(type, payload, payloadLen);
     }
 
     private static bool ConstantTimeEquals(byte[] a, int aOffset, byte[] b, int bOffset, int length)
@@ -324,6 +357,10 @@ public sealed class RemoteCryptoChannel : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _txAes.Dispose();
+        _rxAes.Dispose();
+        _txHmac.Dispose();
+        _rxHmac.Dispose();
         _rng.Dispose();
         _sendLock.Dispose();
     }

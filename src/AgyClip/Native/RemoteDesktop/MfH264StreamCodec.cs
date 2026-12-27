@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using AgyClip.Models;
@@ -16,12 +17,16 @@ internal static class MfCodecGuids
 
     public const int MFT_MESSAGE_COMMAND_FLUSH = 0x00000000;
     public const int MFT_MESSAGE_COMMAND_DRAIN = 0x00000001;
+    public const int MFT_MESSAGE_SET_D3D_MANAGER = 0x00000002;
     public const int MFT_MESSAGE_NOTIFY_BEGIN_STREAMING = 0x10000000;
     public const int MFT_MESSAGE_NOTIFY_START_OF_STREAM = 0x10000003;
 
     public const uint MF_EVENT_FLAG_NO_WAIT = 0x00000001;
-    public const uint METransformNeedInput = 600;
-    public const uint METransformHaveOutput = 601;
+    // Correct Media Foundation MediaEventType enum values (mfobjects.h):
+    // METransformUnknown = 600, METransformNeedInput = 601, METransformHaveOutput = 602, METransformDrainComplete = 603
+    public const uint METransformNeedInput = 601;
+    public const uint METransformHaveOutput = 602;
+    public const uint METransformDrainComplete = 603;
 
     public const int MF_E_TRANSFORM_NEED_MORE_INPUT = unchecked((int)0xC00D6D72);
     public const int MF_E_TRANSFORM_STREAM_CHANGE = unchecked((int)0xC00D6D61);
@@ -31,10 +36,17 @@ internal static class MfCodecGuids
     public const uint MFT_OUTPUT_STREAM_PROVIDES_SAMPLES = 0x00000100;
     public const uint MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES = 0x00000200;
 
+    public const int D3D_DRIVER_TYPE_HARDWARE = 1;
+    public const uint D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20;
+    public const uint D3D11_CREATE_DEVICE_VIDEO_SUPPORT = 0x800;
+    public const uint D3D11_SDK_VERSION = 7;
+
     public static readonly Guid MFT_CATEGORY_VIDEO_ENCODER = new("f79eac7d-e545-4387-bdee-d647d7bde42a");
     public static readonly Guid CLSID_CMSH264EncoderMFT = new("6ca50344-051a-4ded-9779-a43305165e35");
     public static readonly Guid CLSID_CMSH264DecoderMFT = new("62ce7e72-4c71-4d20-b15d-452831a87d9d");
     public static readonly Guid IID_IMFTransform = new("bf94c121-5b05-4e6f-8000-ba598961414d");
+    public static readonly Guid IID_ID3D10Multithread = new("9B7E4E00-342C-4106-A19F-4F2704F689F0");
+    public static readonly Guid MFT_FRIENDLY_NAME_Attribute = new("314ffbae-5b41-4c95-9c19-4e7d586face3");
 
     public static readonly Guid MF_MT_MAJOR_TYPE = new("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
     public static readonly Guid MF_MT_SUBTYPE = new("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
@@ -45,6 +57,10 @@ internal static class MfCodecGuids
     public static readonly Guid MF_MT_PIXEL_ASPECT_RATIO = new("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
     public static readonly Guid MF_MT_DEFAULT_STRIDE = new("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
     public static readonly Guid MF_MT_MPEG2_PROFILE = new("ad76a80b-2d5c-4e0b-b375-64e520137036");
+    public static readonly Guid MF_MT_YUV_MATRIX = new("3e23d450-2c75-4d25-a00e-b91670d12327");
+    public static readonly Guid MF_MT_VIDEO_NOMINAL_RANGE = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
+    public static readonly Guid MF_MT_VIDEO_PRIMARIES = new("dbfbe4d7-0740-4ee0-8192-850ab0e21935");
+    public static readonly Guid MF_MT_TRANSFER_FUNCTION = new("5fb0fce9-be5c-4935-a811-ec838f8eed93");
 
     public static readonly Guid MFMediaType_Video = new("73646976-0000-0010-8000-00AA00389B71");
     public static readonly Guid MFVideoFormat_H264 = new("34363248-0000-0010-8000-00AA00389B71");
@@ -57,9 +73,15 @@ internal static class MfCodecGuids
     public static readonly Guid CODECAPI_AVLowLatencyMode = new("9c27891a-ed7a-40e1-88e8-b22727a024ee");
     public static readonly Guid CODECAPI_AVEncCommonRateControlMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
     public static readonly Guid CODECAPI_AVEncCommonMeanBitRate = new("f7222374-2144-4815-b550-a37f8e12ee52");
+    public static readonly Guid CODECAPI_AVEncCommonMaxBitRate = new("9651eae4-39b9-4ebf-85ef-d7f444ec7465");
+    public static readonly Guid CODECAPI_AVEncCommonQuality = new("fcbf57a3-7ea5-4b0c-9644-69b40c39c391");
+    public static readonly Guid CODECAPI_AVEncCommonBufferSize = new("0db96574-b6a4-4c8b-8106-3773de0310cd");
     public static readonly Guid CODECAPI_AVEncMPVGOPSize = new("95f31b26-95a4-41aa-9303-246a7fc6eef1");
+    public static readonly Guid CODECAPI_AVEncMPVDefaultBPictureCount = new("8d390aac-dc5c-4200-b57f-814d04babab2");
+    public static readonly Guid CODECAPI_AVEncH264CABACEnable = new("ee6cad62-d305-4248-a50e-e1b255f7caf8");
     public static readonly Guid CODECAPI_AVEncCommonQualityVsSpeed = new("98332df8-03cd-476b-89fa-3f9e442dec9f");
     public static readonly Guid CODECAPI_AVEncVideoForceKeyFrame = new("398c1b98-8353-475a-9ef2-8f265d260345");
+    public static readonly Guid CODECAPI_AVDecNumWorkerThreads = new("9561c3e8-ea9e-4435-9b1e-a93e691894d8");
     public static readonly Guid MFSampleExtension_CleanPoint = new("9cdf01d8-a0f0-43ba-b077-eaa06cbd728a");
 
     [StructLayout(LayoutKind.Sequential)]
@@ -113,6 +135,22 @@ internal static class MfCodecGuids
     public static extern int MFCreateMemoryBuffer(uint cbMaxLength, out IMFMediaBuffer ppBuffer);
 
     [DllImport("mfplat.dll", ExactSpelling = true)]
+    public static extern int MFCreateDXGIDeviceManager(out uint resetToken, out IntPtr ppDeviceManager);
+
+    [DllImport("d3d11.dll", ExactSpelling = true)]
+    public static extern int D3D11CreateDevice(
+        IntPtr pAdapter,
+        int driverType,
+        IntPtr software,
+        uint flags,
+        IntPtr pFeatureLevels,
+        uint featureLevels,
+        uint sdkVersion,
+        out IntPtr ppDevice,
+        out uint pFeatureLevel,
+        out IntPtr ppImmediateContext);
+
+    [DllImport("mfplat.dll", ExactSpelling = true)]
     public static extern int MFTEnumEx(
         Guid guidCategory,
         uint flags,
@@ -152,6 +190,27 @@ internal static class MfCodecGuids
             try { Marshal.Release(ptr); } catch { }
             ptr = IntPtr.Zero;
         }
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("eb533d5d-2db6-40f8-97a9-494692014f07")]
+    public interface IMFDXGIDeviceManager
+    {
+        [PreserveSig] int CloseDeviceHandle(IntPtr hDevice);
+        [PreserveSig] int GetVideoService(IntPtr hDevice, in Guid riid, out IntPtr ppService);
+        [PreserveSig] int LockDevice(IntPtr hDevice, in Guid riid, out IntPtr ppUnkDevice, [MarshalAs(UnmanagedType.Bool)] bool fBlock);
+        [PreserveSig] int OpenDeviceHandle(out IntPtr phDevice);
+        [PreserveSig] int ResetDevice(IntPtr pUnkDevice, uint resetToken);
+        [PreserveSig] int TestDevice(IntPtr hDevice);
+        [PreserveSig] int UnlockDevice(IntPtr hDevice, [MarshalAs(UnmanagedType.Bool)] bool fSaveState);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("9B7E4E00-342C-4106-A19F-4F2704F689F0")]
+    public interface ID3D10Multithread
+    {
+        void Enter();
+        void Leave();
+        [PreserveSig] [return: MarshalAs(UnmanagedType.Bool)] bool SetMultithreadProtected([MarshalAs(UnmanagedType.Bool)] bool bMTProtect);
+        [PreserveSig] [return: MarshalAs(UnmanagedType.Bool)] bool GetMultithreadProtected();
     }
 
     [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("2cd2d921-c447-44a7-a13c-4adabfc247e3")]
@@ -428,41 +487,150 @@ internal static class MfCodecGuids
 }
 
 /// <summary>
-/// Zero-dependency Windows native Media Foundation low-latency H.264 stream encoder.
+/// Owns a hardware D3D11 device + IMFDXGIDeviceManager passed to hardware H.264 MFTs
+/// (Intel QSV, NVIDIA NVENC, AMD AMF) via MFT_MESSAGE_SET_D3D_MANAGER.
+/// </summary>
+internal sealed class MfD3d11DeviceManagerHandle : IDisposable
+{
+    private IntPtr _d3dDevice;
+    private IntPtr _d3dContext;
+    private IntPtr _dxgiManagerPtr;
+    private MfCodecGuids.IMFDXGIDeviceManager? _dxgiManager;
+    private bool _disposed;
+
+    public IntPtr DeviceManagerPointer => _dxgiManagerPtr;
+
+    private MfD3d11DeviceManagerHandle(
+        IntPtr d3dDevice,
+        IntPtr d3dContext,
+        IntPtr dxgiManagerPtr,
+        MfCodecGuids.IMFDXGIDeviceManager dxgiManager)
+    {
+        _d3dDevice = d3dDevice;
+        _d3dContext = d3dContext;
+        _dxgiManagerPtr = dxgiManagerPtr;
+        _dxgiManager = dxgiManager;
+    }
+
+    public static MfD3d11DeviceManagerHandle? TryCreate()
+    {
+        IntPtr dev = IntPtr.Zero;
+        IntPtr ctx = IntPtr.Zero;
+        IntPtr dmPtr = IntPtr.Zero;
+        MfCodecGuids.IMFDXGIDeviceManager? dm = null;
+        try
+        {
+            uint flags = MfCodecGuids.D3D11_CREATE_DEVICE_VIDEO_SUPPORT | MfCodecGuids.D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+            int hrDev = MfCodecGuids.D3D11CreateDevice(
+                IntPtr.Zero,
+                MfCodecGuids.D3D_DRIVER_TYPE_HARDWARE,
+                IntPtr.Zero,
+                flags,
+                IntPtr.Zero,
+                0,
+                MfCodecGuids.D3D11_SDK_VERSION,
+                out dev,
+                out _,
+                out ctx);
+            if (hrDev < 0 || dev == IntPtr.Zero) return null;
+
+            // Hardware MFTs access the D3D11 device across background threads — enable multithread protection!
+            Guid mtGuid = MfCodecGuids.IID_ID3D10Multithread;
+            if (Marshal.QueryInterface(dev, ref mtGuid, out IntPtr mtPtr) >= 0 && mtPtr != IntPtr.Zero)
+            {
+                var mt = (MfCodecGuids.ID3D10Multithread)Marshal.GetObjectForIUnknown(mtPtr);
+                try { mt.SetMultithreadProtected(true); }
+                finally
+                {
+                    MfCodecGuids.ReleaseCom(mt);
+                    MfCodecGuids.ReleasePtr(ref mtPtr);
+                }
+            }
+
+            if (MfCodecGuids.MFCreateDXGIDeviceManager(out uint resetToken, out dmPtr) < 0 || dmPtr == IntPtr.Zero)
+                return null;
+
+            dm = (MfCodecGuids.IMFDXGIDeviceManager)Marshal.GetObjectForIUnknown(dmPtr);
+            if (dm.ResetDevice(dev, resetToken) < 0)
+                return null;
+
+            var handle = new MfD3d11DeviceManagerHandle(dev, ctx, dmPtr, dm);
+            dev = ctx = dmPtr = IntPtr.Zero;
+            dm = null;
+            return handle;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            MfCodecGuids.ReleaseCom(dm);
+            MfCodecGuids.ReleasePtr(ref dmPtr);
+            MfCodecGuids.ReleasePtr(ref ctx);
+            MfCodecGuids.ReleasePtr(ref dev);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        MfCodecGuids.ReleaseCom(_dxgiManager);
+        _dxgiManager = null;
+        MfCodecGuids.ReleasePtr(ref _dxgiManagerPtr);
+        MfCodecGuids.ReleasePtr(ref _d3dContext);
+        MfCodecGuids.ReleasePtr(ref _d3dDevice);
+    }
+}
+
+/// <summary>
+/// Zero-dependency Windows native Media Foundation Moonlight-grade low-latency H.264 stream encoder.
 /// Startup ladder with self-test:
-///   Tier 1: Hardware H.264 MFT (NVENC / Intel QSV / AMD AMF)
-///   Tier 2: Microsoft built-in Software H.264 MFT (CMSH264EncoderMFT)
+///   Tier 1: Hardware H.264 MFT (Intel QSV / NVIDIA NVENC / AMD AMF) with D3D11 DXGIDeviceManager,
+///           High Profile + CABAC + Peak-Constrained VBR (1.6x motion burst headroom) + Zero B-frames + Long GOP
+///   Tier 2: Microsoft built-in Software H.264 MFT (CMSH264EncoderMFT) with the same High Profile + Peak-VBR tuning
 ///   (Tier 3 DirtyTileCodec fallback is handled cleanly by RemoteDesktopHostSession if TryCreate returns null.)
 /// </summary>
 public sealed class MfH264StreamEncoder : IDisposable
 {
+    public const uint MinBitrateBps = 4_000_000U;
+    public const uint MaxBitrateBps = 120_000_000U;
+
     private readonly MfCodecGuids.IMFTransform _mft;
     private readonly MfCodecGuids.IMFActivate? _activate;
+    private readonly MfD3d11DeviceManagerHandle? _d3dManager;
     private readonly MfCodecGuids.IMFMediaEventGenerator? _eventGen;
     private readonly MfCodecGuids.ICodecAPI? _codecApi;
     private readonly bool _isAsync;
-    private readonly bool _mftProvidesOutput;
-    private readonly uint _outputBufSize;
+    private bool _mftProvidesOutput;
+    private uint _outputBufSize;
     private readonly byte[] _nv12Buffer;
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
     private bool _mfStarted;
     private bool _disposed;
-    private long _sampleTime100Ns;
-    private readonly long _frameDuration100Ns;
+    private long _lastSampleTime100Ns = -1;
+    private long _lastWallTicks;
+    private readonly long _nominalFrameDuration100Ns;
     private int _pendingNeedInputCount;
+    private int _encodedFrameCount;
 
     public int Width { get; }
     public int Height { get; }
     public int Fps { get; }
     public uint CurrentBitrate { get; private set; }
     public bool IsHardware { get; }
+    public string EncoderName { get; }
     public RemoteVideoCodecKind CodecKind => IsHardware ? RemoteVideoCodecKind.H264Hardware : RemoteVideoCodecKind.H264Software;
     public static string? LastCreateError { get; private set; }
 
     private MfH264StreamEncoder(
         MfCodecGuids.IMFTransform mft,
         MfCodecGuids.IMFActivate? activate,
+        MfD3d11DeviceManagerHandle? d3dManager,
         bool isAsync,
         bool isHardware,
+        string encoderName,
         bool mftProvidesOutput,
         uint outputBufSize,
         int width,
@@ -472,8 +640,10 @@ public sealed class MfH264StreamEncoder : IDisposable
     {
         _mft = mft;
         _activate = activate;
+        _d3dManager = d3dManager;
         _isAsync = isAsync;
         IsHardware = isHardware;
+        EncoderName = encoderName;
         _mftProvidesOutput = mftProvidesOutput;
         _outputBufSize = Math.Max(outputBufSize, (uint)(width * height));
         _eventGen = isAsync ? mft as MfCodecGuids.IMFMediaEventGenerator : null;
@@ -482,9 +652,28 @@ public sealed class MfH264StreamEncoder : IDisposable
         Height = height;
         Fps = fps;
         CurrentBitrate = bitrate;
-        _frameDuration100Ns = 10_000_000L / Math.Max(1, fps);
+        _nominalFrameDuration100Ns = 10_000_000L / Math.Max(1, fps);
         _nv12Buffer = new byte[PixelColorConverter.GetNv12BufferSize(width, height)];
         _mfStarted = true;
+    }
+
+    /// <summary>
+    /// Recommends a Moonlight-class LAN bitrate based on display pixel count so high-DPI 2K/4K screens
+    /// remain razor-sharp even during fast scrolling, window dragging, and video playback.
+    /// </summary>
+    public static uint RecommendBitrateForResolution(int width, int height, int fps)
+    {
+        long pixels = (long)Math.Max(64, width) * Math.Max(64, height);
+        double fpsScale = Math.Max(0.7, Math.Min(1.15, fps / 60.0));
+        uint baseBps = pixels switch
+        {
+            <= 1_000_000 => 20_000_000U,   // <= 720p
+            <= 2_300_000 => 38_000_000U,   // <= 1080p
+            <= 4_300_000 => 58_000_000U,   // <= 1440p / 2560x1600
+            _ => 80_000_000U               // 4K+
+        };
+        uint scaled = (uint)(baseBps * fpsScale);
+        return Math.Max(MinBitrateBps, Math.Min(MaxBitrateBps, scaled));
     }
 
     public static MfH264StreamEncoder? TryCreate(int width, int height, int fps, uint bitrateBps, bool preferHardware = true)
@@ -492,17 +681,14 @@ public sealed class MfH264StreamEncoder : IDisposable
         int evenW = Math.Max(64, width & ~1);
         int evenH = Math.Max(64, height & ~1);
         int clampedFps = Math.Max(15, Math.Min(60, fps));
-        uint clampedBitrate = Math.Max(1_500_000U, Math.Min(25_000_000U, bitrateBps));
+        uint clampedBitrate = Math.Max(MinBitrateBps, Math.Min(MaxBitrateBps, bitrateBps));
 
         var errs = new List<string>();
         if (preferHardware)
         {
             var hw = TryCreateFromEnum(evenW, evenH, clampedFps, clampedBitrate, hardwareOnly: true, errs);
             if (hw is not null)
-            {
-                if (hw.RunSelfTest(errs)) return hw;
-                hw.Dispose();
-            }
+                return hw;
         }
 
         var sw = TryCreateSoftwareMft(evenW, evenH, clampedFps, clampedBitrate, errs);
@@ -536,8 +722,9 @@ public sealed class MfH264StreamEncoder : IDisposable
                 guidMajorType = MfCodecGuids.MFMediaType_Video,
                 guidSubtype = MfCodecGuids.MFVideoFormat_H264
             };
+            // Enumerate strictly Hardware MFTs when hardwareOnly is true (avoid mixing async software MFTs)
             uint flags = hardwareOnly
-                ? (MfCodecGuids.MFT_ENUM_FLAG_HARDWARE | MfCodecGuids.MFT_ENUM_FLAG_ASYNCMFT | MfCodecGuids.MFT_ENUM_FLAG_SORTANDFILTER)
+                ? (MfCodecGuids.MFT_ENUM_FLAG_HARDWARE | MfCodecGuids.MFT_ENUM_FLAG_SORTANDFILTER)
                 : (MfCodecGuids.MFT_ENUM_FLAG_SYNCMFT | MfCodecGuids.MFT_ENUM_FLAG_SORTANDFILTER);
 
             int hrEnum = MfCodecGuids.MFTEnumEx(MfCodecGuids.MFT_CATEGORY_VIDEO_ENCODER, flags, ref inType, ref outType, out ppActivates, out count);
@@ -550,7 +737,13 @@ public sealed class MfH264StreamEncoder : IDisposable
 
                 var activate = (MfCodecGuids.IMFActivate)Marshal.GetObjectForIUnknown(actPtr);
                 MfCodecGuids.ReleasePtr(ref actPtr);
-                var enc = TryConfigureActivate(activate, width, height, fps, bitrate, isHardware: hardwareOnly, errs);
+                string friendlyName = ReadFriendlyName(activate) ?? "Hardware H.264 MFT";
+
+                // Try with D3D11 DXGIDeviceManager first (fastest & required by many QSV/NVENC/AMF drivers),
+                // then without D3D manager as fallback on hybrid GPUs.
+                var enc = TryActivateAndTest(activate, friendlyName, width, height, fps, bitrate, hardwareOnly, useD3dManager: true, errs)
+                       ?? TryActivateAndTest(activate, friendlyName, width, height, fps, bitrate, hardwareOnly, useD3dManager: false, errs);
+
                 if (enc is not null)
                 {
                     for (uint j = i + 1; j < count; j++)
@@ -561,6 +754,7 @@ public sealed class MfH264StreamEncoder : IDisposable
                     transferredMf = true;
                     return enc;
                 }
+
                 try { activate.ShutdownObject(); } catch { }
                 MfCodecGuids.ReleaseCom(activate);
             }
@@ -575,6 +769,56 @@ public sealed class MfH264StreamEncoder : IDisposable
         {
             if (ppActivates != IntPtr.Zero) Marshal.FreeCoTaskMem(ppActivates);
             if (!transferredMf) { try { MfCodecGuids.MFShutdown(); } catch { } }
+        }
+    }
+
+    private static MfH264StreamEncoder? TryActivateAndTest(
+        MfCodecGuids.IMFActivate activate,
+        string friendlyName,
+        int width,
+        int height,
+        int fps,
+        uint bitrate,
+        bool isHardware,
+        bool useD3dManager,
+        List<string> errs)
+    {
+        IntPtr mftPtr = IntPtr.Zero;
+        MfD3d11DeviceManagerHandle? d3d = null;
+        try
+        {
+            int hrAct = activate.ActivateObject(MfCodecGuids.IID_IMFTransform, out mftPtr);
+            if (hrAct < 0 || mftPtr == IntPtr.Zero) { errs.Add($"Act=0x{hrAct:X8}"); return null; }
+
+            var mft = (MfCodecGuids.IMFTransform)Marshal.GetObjectForIUnknown(mftPtr);
+            MfCodecGuids.ReleasePtr(ref mftPtr);
+
+            if (useD3dManager)
+                d3d = MfD3d11DeviceManagerHandle.TryCreate();
+
+            var enc = ConfigureMft(mft, activate, d3d, friendlyName, width, height, fps, bitrate, isHardware, errs);
+            if (enc is null)
+            {
+                d3d?.Dispose();
+                MfCodecGuids.ReleaseCom(mft);
+                try { activate.ShutdownObject(); } catch { }
+                return null;
+            }
+
+            d3d = null; // owned by enc
+            if (enc.RunSelfTest(errs))
+                return enc;
+
+            // Do not call MFShutdown via enc.Dispose() because TryCreateFromEnum owns the MFStartup refcount
+            enc.DisposeWithoutMfShutdown();
+            return null;
+        }
+        catch (Exception ex)
+        {
+            errs.Add("Act.Ex=" + ex.Message);
+            d3d?.Dispose();
+            MfCodecGuids.ReleasePtr(ref mftPtr);
+            return null;
         }
     }
 
@@ -594,7 +838,7 @@ public sealed class MfH264StreamEncoder : IDisposable
             var mft = (MfCodecGuids.IMFTransform)Marshal.GetObjectForIUnknown(mftPtr);
             MfCodecGuids.ReleasePtr(ref mftPtr);
 
-            var enc = ConfigureMft(mft, activate: null, width, height, fps, bitrate, isHardware: false, errs);
+            var enc = ConfigureMft(mft, activate: null, d3dManager: null, "Microsoft H.264 MFT", width, height, fps, bitrate, isHardware: false, errs);
             if (enc is not null)
             {
                 transferredMf = true;
@@ -615,33 +859,27 @@ public sealed class MfH264StreamEncoder : IDisposable
         }
     }
 
-    private static MfH264StreamEncoder? TryConfigureActivate(MfCodecGuids.IMFActivate activate, int width, int height, int fps, uint bitrate, bool isHardware, List<string> errs)
+    private static string? ReadFriendlyName(MfCodecGuids.IMFAttributes attrs)
     {
-        IntPtr mftPtr = IntPtr.Zero;
+        IntPtr strPtr = IntPtr.Zero;
         try
         {
-            int hrAct = activate.ActivateObject(MfCodecGuids.IID_IMFTransform, out mftPtr);
-            if (hrAct < 0 || mftPtr == IntPtr.Zero) { errs.Add($"Act=0x{hrAct:X8}"); return null; }
-
-            var mft = (MfCodecGuids.IMFTransform)Marshal.GetObjectForIUnknown(mftPtr);
-            MfCodecGuids.ReleasePtr(ref mftPtr);
-
-            var enc = ConfigureMft(mft, activate, width, height, fps, bitrate, isHardware, errs);
-            if (enc is not null) return enc;
-            MfCodecGuids.ReleaseCom(mft);
-            return null;
+            if (attrs.GetAllocatedString(MfCodecGuids.MFT_FRIENDLY_NAME_Attribute, out strPtr, out _) >= 0 && strPtr != IntPtr.Zero)
+                return Marshal.PtrToStringUni(strPtr);
         }
-        catch (Exception ex)
+        catch { }
+        finally
         {
-            errs.Add("Act.Ex=" + ex.Message);
-            MfCodecGuids.ReleasePtr(ref mftPtr);
-            return null;
+            if (strPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(strPtr);
         }
+        return null;
     }
 
     private static MfH264StreamEncoder? ConfigureMft(
         MfCodecGuids.IMFTransform mft,
         MfCodecGuids.IMFActivate? activate,
+        MfD3d11DeviceManagerHandle? d3dManager,
+        string encoderName,
         int width, int height, int fps, uint bitrate, bool isHardware, List<string> errs)
     {
         string tag = isHardware ? "HW" : "SW";
@@ -662,18 +900,10 @@ public sealed class MfH264StreamEncoder : IDisposable
                 attrs.SetUINT32(MfCodecGuids.MF_LOW_LATENCY, 1);
             }
 
-            if (mft is MfCodecGuids.ICodecAPI codecApi)
+            if (d3dManager is not null && d3dManager.DeviceManagerPointer != IntPtr.Zero)
             {
-                var vTrue = MfCodecGuids.VARIANT.FromBool(true);
-                codecApi.SetValue(MfCodecGuids.CODECAPI_AVLowLatencyMode, ref vTrue);
-                var vRc = MfCodecGuids.VARIANT.FromUInt32(0); // CBR for tight LAN latency bounds
-                codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonRateControlMode, ref vRc);
-                var vBr = MfCodecGuids.VARIANT.FromUInt32(bitrate);
-                codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonMeanBitRate, ref vBr);
-                var vGop = MfCodecGuids.VARIANT.FromUInt32((uint)Math.Max(30, fps * 2));
-                codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncMPVGOPSize, ref vGop);
-                var vSpeed = MfCodecGuids.VARIANT.FromUInt32(33);
-                codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonQualityVsSpeed, ref vSpeed);
+                // Best-effort attach D3D11 manager before media-type negotiation (required/preferred by QSV/NVENC/AMF)
+                mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_SET_D3D_MANAGER, d3dManager.DeviceManagerPointer);
             }
 
             if (MfCodecGuids.MFCreateMediaType(out outType) < 0 || outType is null) return null;
@@ -684,12 +914,30 @@ public sealed class MfH264StreamEncoder : IDisposable
             outType.SetUINT64(MfCodecGuids.MF_MT_FRAME_SIZE, MfCodecGuids.PackU64((uint)width, (uint)height));
             outType.SetUINT64(MfCodecGuids.MF_MT_FRAME_RATE, MfCodecGuids.PackU64((uint)fps, 1));
             outType.SetUINT64(MfCodecGuids.MF_MT_PIXEL_ASPECT_RATIO, MfCodecGuids.PackU64(1, 1));
-            outType.SetUINT32(MfCodecGuids.MF_MT_MPEG2_PROFILE, 77); // H.264 Main Profile
+            outType.SetUINT32(MfCodecGuids.MF_MT_YUV_MATRIX, 1);         // BT.709
+            outType.SetUINT32(MfCodecGuids.MF_MT_VIDEO_NOMINAL_RANGE, 2); // Studio 16-235 matching PixelColorConverter
+            outType.SetUINT32(MfCodecGuids.MF_MT_VIDEO_PRIMARIES, 2);     // BT.709
+            outType.SetUINT32(MfCodecGuids.MF_MT_TRANSFER_FUNCTION, 5);   // BT.709
+            outType.SetUINT32(MfCodecGuids.MF_MT_MPEG2_PROFILE, 100);     // H.264 High Profile (Moonlight-grade)
 
             int hrOut = mft.SetOutputType(0, outType, 0);
             if (hrOut < 0)
             {
-                outType.SetUINT32(MfCodecGuids.MF_MT_MPEG2_PROFILE, 66);
+                outType.SetUINT32(MfCodecGuids.MF_MT_MPEG2_PROFILE, 77); // Main fallback
+                hrOut = mft.SetOutputType(0, outType, 0);
+            }
+            if (hrOut < 0)
+            {
+                outType.DeleteItem(MfCodecGuids.MF_MT_YUV_MATRIX);
+                outType.DeleteItem(MfCodecGuids.MF_MT_VIDEO_NOMINAL_RANGE);
+                outType.DeleteItem(MfCodecGuids.MF_MT_VIDEO_PRIMARIES);
+                outType.DeleteItem(MfCodecGuids.MF_MT_TRANSFER_FUNCTION);
+                outType.SetUINT32(MfCodecGuids.MF_MT_MPEG2_PROFILE, 100);
+                hrOut = mft.SetOutputType(0, outType, 0);
+            }
+            if (hrOut < 0)
+            {
+                outType.SetUINT32(MfCodecGuids.MF_MT_MPEG2_PROFILE, 66); // Baseline fallback
                 hrOut = mft.SetOutputType(0, outType, 0);
                 if (hrOut < 0) { errs.Add($"{tag}.SetOut=0x{hrOut:X8}"); return null; }
             }
@@ -702,9 +950,26 @@ public sealed class MfH264StreamEncoder : IDisposable
             inType.SetUINT64(MfCodecGuids.MF_MT_FRAME_RATE, MfCodecGuids.PackU64((uint)fps, 1));
             inType.SetUINT64(MfCodecGuids.MF_MT_PIXEL_ASPECT_RATIO, MfCodecGuids.PackU64(1, 1));
             inType.SetUINT32(MfCodecGuids.MF_MT_DEFAULT_STRIDE, (uint)width);
+            inType.SetUINT32(MfCodecGuids.MF_MT_YUV_MATRIX, 1);
+            inType.SetUINT32(MfCodecGuids.MF_MT_VIDEO_NOMINAL_RANGE, 2);
+            inType.SetUINT32(MfCodecGuids.MF_MT_VIDEO_PRIMARIES, 2);
+            inType.SetUINT32(MfCodecGuids.MF_MT_TRANSFER_FUNCTION, 5);
 
             int hrIn = mft.SetInputType(0, inType, 0);
-            if (hrIn < 0) { errs.Add($"{tag}.SetIn=0x{hrIn:X8}"); return null; }
+            if (hrIn < 0)
+            {
+                inType.DeleteItem(MfCodecGuids.MF_MT_YUV_MATRIX);
+                inType.DeleteItem(MfCodecGuids.MF_MT_VIDEO_NOMINAL_RANGE);
+                inType.DeleteItem(MfCodecGuids.MF_MT_VIDEO_PRIMARIES);
+                inType.DeleteItem(MfCodecGuids.MF_MT_TRANSFER_FUNCTION);
+                hrIn = mft.SetInputType(0, inType, 0);
+                if (hrIn < 0) { errs.Add($"{tag}.SetIn=0x{hrIn:X8}"); return null; }
+            }
+
+            // CRITICAL: Apply ICodecAPI AFTER SetOutputType/SetInputType so hardware/software MFTs
+            // never reset rate control, bitrate, CABAC, or GOP back to low-bitrate defaults!
+            if (mft is MfCodecGuids.ICodecAPI codecApi)
+                ApplyMoonlightCodecSettings(codecApi, bitrate, fps, isHardware);
 
             int hrInfo = mft.GetOutputStreamInfo(0, out var outInfo);
             if (hrInfo < 0) { errs.Add($"{tag}.OutInfo=0x{hrInfo:X8}"); return null; }
@@ -714,7 +979,7 @@ public sealed class MfH264StreamEncoder : IDisposable
             mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, IntPtr.Zero);
             mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_NOTIFY_START_OF_STREAM, IntPtr.Zero);
 
-            return new MfH264StreamEncoder(mft, activate, isAsync, isHardware, provides, outInfo.cbSize, width, height, fps, bitrate);
+            return new MfH264StreamEncoder(mft, activate, d3dManager, isAsync, isHardware, encoderName, provides, outInfo.cbSize, width, height, fps, bitrate);
         }
         finally
         {
@@ -722,6 +987,54 @@ public sealed class MfH264StreamEncoder : IDisposable
             MfCodecGuids.ReleaseCom(outType);
             MfCodecGuids.ReleaseCom(attrs);
         }
+    }
+
+    private static void ApplyMoonlightCodecSettings(MfCodecGuids.ICodecAPI codecApi, uint bitrate, int fps, bool isHardware)
+    {
+        var vTrue = MfCodecGuids.VARIANT.FromBool(true);
+        codecApi.SetValue(MfCodecGuids.CODECAPI_AVLowLatencyMode, ref vTrue);
+
+        // Zero B-frames for 1:1 lockstep lowest-latency delivery (identical to Moonlight/Sunshine)
+        var vZeroB = MfCodecGuids.VARIANT.FromUInt32(0);
+        codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncMPVDefaultBPictureCount, ref vZeroB);
+
+        // Enable CABAC entropy coding for ~12-15% sharper fine text & edges at the same bitrate
+        codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncH264CABACEnable, ref vTrue);
+
+        // Peak-Constrained VBR (2) gives sudden scrolling/window-drag bursts 1.6x instantaneous headroom
+        // so dynamic motion stays crisp instead of choking into CBR macroblocking!
+        var vRc = MfCodecGuids.VARIANT.FromUInt32(2); // eAVEncCommonRateControlMode_PeakConstrainedVBR
+        if (codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonRateControlMode, ref vRc) < 0)
+        {
+            vRc = MfCodecGuids.VARIANT.FromUInt32(1); // UnconstrainedVBR fallback
+            if (codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonRateControlMode, ref vRc) < 0)
+            {
+                vRc = MfCodecGuids.VARIANT.FromUInt32(0); // CBR fallback
+                codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonRateControlMode, ref vRc);
+            }
+        }
+
+        var vMeanBr = MfCodecGuids.VARIANT.FromUInt32(bitrate);
+        codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonMeanBitRate, ref vMeanBr);
+
+        uint maxBr = (uint)Math.Min(160_000_000UL, (ulong)bitrate * 16UL / 10UL);
+        var vMaxBr = MfCodecGuids.VARIANT.FromUInt32(maxBr);
+        codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonMaxBitRate, ref vMaxBr);
+
+        uint vbvBytes = (uint)Math.Max(2_000_000UL, Math.Min(32_000_000UL, (ulong)bitrate / 16UL));
+        var vBuf = MfCodecGuids.VARIANT.FromUInt32(vbvBytes);
+        codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonBufferSize, ref vBuf);
+
+        var vQuality = MfCodecGuids.VARIANT.FromUInt32(92);
+        codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonQuality, ref vQuality);
+
+        // Balanced-high quality preset (avoids Intel QSV TU7 fast-blur mode while maintaining 60fps+)
+        var vQvs = MfCodecGuids.VARIANT.FromUInt32(isHardware ? 55U : 50U);
+        codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonQualityVsSpeed, ref vQvs);
+
+        // Long GOP (10 seconds) avoids periodic 2s IDR keyframe quality pulses during motion
+        var vGop = MfCodecGuids.VARIANT.FromUInt32((uint)Math.Max(180, fps * 10));
+        codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncMPVGOPSize, ref vGop);
     }
 
     private bool RunSelfTest(List<string> errs)
@@ -739,12 +1052,12 @@ public sealed class MfH264StreamEncoder : IDisposable
                 if (nal is { Length: > 8 })
                     return true;
             }
-            errs.Add($"{(IsHardware ? "HW" : "SW")}.SelfTestNoOutput(async={_isAsync},prov={_mftProvidesOutput})");
+            errs.Add($"{(IsHardware ? "HW" : "SW")}({EncoderName}).SelfTestNoOutput(async={_isAsync},prov={_mftProvidesOutput})");
             return false;
         }
         catch (Exception ex)
         {
-            errs.Add($"{(IsHardware ? "HW" : "SW")}.SelfTestEx={ex}");
+            errs.Add($"{(IsHardware ? "HW" : "SW")}({EncoderName}).SelfTestEx={ex.Message}");
             return false;
         }
     }
@@ -752,11 +1065,17 @@ public sealed class MfH264StreamEncoder : IDisposable
     public void UpdateBitrate(uint bitrateBps)
     {
         if (_disposed || _codecApi is null) return;
-        uint clamped = Math.Max(1_500_000U, Math.Min(25_000_000U, bitrateBps));
-        if (Math.Abs((long)clamped - CurrentBitrate) < 250_000) return;
-        var v = MfCodecGuids.VARIANT.FromUInt32(clamped);
-        if (_codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonMeanBitRate, ref v) >= 0)
+        uint clamped = Math.Max(MinBitrateBps, Math.Min(MaxBitrateBps, bitrateBps));
+        if (Math.Abs((long)clamped - CurrentBitrate) < 500_000) return;
+
+        var vMean = MfCodecGuids.VARIANT.FromUInt32(clamped);
+        if (_codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonMeanBitRate, ref vMean) >= 0)
+        {
             CurrentBitrate = clamped;
+            uint maxBr = (uint)Math.Min(160_000_000UL, (ulong)clamped * 16UL / 10UL);
+            var vMax = MfCodecGuids.VARIANT.FromUInt32(maxBr);
+            _codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonMaxBitRate, ref vMax);
+        }
     }
 
     public byte[]? EncodeBgraFrame(byte[] bgra, int bgraStride, bool forceKeyFrame, out bool isKeyFrame)
@@ -782,7 +1101,7 @@ public sealed class MfH264StreamEncoder : IDisposable
     {
         isKeyFrame = false;
         if (!FeedInputSample()) return null;
-        return PullOutputSample(out isKeyFrame);
+        return PullOutputSample(out isKeyFrame, out _);
     }
 
     private byte[]? EncodeAsyncSample(out bool isKeyFrame)
@@ -798,13 +1117,20 @@ public sealed class MfH264StreamEncoder : IDisposable
             inputSent = true;
         }
 
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        while (sw.ElapsedMilliseconds < 120)
+        // First two frames on a hardware GPU MFT include shader/surface warm-up
+        int timeoutMs = _encodedFrameCount < 2 ? 450 : 120;
+        var sw = Stopwatch.StartNew();
+        var spin = new SpinWait();
+
+        while (sw.ElapsedMilliseconds < timeoutMs)
         {
             int hrEv = _eventGen.GetEvent(MfCodecGuids.MF_EVENT_FLAG_NO_WAIT, out var ev);
             if (hrEv == MfCodecGuids.MF_E_NO_EVENTS_AVAILABLE)
             {
-                Thread.Sleep(1);
+                if (sw.ElapsedMilliseconds < 2)
+                    spin.SpinOnce();
+                else
+                    Thread.Sleep(1);
                 continue;
             }
             if (hrEv < 0 || ev is null)
@@ -813,6 +1139,7 @@ public sealed class MfH264StreamEncoder : IDisposable
             try
             {
                 if (ev.GetType(out uint evType) < 0) continue;
+
                 if (evType == MfCodecGuids.METransformNeedInput)
                 {
                     if (!inputSent)
@@ -822,15 +1149,25 @@ public sealed class MfH264StreamEncoder : IDisposable
                     }
                     else
                     {
-                        // Hardware MFT wants another frame before emitting output; save the token so next call feeds immediately!
+                        // Hardware MFT wants another frame in flight before emitting output; save token so next call feeds immediately
                         _pendingNeedInputCount++;
                         return null;
                     }
                 }
                 else if (evType == MfCodecGuids.METransformHaveOutput)
                 {
-                    byte[]? data = PullOutputSample(out isKeyFrame);
-                    if (data is { Length: > 0 }) return data;
+                    byte[]? data = PullOutputSample(out isKeyFrame, out bool streamChanged);
+                    if (data is { Length: > 0 })
+                    {
+                        _encodedFrameCount++;
+                        return data;
+                    }
+                    if (streamChanged)
+                        continue; // Wait for follow-up METransformHaveOutput emitted immediately after type renegotiation
+                }
+                else if (evType == MfCodecGuids.METransformDrainComplete)
+                {
+                    break;
                 }
             }
             finally
@@ -839,6 +1176,25 @@ public sealed class MfH264StreamEncoder : IDisposable
             }
         }
         return null;
+    }
+
+    private (long SampleTime100Ns, long Duration100Ns) NextMonotonicTimestamp()
+    {
+        long nowTicks = _clock.ElapsedTicks;
+        if (_lastSampleTime100Ns < 0)
+        {
+            _lastWallTicks = nowTicks;
+            _lastSampleTime100Ns = 0;
+            return (0, _nominalFrameDuration100Ns);
+        }
+
+        long delta100Ns = (long)((nowTicks - _lastWallTicks) * (10_000_000.0 / Stopwatch.Frequency));
+        _lastWallTicks = nowTicks;
+
+        // Clamp delta to [4ms .. 100ms] so idle pauses never skew VBV bitrate control
+        long clamped = Math.Max(40_000L, Math.Min(1_000_000L, delta100Ns));
+        _lastSampleTime100Ns += clamped;
+        return (_lastSampleTime100Ns, Math.Max(_nominalFrameDuration100Ns, clamped));
     }
 
     private bool FeedInputSample()
@@ -855,9 +1211,9 @@ public sealed class MfH264StreamEncoder : IDisposable
 
             if (MfCodecGuids.MFCreateSample(out sample) < 0 || sample is null) return false;
             sample.AddBuffer(buf);
-            sample.SetSampleTime(_sampleTime100Ns);
-            sample.SetSampleDuration(_frameDuration100Ns);
-            _sampleTime100Ns += _frameDuration100Ns;
+            var (ts, dur) = NextMonotonicTimestamp();
+            sample.SetSampleTime(ts);
+            sample.SetSampleDuration(dur);
 
             int hr = _mft.ProcessInput(0, sample, 0);
             return hr >= 0;
@@ -869,9 +1225,24 @@ public sealed class MfH264StreamEncoder : IDisposable
         }
     }
 
-    private byte[]? PullOutputSample(out bool isKeyFrame)
+    private void RenegotiateEncoderOutputType()
+    {
+        if (_mft.GetOutputAvailableType(0, 0, out var newType) >= 0 && newType is not null)
+        {
+            try { _mft.SetOutputType(0, newType, 0); }
+            finally { MfCodecGuids.ReleaseCom(newType); }
+        }
+        if (_mft.GetOutputStreamInfo(0, out var info) >= 0)
+        {
+            _mftProvidesOutput = (info.dwFlags & (MfCodecGuids.MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MfCodecGuids.MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
+            _outputBufSize = Math.Max(info.cbSize, (uint)(Width * Height));
+        }
+    }
+
+    private byte[]? PullOutputSample(out bool isKeyFrame, out bool streamChanged)
     {
         isKeyFrame = false;
+        streamChanged = false;
         MfCodecGuids.IMFSample? allocSample = null;
         MfCodecGuids.IMFMediaBuffer? allocBuf = null;
         IntPtr allocSamplePtr = IntPtr.Zero;
@@ -892,6 +1263,13 @@ public sealed class MfH264StreamEncoder : IDisposable
             int hr = _mft.ProcessOutput(0, 1, ref outBuf, out _);
             if (outBuf.pEvents != IntPtr.Zero)
                 MfCodecGuids.ReleasePtr(ref outBuf.pEvents);
+
+            if (hr == MfCodecGuids.MF_E_TRANSFORM_STREAM_CHANGE)
+            {
+                RenegotiateEncoderOutputType();
+                streamChanged = true;
+                return null;
+            }
 
             if (hr == MfCodecGuids.MF_E_TRANSFORM_NEED_MORE_INPUT || hr < 0)
                 return null;
@@ -958,6 +1336,12 @@ public sealed class MfH264StreamEncoder : IDisposable
         return false;
     }
 
+    private void DisposeWithoutMfShutdown()
+    {
+        _mfStarted = false;
+        Dispose();
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -969,6 +1353,7 @@ public sealed class MfH264StreamEncoder : IDisposable
             try { _activate.ShutdownObject(); } catch { }
             MfCodecGuids.ReleaseCom(_activate);
         }
+        _d3dManager?.Dispose();
         if (_mfStarted)
         {
             _mfStarted = false;
@@ -979,7 +1364,7 @@ public sealed class MfH264StreamEncoder : IDisposable
 
 /// <summary>
 /// Zero-dependency Windows native Media Foundation low-latency H.264 stream decoder (CMSH264DecoderMFT).
-/// Supports dynamic resolution changes (MF_E_TRANSFORM_STREAM_CHANGE) and macroblock-padded NV12 surfaces (e.g. 1080 -> 1088).
+/// Multi-threaded SIMD decode + parallel NV12->BGRA conversion + dynamic resolution changes (MF_E_TRANSFORM_STREAM_CHANGE).
 /// </summary>
 public sealed unsafe class MfH264StreamDecoder : IDisposable
 {
@@ -1052,18 +1437,12 @@ public sealed unsafe class MfH264StreamDecoder : IDisposable
             if (_mft.GetAttributes(out attrs) >= 0 && attrs is not null)
                 attrs.SetUINT32(MfCodecGuids.MF_LOW_LATENCY, 1);
 
-            if (_mft is MfCodecGuids.ICodecAPI codecApi)
-            {
-                var vTrue = MfCodecGuids.VARIANT.FromBool(true);
-                codecApi.SetValue(MfCodecGuids.CODECAPI_AVLowLatencyMode, ref vTrue);
-            }
-
             if (MfCodecGuids.MFCreateMediaType(out inType) < 0 || inType is null) { LastCreateError = "MFCreateMediaType"; return false; }
             inType.SetGUID(MfCodecGuids.MF_MT_MAJOR_TYPE, MfCodecGuids.MFMediaType_Video);
             inType.SetGUID(MfCodecGuids.MF_MT_SUBTYPE, MfCodecGuids.MFVideoFormat_H264);
             inType.SetUINT32(MfCodecGuids.MF_MT_INTERLACE_MODE, 2);
             inType.SetUINT64(MfCodecGuids.MF_MT_FRAME_SIZE, MfCodecGuids.PackU64((uint)width, (uint)height));
-            inType.SetUINT64(MfCodecGuids.MF_MT_FRAME_RATE, MfCodecGuids.PackU64(30, 1));
+            inType.SetUINT64(MfCodecGuids.MF_MT_FRAME_RATE, MfCodecGuids.PackU64(60, 1));
             inType.SetUINT64(MfCodecGuids.MF_MT_PIXEL_ASPECT_RATIO, MfCodecGuids.PackU64(1, 1));
 
             int hrIn = _mft.SetInputType(0, inType, 0);
@@ -1075,6 +1454,15 @@ public sealed unsafe class MfH264StreamDecoder : IDisposable
 
             if (!NegotiateNv12OutputType())
                 return false;
+
+            if (_mft is MfCodecGuids.ICodecAPI codecApi)
+            {
+                var vTrue = MfCodecGuids.VARIANT.FromBool(true);
+                codecApi.SetValue(MfCodecGuids.CODECAPI_AVLowLatencyMode, ref vTrue);
+                uint threads = (uint)Math.Max(2, Math.Min(8, Environment.ProcessorCount));
+                var vThreads = MfCodecGuids.VARIANT.FromUInt32(threads);
+                codecApi.SetValue(MfCodecGuids.CODECAPI_AVDecNumWorkerThreads, ref vThreads);
+            }
 
             _mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, IntPtr.Zero);
             _mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_NOTIFY_START_OF_STREAM, IntPtr.Zero);
@@ -1167,7 +1555,6 @@ public sealed unsafe class MfH264StreamDecoder : IDisposable
             int hrIn = _mft.ProcessInput(0, inSample, 0);
             if (hrIn == MfCodecGuids.MF_E_NOTACCEPTING)
             {
-                // Drain pending output then retry input once
                 TryPullDecodedFrame(visibleWidth, visibleHeight, dstBgra, dstBgraStride);
                 hrIn = _mft.ProcessInput(0, inSample, 0);
             }
@@ -1179,13 +1566,11 @@ public sealed unsafe class MfH264StreamDecoder : IDisposable
             MfCodecGuids.ReleaseCom(inBuf);
         }
 
-        // Pull output (handling stream format change seamlessly)
         for (int attempt = 0; attempt < 4; attempt++)
         {
             int state = TryPullDecodedFrame(visibleWidth, visibleHeight, dstBgra, dstBgraStride);
             if (state == 1) return true;
             if (state == 0) return false;
-            // state == 2 means stream change was negotiated -> retry ProcessOutput immediately
         }
         return false;
     }

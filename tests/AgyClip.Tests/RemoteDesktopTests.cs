@@ -79,6 +79,15 @@ public sealed class RemoteDesktopTests : IDisposable
         var ack = new RemoteVideoAckMessage(42, 7);
         Assert.Equal(ack, RemoteWireProtocol.DecodeVideoAck(RemoteWireProtocol.EncodeVideoAck(ack), 6));
 
+        var qc = new RemoteQualityConfigMessage(RemoteQualityPreset.SmartHybrid, 60, 80);
+        byte[] qcBytes = RemoteWireProtocol.EncodeQualityConfig(qc);
+        Assert.Equal(qc, RemoteWireProtocol.DecodeQualityConfig(qcBytes, qcBytes.Length));
+        // Backward compatibility: legacy 2-byte QualityConfig payload decodes with TargetBitrateMbps = 0 (Auto)
+        var legacyQc = RemoteWireProtocol.DecodeQualityConfig(new byte[] { (byte)RemoteQualityPreset.Performance, 60 }, 2);
+        Assert.Equal(RemoteQualityPreset.Performance, legacyQc.Preset);
+        Assert.Equal((byte)60, legacyQc.TargetFps);
+        Assert.Equal((ushort)0, legacyQc.TargetBitrateMbps);
+
         var cm = new RemoteCursorMoveMessage(1024, 512, true, 0xCAFEBABE12345678UL);
         Assert.Equal(cm, RemoteWireProtocol.DecodeCursorMove(RemoteWireProtocol.EncodeCursorMove(cm), 13));
 
@@ -188,6 +197,77 @@ public sealed class RemoteDesktopTests : IDisposable
 
         Assert.True(gotEncoded, "Native Media Foundation H.264 MFT encoder must emit Annex-B frame.");
         Assert.True(gotDecoded, "Native Media Foundation H.264 MFT decoder must decode emitted Annex-B frame.");
+    }
+
+    [Fact]
+    public void MfH264StreamCodec_HighMotion1080p_MaintainsMoonlightGradePsnrAndParallelColorConversion()
+    {
+        const int w = 1920, h = 1080, stride = w * 4;
+        uint targetBitrate = MfH264StreamEncoder.RecommendBitrateForResolution(w, h, 60);
+        Assert.InRange(targetBitrate, 30_000_000U, 50_000_000U);
+        Assert.InRange(MfH264StreamEncoder.RecommendBitrateForResolution(2560, 1600, 60), 50_000_000U, 70_000_000U);
+
+        using var encoder = MfH264StreamEncoder.TryCreate(w, h, fps: 60, bitrateBps: targetBitrate, preferHardware: true);
+        Assert.True(encoder is not null, "Encoder failed: " + MfH264StreamEncoder.LastCreateError);
+
+        using var decoder = MfH264StreamDecoder.TryCreate(w, h);
+        Assert.True(decoder is not null, "Decoder failed: " + MfH264StreamDecoder.LastCreateError);
+
+        var src = new byte[stride * h];
+        var dst = new byte[stride * h];
+        double psnrSum = 0;
+        int decodedFrames = 0;
+
+        // Simulate 12 frames of smooth scrolling crisp UI/text cards (dynamic motion)
+        for (int f = 0; f < 12; f++)
+        {
+            int shift = f * 28;
+            for (int y = 0; y < h; y++)
+            {
+                int sy = y + shift;
+                int rowOff = y * stride;
+                bool cardBorder = (sy % 120) < 2;
+                bool textLine = (sy % 24) >= 6 && (sy % 24) <= 16;
+                for (int x = 0; x < w; x++)
+                {
+                    int o = rowOff + (x << 2);
+                    if (cardBorder)
+                    {
+                        src[o] = 90; src[o + 1] = 140; src[o + 2] = 240;
+                    }
+                    else if (textLine && (x % 14) < 3 && ((x / 14 + sy / 24) % 5 != 0))
+                    {
+                        src[o] = 235; src[o + 1] = 238; src[o + 2] = 242;
+                    }
+                    else
+                    {
+                        src[o] = (byte)(28 + ((sy / 8) & 15)); src[o + 1] = 30; src[o + 2] = 34;
+                    }
+                    src[o + 3] = 255;
+                }
+            }
+
+            byte[]? nal = encoder!.EncodeBgraFrame(src, stride, forceKeyFrame: f == 0, out _);
+            if (nal is { Length: > 8 } && decoder!.DecodeFrame(nal, w, h, dst, stride))
+            {
+                double mse = 0;
+                for (int i = 0; i < src.Length; i += 4)
+                {
+                    int db = src[i] - dst[i];
+                    int dg = src[i + 1] - dst[i + 1];
+                    int dr = src[i + 2] - dst[i + 2];
+                    mse += db * db + dg * dg + dr * dr;
+                }
+                mse /= (src.Length / 4.0) * 3.0;
+                double psnr = mse <= 1e-6 ? 99.0 : 10.0 * Math.Log10(255.0 * 255.0 / mse);
+                psnrSum += psnr;
+                decodedFrames++;
+            }
+        }
+
+        Assert.True(decodedFrames >= 8, $"Expected >= 8 decoded motion frames, got {decodedFrames}.");
+        double avgPsnr = psnrSum / decodedFrames;
+        Assert.True(avgPsnr >= 35.0, $"Expected Moonlight-grade motion PSNR >= 35 dB, got {avgPsnr:F2} dB (hw={encoder!.IsHardware}, name={encoder.EncoderName}).");
     }
 
     [Fact]

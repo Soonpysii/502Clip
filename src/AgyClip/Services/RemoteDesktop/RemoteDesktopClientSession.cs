@@ -184,11 +184,11 @@ public sealed class RemoteDesktopClientSession : IDisposable
         SendControlFireAndForget(RemoteFrameType.SwitchDisplay, new[] { (byte)Math.Max(0, monitorIndex) });
     }
 
-    public void SetQualityPreset(RemoteQualityPreset preset, byte targetFps = 60)
+    public void SetQualityPreset(RemoteQualityPreset preset, byte targetFps = 60, ushort targetBitrateMbps = 0)
     {
         if (_disposed) return;
         SendControlFireAndForget(RemoteFrameType.QualityConfig,
-            RemoteWireProtocol.EncodeQualityConfig(new RemoteQualityConfigMessage(preset, targetFps)));
+            RemoteWireProtocol.EncodeQualityConfig(new RemoteQualityConfigMessage(preset, targetFps, targetBitrateMbps)));
     }
 
     public void SendClipboard(RemoteClipboardPayload payload)

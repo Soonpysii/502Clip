@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="502Clip Remote Desktop"
         Icon="pack://application:,,,/Resources/502Clip.ico"
-        Width="1220"
-        Height="760"
+        Width="1280"
+        Height="800"
         MinWidth="640"
         MinHeight="420"
         Background="#0E1012"
@@ -59,8 +59,8 @@
 
                     <ComboBox x:Name="DisplayComboBox"
                               Height="26"
-                              MinWidth="136"
-                              MaxWidth="200"
+                              MinWidth="124"
+                              MaxWidth="185"
                               FontSize="11"
                               Padding="7,0,22,0"
                               Margin="0,0,6,0"
@@ -69,7 +69,7 @@
 
                     <ComboBox x:Name="QualityComboBox"
                               Height="26"
-                              Width="104"
+                              Width="96"
                               FontSize="11"
                               Padding="7,0,22,0"
                               Margin="0,0,6,0"
@@ -78,6 +78,23 @@
                         <ComboBoxItem Content="{DynamicResource Str_Remote_QualityShortSmart}" Tag="SmartHybrid" />
                         <ComboBoxItem Content="{DynamicResource Str_Remote_QualityShortPerf}" Tag="Performance" />
                         <ComboBoxItem Content="{DynamicResource Str_Remote_QualityShortRgb}" Tag="CrispRgb" />
+                    </ComboBox>
+
+                    <ComboBox x:Name="BitrateComboBox"
+                              Height="26"
+                              Width="82"
+                              FontSize="11"
+                              Padding="7,0,22,0"
+                              Margin="0,0,6,0"
+                              Focusable="False"
+                              ToolTip="{DynamicResource Str_Remote_BitrateTip}"
+                              SelectionChanged="BitrateComboBox_SelectionChanged">
+                        <ComboBoxItem Content="{DynamicResource Str_Remote_BitrateAuto}" Tag="0" />
+                        <ComboBoxItem Content="20 Mbps" Tag="20" />
+                        <ComboBoxItem Content="40 Mbps" Tag="40" />
+                        <ComboBoxItem Content="60 Mbps" Tag="60" />
+                        <ComboBoxItem Content="80 Mbps" Tag="80" />
+                        <ComboBoxItem Content="100 Mbps" Tag="100" />
                     </ComboBox>
 
                     <Button x:Name="ScaleModeBtn"
@@ -167,6 +184,7 @@
               Grid.Row="1"
               Background="#0E1012"
               ClipToBounds="True"
+              SizeChanged="CanvasViewport_SizeChanged"
               MouseMove="CanvasViewport_MouseMove">
 
             <!-- Fit-to-Window Mode (Viewbox keeps exact aspect ratio with zero letterbox coordinate drift) -->

@@ -8,7 +8,7 @@ public readonly record struct RemoteMouseMoveMessage(ushort NormX, ushort NormY,
 public readonly record struct RemoteMouseButtonMessage(ushort NormX, ushort NormY, RemoteMouseButtonKind Button, bool IsDown, byte MonitorIndex);
 public readonly record struct RemoteMouseWheelMessage(ushort NormX, ushort NormY, short DeltaY, short DeltaX, byte MonitorIndex);
 public readonly record struct RemoteKeyMessage(ushort VirtualKey, ushort ScanCode, RemoteKeyFlags Flags);
-public readonly record struct RemoteQualityConfigMessage(RemoteQualityPreset Preset, byte TargetFps);
+public readonly record struct RemoteQualityConfigMessage(RemoteQualityPreset Preset, byte TargetFps, ushort TargetBitrateMbps = 0);
 public readonly record struct RemoteVideoAckMessage(uint DecodedFrameSeq, ushort DecodeMs);
 public readonly record struct RemoteCursorMoveMessage(short X, short Y, bool Visible, ulong ShapeHash);
 
@@ -133,8 +133,14 @@ public static class RemoteWireProtocol
         return new RemoteKeyMessage(ReadU16(b, 0), ReadU16(b, 2), (RemoteKeyFlags)b[4]);
     }
 
-    public static byte[] EncodeQualityConfig(RemoteQualityConfigMessage m) =>
-        new[] { (byte)m.Preset, m.TargetFps };
+    public static byte[] EncodeQualityConfig(RemoteQualityConfigMessage m)
+    {
+        var b = new byte[4];
+        b[0] = (byte)m.Preset;
+        b[1] = m.TargetFps;
+        WriteU16(b, 2, m.TargetBitrateMbps);
+        return b;
+    }
 
     public static RemoteQualityConfigMessage DecodeQualityConfig(byte[] b, int len)
     {
@@ -142,7 +148,8 @@ public static class RemoteWireProtocol
         var preset = Enum.IsDefined(typeof(RemoteQualityPreset), (int)b[0])
             ? (RemoteQualityPreset)b[0]
             : RemoteQualityPreset.SmartHybrid;
-        return new RemoteQualityConfigMessage(preset, b[1]);
+        ushort bitrateMbps = len >= 4 ? ReadU16(b, 2) : (ushort)0;
+        return new RemoteQualityConfigMessage(preset, b[1], bitrateMbps);
     }
 
     public static byte[] EncodeVideoAck(RemoteVideoAckMessage m)

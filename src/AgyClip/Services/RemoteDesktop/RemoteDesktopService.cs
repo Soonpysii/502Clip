@@ -238,6 +238,7 @@ public sealed class RemoteDesktopService : IDisposable
                 ViewerPetHash = localId.PetHash,
                 RequestedPermission = requestedPermission,
                 PreferredQuality = _settingsStore.Current.RemoteDesktopQualityPreset,
+                PreferredBitrateMbps = _settingsStore.Current.RemoteDesktopBitrateMbps,
                 PublicKeyBase64 = ecdh.PublicKeyBase64,
                 ClientNonceBase64 = Convert.ToBase64String(clientNonce)
             };
@@ -433,6 +434,7 @@ public sealed class RemoteDesktopService : IDisposable
             remoteIp,
             grantedPerm,
             req.PreferredQuality,
+            req.PreferredBitrateMbps,
             socket,
             ctrlCrypto,
             mediaKeys,
@@ -548,9 +550,10 @@ public sealed class RemoteDesktopService : IDisposable
     private static void ConfigureMediaSocket(Socket socket)
     {
         try { socket.NoDelay = true; } catch { }
-        // Bounded 128 KB send buffer prevents TCP bufferbloat so latency never snowballs!
-        try { socket.SendBufferSize = 128 * 1024; } catch { }
-        try { socket.ReceiveBufferSize = 256 * 1024; } catch { }
+        // Generous LAN media buffers (1 MB send / 4 MB recv) keep 40-100 Mbps Moonlight-grade motion bursts
+        // from stalling on TCP window limits while closed-loop VideoAck pacing prevents queue buildup.
+        try { socket.SendBufferSize = 1024 * 1024; } catch { }
+        try { socket.ReceiveBufferSize = 4 * 1024 * 1024; } catch { }
         try { socket.SendTimeout = 10_000; } catch { }
         try { socket.ReceiveTimeout = 15_000; } catch { }
     }

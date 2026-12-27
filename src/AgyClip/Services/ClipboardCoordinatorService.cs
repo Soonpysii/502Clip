@@ -15,6 +15,8 @@ public sealed class ClipboardCoordinatorService
     private int _suspendAutoCaptureCount;
     private uint _lastSelfWriteSeq;
     private long _lastSelfWriteTick;
+    private uint _lastRemoteWriteSeq;
+    private long _lastRemoteWriteTick;
 
     private sealed class AutoCaptureSuspendScope(ClipboardCoordinatorService owner) : IDisposable
     {
@@ -36,6 +38,12 @@ public sealed class ClipboardCoordinatorService
     {
         _lastSelfWriteSeq = Win32Clipboard.GetClipboardSequenceNumber();
         _lastSelfWriteTick = Net48Compat.TickCount64;
+    }
+
+    public void MarkRemoteWriteSequence()
+    {
+        _lastRemoteWriteSeq = Win32Clipboard.GetClipboardSequenceNumber();
+        _lastRemoteWriteTick = Net48Compat.TickCount64;
     }
 
     public bool IsAutoCaptureEnabled
@@ -88,20 +96,16 @@ public sealed class ClipboardCoordinatorService
         if (Volatile.Read(ref _suspendAutoCaptureCount) > 0)
             return;
 
-        if (!_isWritingSelf)
-        {
-            uint chkSeq = Win32Clipboard.GetClipboardSequenceNumber();
-            long chkTick = Net48Compat.TickCount64;
-            if (!(chkSeq == _lastSelfWriteSeq && (chkTick - _lastSelfWriteTick) < 1200))
-                SystemClipboardChanged?.Invoke(this, EventArgs.Empty);
-        }
+        uint seq = Win32Clipboard.GetClipboardSequenceNumber();
+        long nowTick = Net48Compat.TickCount64;
+        bool isRemoteEcho = seq == _lastRemoteWriteSeq && (nowTick - _lastRemoteWriteTick) < 1500;
+        if (!isRemoteEcho)
+            SystemClipboardChanged?.Invoke(this, EventArgs.Empty);
 
         var settings = _settingsStore.Current;
         if (!settings.AutoCaptureClipboard || _isWritingSelf)
             return;
 
-        uint seq = Win32Clipboard.GetClipboardSequenceNumber();
-        long nowTick = Net48Compat.TickCount64;
         if (seq == _lastSelfWriteSeq && (nowTick - _lastSelfWriteTick) < 1200)
             return;
 
@@ -342,20 +346,22 @@ public sealed class ClipboardCoordinatorService
             return false;
 
         _isWritingSelf = true;
+        bool ok;
         try
         {
-            bool ok = Win32Clipboard.WriteFormatsToClipboard(_listenerHwnd, formats);
+            ok = Win32Clipboard.WriteFormatsToClipboard(_listenerHwnd, formats);
             if (ok)
             {
                 _lastSelfWriteSeq = Win32Clipboard.GetClipboardSequenceNumber();
                 _lastSelfWriteTick = Net48Compat.TickCount64;
             }
-            return ok;
         }
         finally
         {
             _isWritingSelf = false;
         }
+        if (ok) SystemClipboardChanged?.Invoke(this, EventArgs.Empty);
+        return ok;
     }
 
     public bool WritePlainTextToClipboard(string text)
@@ -374,20 +380,22 @@ public sealed class ClipboardCoordinatorService
         };
 
         _isWritingSelf = true;
+        bool ok;
         try
         {
-            bool ok = Win32Clipboard.WriteFormatsToClipboard(_listenerHwnd, formats);
+            ok = Win32Clipboard.WriteFormatsToClipboard(_listenerHwnd, formats);
             if (ok)
             {
                 _lastSelfWriteSeq = Win32Clipboard.GetClipboardSequenceNumber();
                 _lastSelfWriteTick = Net48Compat.TickCount64;
             }
-            return ok;
         }
         finally
         {
             _isWritingSelf = false;
         }
+        if (ok) SystemClipboardChanged?.Invoke(this, EventArgs.Empty);
+        return ok;
     }
 
     public ClipItem? SaveScreenshotToLibraryAndClipboard(
@@ -488,21 +496,23 @@ public sealed class ClipboardCoordinatorService
             return false;
 
         _isWritingSelf = true;
+        bool ok;
         try
         {
-            bool ok = Win32Clipboard.WriteFormatsToClipboard(_listenerHwnd, formats);
+            ok = Win32Clipboard.WriteFormatsToClipboard(_listenerHwnd, formats);
             if (ok)
             {
                 _lastSelfWriteSeq = Win32Clipboard.GetClipboardSequenceNumber();
                 _lastSelfWriteTick = Net48Compat.TickCount64;
                 _library.IncrementUseCount(itemId);
             }
-            return ok;
         }
         finally
         {
             _isWritingSelf = false;
         }
+        if (ok) SystemClipboardChanged?.Invoke(this, EventArgs.Empty);
+        return ok;
     }
 
     private AppProfile ResolveOriginApp()

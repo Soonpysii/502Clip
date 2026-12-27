@@ -263,6 +263,7 @@ public sealed class RemoteIncomingAuthEventArgs
 public sealed class RemoteSessionTelemetry
 {
     public double Fps { get; set; }
+    public bool IsIdle { get; set; }
     public int RttMs { get; set; }
     public double BitrateMbps { get; set; }
     public RemoteVideoCodecKind ActiveCodec { get; set; }
@@ -281,4 +282,45 @@ public sealed class RemoteHostSessionInfo
     public RemoteAccessPermission Permission { get; set; }
     public bool IsForegroundElevated { get; set; }
     public bool IsHostProcessElevated { get; set; }
+}
+
+public sealed class RemoteClipboardCommitToken
+{
+    private readonly Action _onComplete;
+    private int _completed;
+
+    public RemoteClipboardCommitToken(Action onComplete)
+    {
+        _onComplete = onComplete;
+    }
+
+    public void Complete()
+    {
+        if (Interlocked.Exchange(ref _completed, 1) == 0)
+            _onComplete();
+    }
+}
+
+public sealed class RemoteClipboardReceivedEventArgs : EventArgs
+{
+    public RemoteClipboardPayload Payload { get; }
+    public RemoteClipboardCommitToken CommitToken { get; }
+
+    public RemoteClipboardReceivedEventArgs(RemoteClipboardPayload payload, RemoteClipboardCommitToken commitToken)
+    {
+        Payload = payload;
+        CommitToken = commitToken;
+    }
+}
+
+public sealed class RemoteClipboardFilesCommitEventArgs : EventArgs
+{
+    public RemoteClipboardFilesReadyEventArgs Files { get; }
+    public RemoteClipboardCommitToken CommitToken { get; }
+
+    public RemoteClipboardFilesCommitEventArgs(RemoteClipboardFilesReadyEventArgs files, RemoteClipboardCommitToken commitToken)
+    {
+        Files = files;
+        CommitToken = commitToken;
+    }
 }

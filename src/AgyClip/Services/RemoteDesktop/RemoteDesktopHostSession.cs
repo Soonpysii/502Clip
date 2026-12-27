@@ -44,11 +44,81 @@ public sealed class RemoteDesktopHostSession : IDisposable
     private byte[]? _pendingCursorMoveBytes;
     private readonly SemaphoreSlim _ctrlSendSignal = new(0);
 
-    // Single-slot overlapping media mailbox so Capture+Encode overlaps Encrypt+TCP-Send
-    private readonly object _mediaSlotLock = new();
-    private (RemoteFrameType Type, byte[] Payload, uint Seq)? _pendingMediaFrame;
+    // 6-slot overlapping FIFO media queue so Capture+Encode overlaps Encrypt+TCP-Send without blocking at 60 FPS
+    private readonly ConcurrentQueue<(RemoteFrameType Type, byte[] Payload, uint Seq)> _mediaQueue = new();
+    private const int MaxMediaQueueDepth = 6;
     private readonly AutoResetEvent _mediaSlotAvailable = new(true);
+    private readonly AutoResetEvent _captureWakeEvent = new(false);
     private readonly SemaphoreSlim _mediaSendSignal = new(0);
+
+    // Dedicated ordered FIFO input queue so clipboard commits / file chunks NEVER block RunAsync
+    private enum HostInputKind : byte
+    {
+        MouseMove = 0,
+        MouseButton = 1,
+        MouseWheel = 2,
+        KeyEvent = 3,
+        ReleaseAllInputs = 4,
+        SpecialShortcut = 5
+    }
+
+    private readonly struct HostInputWorkItem
+    {
+        public readonly HostInputKind Kind;
+        public readonly RemoteDisplayInfo? Display;
+        public readonly ushort NormX;
+        public readonly ushort NormY;
+        public readonly RemoteMouseButtonKind MouseButton;
+        public readonly bool IsDown;
+        public readonly short DeltaY;
+        public readonly short DeltaX;
+        public readonly ushort Vk;
+        public readonly ushort Scan;
+        public readonly RemoteKeyFlags KeyFlags;
+        public readonly RemoteSpecialShortcut Shortcut;
+
+        public HostInputWorkItem(
+            HostInputKind kind,
+            RemoteDisplayInfo? display = null,
+            ushort normX = 0,
+            ushort normY = 0,
+            RemoteMouseButtonKind mouseButton = RemoteMouseButtonKind.Left,
+            bool isDown = false,
+            short deltaY = 0,
+            short deltaX = 0,
+            ushort vk = 0,
+            ushort scan = 0,
+            RemoteKeyFlags keyFlags = RemoteKeyFlags.None,
+            RemoteSpecialShortcut shortcut = RemoteSpecialShortcut.CtrlShiftEsc)
+        {
+            Kind = kind;
+            Display = display;
+            NormX = normX;
+            NormY = normY;
+            MouseButton = mouseButton;
+            IsDown = isDown;
+            DeltaY = deltaY;
+            DeltaX = deltaX;
+            Vk = vk;
+            Scan = scan;
+            KeyFlags = keyFlags;
+            Shortcut = shortcut;
+        }
+    }
+
+    private readonly ConcurrentQueue<HostInputWorkItem> _inputQueue = new();
+    private readonly SemaphoreSlim _inputSignal = new(0);
+    private Thread? _inputThread;
+    private bool _ctrlHeld;
+    private bool _shiftHeld;
+    private bool _altHeld;
+
+    // OpenUU-style pending clipboard commit barrier (prevents Ctrl+V racing ahead of async UI clipboard write)
+    private readonly object _clipCommitLock = new();
+    private int _pendingTextImageCommits;
+    private int _pendingFileCommits;
+    private long _lastClipCommittedTickMs;
+    private RemoteClipboardCommitToken? _activeFileBatchToken;
 
     private Socket? _mediaSocket;
     private RemoteCryptoChannel? _mediaChannel;
@@ -89,6 +159,9 @@ public sealed class RemoteDesktopHostSession : IDisposable
     public event EventHandler<RemoteHostSessionInfo>? SessionInfoUpdated;
     public event EventHandler<RemoteClipboardPayload>? ClipboardReceived;
     public event EventHandler<RemoteClipboardFilesReadyEventArgs>? ClipboardFilesReceived;
+    public event EventHandler<RemoteClipboardReceivedEventArgs>? ClipboardCommitReceived;
+    public event EventHandler<RemoteClipboardFilesCommitEventArgs>? ClipboardFilesCommitReceived;
+    public event EventHandler? RemoteCopyShortcutInjected;
     public event EventHandler<string>? Ended;
 
     public RemoteDesktopHostSession(
@@ -177,6 +250,15 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 return;
             }
 
+            _inputThread = new Thread(() => InputWorkerLoop(ct))
+            {
+                IsBackground = true,
+                Name = "502Clip-RemoteHostInput",
+                Priority = ThreadPriority.AboveNormal
+            };
+            _inputThread.SetApartmentState(ApartmentState.MTA);
+            _inputThread.Start();
+
             _controlSendTask = Task.Run(() => ControlSendLoopAsync(ct), ct);
             _mediaSendTask = Task.Run(() => MediaSendLoopAsync(_mediaChannel!, ct), ct);
             StartCaptureThread(ct);
@@ -233,12 +315,21 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 if (plan.TotalBytes >= 5 * 1024 * 1024)
                     onStatusHint?.Invoke($"Syncing:{plan.RootEntryNames.Count}");
 
+                Func<RemoteFrameType, byte[], CancellationToken, Task> sender =
+                    plan.TotalBytes <= RemoteClipboardFileTransfer.FastSyncFileBytesThreshold
+                        ? EnqueueHighControlAsync
+                        : EnqueueLowControlAsync;
+
                 await RemoteClipboardFileTransfer.SendBatchAsync(
-                    EnqueueLowControlAsync,
+                    sender,
                     plan,
                     linked.Token).ConfigureAwait(false);
             }
-            catch { }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("RemoteDesktopHostSession.SendClipboardFiles", ex);
+            }
         });
     }
 
@@ -254,6 +345,10 @@ public sealed class RemoteDesktopHostSession : IDisposable
         catch { }
 
         try { _cts.Cancel(); } catch { }
+        CompleteActiveFileBatchToken();
+        lock (_clipCommitLock) { Monitor.PulseAll(_clipCommitLock); }
+        try { _inputSignal.Release(); } catch { }
+        try { _captureWakeEvent.Set(); } catch { }
         try { _mediaSlotAvailable.Set(); } catch { }
         try { _ctrlSendSignal.Release(); } catch { }
         try { _mediaSendSignal.Release(); } catch { }
@@ -268,13 +363,19 @@ public sealed class RemoteDesktopHostSession : IDisposable
         if (Interlocked.Exchange(ref _finalizedFlag, 1) != 0) return;
 
         try { _cts.Cancel(); } catch { }
+        CompleteActiveFileBatchToken();
+        lock (_clipCommitLock) { Monitor.PulseAll(_clipCommitLock); }
+        try { _inputSignal.Release(); } catch { }
+        try { _captureWakeEvent.Set(); } catch { }
         try { _mediaSlotAvailable.Set(); } catch { }
         try { _ctrlSendSignal.Release(); } catch { }
         try { _mediaSendSignal.Release(); } catch { }
         try { _clipFileSendCts?.Cancel(); _clipFileSendCts?.Dispose(); _clipFileSendCts = null; } catch { }
-        try { _injector.ReleaseAllInputs(); } catch { }
 
-        // Wait for capture & sender threads BEFORE disposing channels or crypto primitives!
+        // Wait for input, capture & sender threads BEFORE releasing held inputs or disposing channels!
+        try { _inputThread?.Join(1500); } catch { }
+        _inputThread = null;
+        try { _injector.ReleaseAllInputs(); } catch { }
         try { _captureThread?.Join(1500); } catch { }
         _captureThread = null;
         WaitTaskSafe(_mediaSendTask, 1500);
@@ -303,6 +404,181 @@ public sealed class RemoteDesktopHostSession : IDisposable
         if (_cts.IsCancellationRequested) return;
         _highCtrlQueue.Enqueue((type, payload));
         try { _ctrlSendSignal.Release(); } catch { }
+    }
+
+    private Task EnqueueHighControlAsync(RemoteFrameType type, byte[] payload, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || _cts.IsCancellationRequested) return Task.CompletedTask;
+        EnqueueHighControl(type, payload);
+        return Task.CompletedTask;
+    }
+
+    public RemoteClipboardCommitToken BeginPendingClipboardCommit(bool isFileBatch = false)
+    {
+        lock (_clipCommitLock)
+        {
+            if (isFileBatch) _pendingFileCommits++;
+            else _pendingTextImageCommits++;
+        }
+
+        return new RemoteClipboardCommitToken(() =>
+        {
+            lock (_clipCommitLock)
+            {
+                if (isFileBatch) _pendingFileCommits = Math.Max(0, _pendingFileCommits - 1);
+                else _pendingTextImageCommits = Math.Max(0, _pendingTextImageCommits - 1);
+                _lastClipCommittedTickMs = Net48Compat.TickCount64;
+                Monitor.PulseAll(_clipCommitLock);
+            }
+        });
+    }
+
+    public bool AwaitPendingClipboardCommits(int textImageTimeoutMs = 500, int fileTimeoutMs = 3000, int postCommitSettleMs = 12)
+    {
+        bool timedOut = false;
+        var sw = Stopwatch.StartNew();
+        lock (_clipCommitLock)
+        {
+            while ((_pendingTextImageCommits > 0 || _pendingFileCommits > 0) &&
+                   !_cts.IsCancellationRequested && !_disposed)
+            {
+                int budgetMs = _pendingFileCommits > 0 ? fileTimeoutMs : textImageTimeoutMs;
+                int remaining = budgetMs - (int)sw.ElapsedMilliseconds;
+                if (remaining <= 0)
+                {
+                    timedOut = true;
+                    break;
+                }
+                Monitor.Wait(_clipCommitLock, remaining);
+            }
+        }
+
+        if (!_cts.IsCancellationRequested && !_disposed && postCommitSettleMs > 0)
+        {
+            long committedAt = Volatile.Read(ref _lastClipCommittedTickMs);
+            if (committedAt > 0)
+            {
+                long sinceCommit = Net48Compat.TickCount64 - committedAt;
+                if (sinceCommit >= 0 && sinceCommit < postCommitSettleMs)
+                    Thread.Sleep((int)(postCommitSettleMs - sinceCommit));
+            }
+        }
+
+        return !timedOut;
+    }
+
+    private void CompleteActiveFileBatchToken()
+    {
+        var prev = Interlocked.Exchange(ref _activeFileBatchToken, null);
+        prev?.Complete();
+    }
+
+    private void EnqueueInput(in HostInputWorkItem item)
+    {
+        if (_cts.IsCancellationRequested) return;
+        _inputQueue.Enqueue(item);
+        try { _inputSignal.Release(); } catch { }
+    }
+
+    private void InputWorkerLoop(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    _inputSignal.Wait(ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
+                while (!ct.IsCancellationRequested && _inputQueue.TryDequeue(out var item))
+                {
+                    try
+                    {
+                        ExecuteInputItem(in item);
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLogger.LogError("RemoteDesktopHostSession.InputWorkerLoop", ex);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private void ExecuteInputItem(in HostInputWorkItem item)
+    {
+        switch (item.Kind)
+        {
+            case HostInputKind.MouseMove:
+                if (item.Display is not null) _injector.InjectMouseMove(item.Display, item.NormX, item.NormY);
+                try { _captureWakeEvent.Set(); } catch { }
+                break;
+
+            case HostInputKind.MouseButton:
+                if (item.Display is not null) _injector.InjectMouseButton(item.Display, item.NormX, item.NormY, item.MouseButton, item.IsDown);
+                try { _captureWakeEvent.Set(); } catch { }
+                break;
+
+            case HostInputKind.MouseWheel:
+                if (item.Display is not null) _injector.InjectMouseWheel(item.Display, item.NormX, item.NormY, item.DeltaY, item.DeltaX);
+                try { _captureWakeEvent.Set(); } catch { }
+                break;
+
+            case HostInputKind.KeyEvent:
+            {
+                bool isUp = (item.KeyFlags & RemoteKeyFlags.KeyUp) != 0;
+                switch (item.Vk)
+                {
+                    case 0x11:
+                    case 0xA2:
+                    case 0xA3:
+                        _ctrlHeld = !isUp;
+                        break;
+                    case 0x10:
+                    case 0xA0:
+                    case 0xA1:
+                        _shiftHeld = !isUp;
+                        break;
+                    case 0x12:
+                    case 0xA4:
+                    case 0xA5:
+                        _altHeld = !isUp;
+                        break;
+                }
+
+                // Wait for any in-flight clipboard sync (text, image, or file batch) before injecting paste!
+                if (!isUp && ((_ctrlHeld && !_altHeld && item.Vk == 0x56) || (_shiftHeld && !_ctrlHeld && !_altHeld && item.Vk == 0x2D)))
+                    AwaitPendingClipboardCommits();
+
+                _injector.InjectKey(item.Vk, item.Scan, item.KeyFlags);
+                try { _captureWakeEvent.Set(); } catch { }
+
+                // Trigger fast clipboard probe on Host immediately after remote Ctrl+C / Ctrl+X
+                if (!isUp && _ctrlHeld && !_altHeld && (item.Vk == 0x43 || item.Vk == 0x58))
+                {
+                    try { RemoteCopyShortcutInjected?.Invoke(this, EventArgs.Empty); } catch { }
+                }
+                break;
+            }
+
+            case HostInputKind.ReleaseAllInputs:
+                _ctrlHeld = false;
+                _shiftHeld = false;
+                _altHeld = false;
+                _injector.ReleaseAllInputs();
+                break;
+
+            case HostInputKind.SpecialShortcut:
+                _injector.InjectSpecialShortcut(item.Shortcut);
+                try { _captureWakeEvent.Set(); } catch { }
+                break;
+        }
     }
 
     private void EnqueueCursorMove(byte[] payload)
@@ -387,22 +663,32 @@ public sealed class RemoteDesktopHostSession : IDisposable
 
     private void EnqueueMediaFrame(RemoteFrameType type, byte[] payload, uint seq, bool isKeyFrame, CancellationToken ct)
     {
-        int waitMs = isKeyFrame ? 250 : 60;
+        // Pre-encode gating prevents dropping P-frames; wait generously before falling back to IDR recovery
+        const int waitMs = 250;
         var sw = Stopwatch.StartNew();
         while (!ct.IsCancellationRequested)
         {
-            lock (_mediaSlotLock)
+            if (_mediaQueue.Count < MaxMediaQueueDepth)
             {
-                if (_pendingMediaFrame is null)
-                {
-                    _pendingMediaFrame = (type, payload, seq);
-                    try { _mediaSendSignal.Release(); } catch { }
-                    return;
-                }
+                _mediaQueue.Enqueue((type, payload, seq));
+                try { _mediaSendSignal.Release(); } catch { }
+                return;
             }
 
             if (sw.ElapsedMilliseconds >= waitMs)
+            {
+                if (isKeyFrame)
+                {
+                    _mediaQueue.Enqueue((type, payload, seq));
+                    try { _mediaSendSignal.Release(); } catch { }
+                }
+                else
+                {
+                    // Dropping an already-encoded P-frame breaks decoder reference chain — request fresh IDR
+                    _forceKeyFrameRequested = true;
+                }
                 return;
+            }
 
             _mediaSlotAvailable.WaitOne(5);
         }
@@ -415,19 +701,11 @@ public sealed class RemoteDesktopHostSession : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 await _mediaSendSignal.WaitAsync(ct).ConfigureAwait(false);
-                while (!ct.IsCancellationRequested)
+                while (!ct.IsCancellationRequested && _mediaQueue.TryDequeue(out var item))
                 {
-                    (RemoteFrameType Type, byte[] Payload, uint Seq)? item;
-                    lock (_mediaSlotLock)
-                    {
-                        item = _pendingMediaFrame;
-                        _pendingMediaFrame = null;
-                        _mediaSlotAvailable.Set();
-                    }
-                    if (item is null) break;
-
-                    Volatile.Write(ref _sentTimestampBySeq[item.Value.Seq & 63], _sessionClock.ElapsedMilliseconds);
-                    await media.SendAsync(item.Value.Type, item.Value.Payload, ct).ConfigureAwait(false);
+                    _mediaSlotAvailable.Set();
+                    Volatile.Write(ref _sentTimestampBySeq[item.Seq & 63], _sessionClock.ElapsedMilliseconds);
+                    await media.SendAsync(item.Type, item.Payload, ct).ConfigureAwait(false);
                 }
             }
         }
@@ -443,7 +721,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 {
                     var m = RemoteWireProtocol.DecodeMouseMove(frame.Payload, frame.Length);
                     var d = GetDisplaySafe(m.MonitorIndex);
-                    if (d is not null) _injector.InjectMouseMove(d, m.NormX, m.NormY);
+                    if (d is not null)
+                        EnqueueInput(new HostInputWorkItem(HostInputKind.MouseMove, display: d, normX: m.NormX, normY: m.NormY));
                 }
                 break;
 
@@ -452,7 +731,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 {
                     var m = RemoteWireProtocol.DecodeMouseButton(frame.Payload, frame.Length);
                     var d = GetDisplaySafe(m.MonitorIndex);
-                    if (d is not null) _injector.InjectMouseButton(d, m.NormX, m.NormY, m.Button, m.IsDown);
+                    if (d is not null)
+                        EnqueueInput(new HostInputWorkItem(HostInputKind.MouseButton, display: d, normX: m.NormX, normY: m.NormY, mouseButton: m.Button, isDown: m.IsDown));
                 }
                 break;
 
@@ -461,7 +741,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 {
                     var m = RemoteWireProtocol.DecodeMouseWheel(frame.Payload, frame.Length);
                     var d = GetDisplaySafe(m.MonitorIndex);
-                    if (d is not null) _injector.InjectMouseWheel(d, m.NormX, m.NormY, m.DeltaY, m.DeltaX);
+                    if (d is not null)
+                        EnqueueInput(new HostInputWorkItem(HostInputKind.MouseWheel, display: d, normX: m.NormX, normY: m.NormY, deltaY: m.DeltaY, deltaX: m.DeltaX));
                 }
                 break;
 
@@ -469,17 +750,17 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 if (Permission == RemoteAccessPermission.Control)
                 {
                     var k = RemoteWireProtocol.DecodeKeyEvent(frame.Payload, frame.Length);
-                    _injector.InjectKey(k.VirtualKey, k.ScanCode, k.Flags);
+                    EnqueueInput(new HostInputWorkItem(HostInputKind.KeyEvent, vk: k.VirtualKey, scan: k.ScanCode, keyFlags: k.Flags));
                 }
                 break;
 
             case RemoteFrameType.ReleaseAllInputs:
-                _injector.ReleaseAllInputs();
+                EnqueueInput(new HostInputWorkItem(HostInputKind.ReleaseAllInputs));
                 break;
 
             case RemoteFrameType.SpecialShortcut:
                 if (Permission == RemoteAccessPermission.Control && frame.Length >= 1)
-                    _injector.InjectSpecialShortcut((RemoteSpecialShortcut)frame.Payload[0]);
+                    EnqueueInput(new HostInputWorkItem(HostInputKind.SpecialShortcut, shortcut: (RemoteSpecialShortcut)frame.Payload[0]));
                 break;
 
             case RemoteFrameType.SwitchDisplay:
@@ -494,6 +775,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     }
                     _displaySwitchRequested = true;
                     _forceKeyFrameRequested = true;
+                    try { _captureWakeEvent.Set(); } catch { }
                     EnqueueTopology();
                 }
                 break;
@@ -514,6 +796,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
 
             case RemoteFrameType.RequestKeyFrame:
                 _forceKeyFrameRequested = true;
+                try { _captureWakeEvent.Set(); } catch { }
                 break;
 
             case RemoteFrameType.VideoAck:
@@ -540,13 +823,27 @@ public sealed class RemoteDesktopHostSession : IDisposable
             case RemoteFrameType.ClipboardSync:
                 var clip = RemoteWireProtocol.DeserializeJson<RemoteClipboardPayload>(frame.Payload, frame.Length);
                 if (clip is not null)
+                {
+                    var commitHandler = ClipboardCommitReceived;
+                    if (commitHandler is not null)
+                    {
+                        var token = BeginPendingClipboardCommit(isFileBatch: false);
+                        try { commitHandler.Invoke(this, new RemoteClipboardReceivedEventArgs(clip, token)); }
+                        catch { token.Complete(); }
+                    }
                     ClipboardReceived?.Invoke(this, clip);
+                }
                 break;
 
             case RemoteFrameType.ClipboardFileStart:
                 var startPayload = RemoteWireProtocol.DeserializeJson<RemoteClipboardFileBatchStartPayload>(frame.Payload, frame.Length);
                 if (startPayload is not null)
+                {
+                    CompleteActiveFileBatchToken();
                     _clipFileReceiver.HandleStart(startPayload);
+                    if (ClipboardFilesCommitReceived is not null && startPayload.RootEntryNames is { Count: > 0 })
+                        _activeFileBatchToken = BeginPendingClipboardCommit(isFileBatch: true);
+                }
                 break;
 
             case RemoteFrameType.ClipboardFileChunk:
@@ -558,9 +855,27 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 var completePayload = RemoteWireProtocol.DeserializeJson<RemoteClipboardFileBatchCompletePayload>(frame.Payload, frame.Length);
                 if (completePayload is not null)
                 {
+                    var fileToken = Interlocked.Exchange(ref _activeFileBatchToken, null);
                     var ready = _clipFileReceiver.HandleComplete(completePayload);
                     if (ready is not null)
+                    {
+                        var commitHandler = ClipboardFilesCommitReceived;
+                        if (commitHandler is not null)
+                        {
+                            var token = fileToken ?? BeginPendingClipboardCommit(isFileBatch: true);
+                            try { commitHandler.Invoke(this, new RemoteClipboardFilesCommitEventArgs(ready, token)); }
+                            catch { token.Complete(); }
+                        }
+                        else
+                        {
+                            fileToken?.Complete();
+                        }
                         ClipboardFilesReceived?.Invoke(this, ready);
+                    }
+                    else
+                    {
+                        fileToken?.Complete();
+                    }
                 }
                 break;
 
@@ -624,8 +939,43 @@ public sealed class RemoteDesktopHostSession : IDisposable
         _captureThread.Start();
     }
 
+    public static (bool ShouldEncode, bool IsWarmup, bool IsRefine, bool IsMotion) ShouldEncodeCurrentTick(
+        bool hasFrameSource,
+        bool hasUnencodedFrame,
+        bool forceIdr,
+        int warmupBurstRemaining,
+        int idleRefineRemaining,
+        long nowMs,
+        long lastMotionMs,
+        long lastEncodeMs,
+        int minFrameIntervalMs,
+        int inFlight,
+        int mediaQueueCount)
+    {
+        if (!hasFrameSource)
+            return (false, false, false, false);
+
+        const int idleRefineStartMs = 120;
+        const int idleRefineIntervalMs = 35;
+
+        bool elapsedEnough = lastEncodeMs <= 0 || (nowMs - lastEncodeMs) >= minFrameIntervalMs;
+        bool isWarmup = warmupBurstRemaining > 0 && (lastEncodeMs <= 0 || (nowMs - lastEncodeMs) >= 20);
+        bool isMotion = hasUnencodedFrame && elapsedEnough;
+        bool isRefine = !hasUnencodedFrame && !forceIdr && !isWarmup &&
+                        idleRefineRemaining > 0 &&
+                        (nowMs - lastMotionMs) >= idleRefineStartMs &&
+                        (lastEncodeMs <= 0 || (nowMs - lastEncodeMs) >= idleRefineIntervalMs) &&
+                        inFlight <= 2 && mediaQueueCount <= 1;
+
+        bool shouldEncode = forceIdr || isWarmup || isMotion || isRefine;
+        return (shouldEncode, isWarmup, isRefine, isMotion);
+    }
+
     private void CaptureAndStreamLoop(CancellationToken ct)
     {
+        const int MaxIdleRefinePasses = 6;
+        const int IdleRefineDoneBytes = 1024;
+
         IRemoteScreenCapturer? capturer = null;
         MfH264StreamEncoder? h264Encoder = null;
         byte[]? bgraBuffer = null;
@@ -635,14 +985,21 @@ public sealed class RemoteDesktopHostSession : IDisposable
         int dxgiFailStreak = 0;
         bool forceGdiFallback = false;
         bool h264Unavailable = false;
-        uint targetBitrate = 45_000_000U;
-        uint currentBitrate = 45_000_000U;
+        uint targetBitrate = 30_000_000U;
+        uint currentBitrate = 30_000_000U;
+        long congestionStartMs = 0;
         long lastCongestionMs = 0;
         long lastBitrateDropMs = 0;
-        long lastFrameSendMs = 0;
+        long lastMotionMs = 0;
+        long lastEncodeMs = 0;
         bool hasSentFullInitialTileFrame = false;
         bool hasValidCpuBgraFrame = false;
         bool hasSentFirstH264Frame = false;
+        bool hasUnencodedFrame = false;
+        bool latestFrameIsOnGpu = false;
+        int warmupBurstRemaining = 8;
+        int idleRefineRemaining = 0;
+        int consecutiveMissedIdr = 0;
 
         timeBeginPeriod(1);
         try
@@ -650,7 +1007,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 var display = GetDisplaySafe(_selectedDisplayIndex);
-                if (display is null) { Thread.Sleep(50); continue; }
+                if (display is null) { _captureWakeEvent.WaitOne(50); continue; }
 
                 bool needRebuildCapturer = capturer is null || _displaySwitchRequested ||
                                            capturer.Width != display.Width || capturer.Height != display.Height;
@@ -667,6 +1024,12 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     hasSentFullInitialTileFrame = false;
                     hasValidCpuBgraFrame = false;
                     hasSentFirstH264Frame = false;
+                    hasUnencodedFrame = false;
+                    latestFrameIsOnGpu = false;
+                    warmupBurstRemaining = 8;
+                    idleRefineRemaining = 0;
+                    lastEncodeMs = 0;
+                    consecutiveMissedIdr = 0;
                     _forceKeyFrameRequested = true;
                 }
 
@@ -674,15 +1037,6 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 bool wantH264 = preset != RemoteQualityPreset.CrispRgb && !h264Unavailable;
                 int evenW = Math.Max(64, capturer!.Width & ~1);
                 int evenH = Math.Max(64, capturer.Height & ~1);
-
-                uint desiredBitrate = ResolveTargetBitrate(evenW, evenH, _targetFps);
-                if (desiredBitrate != targetBitrate || _bitrateChangeRequested)
-                {
-                    _bitrateChangeRequested = false;
-                    targetBitrate = desiredBitrate;
-                    currentBitrate = targetBitrate;
-                    h264Encoder?.UpdateBitrate(currentBitrate);
-                }
 
                 if (_presetChangeRequested)
                 {
@@ -701,8 +1055,14 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     h264Encoder = MfH264StreamEncoder.TryCreate(evenW, evenH, _targetFps, currentBitrate, preferHardware: true, sharedDev, sharedCtx);
                     if (h264Encoder is null)
                         h264Unavailable = true;
-                    _forceKeyFrameRequested = true;
                     hasSentFirstH264Frame = false;
+                    hasUnencodedFrame = false;
+                    latestFrameIsOnGpu = false;
+                    warmupBurstRemaining = 8;
+                    idleRefineRemaining = 0;
+                    lastEncodeMs = 0;
+                    consecutiveMissedIdr = 0;
+                    _forceKeyFrameRequested = true;
                 }
                 else if (!wantH264 && h264Encoder is not null)
                 {
@@ -710,46 +1070,36 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     h264Encoder = null;
                 }
 
-                int frameIntervalMs = Math.Max(14, 1000 / Math.Max(15, _targetFps));
-                long nowMs = sw.ElapsedMilliseconds;
-                int waitMs = capturer.IsHardwareAccelerated
-                    ? Math.Max(2, Math.Min(10, frameIntervalMs))
-                    : 0;
-
-                if (!capturer.IsHardwareAccelerated)
+                if (h264Encoder is not null)
                 {
-                    long sinceLast = nowMs - lastFrameSendMs;
-                    if (sinceLast < frameIntervalMs)
+                    uint desiredBitrate = ResolveTargetBitrate(evenW, evenH, _targetFps);
+                    if (desiredBitrate != targetBitrate || _bitrateChangeRequested)
                     {
-                        Thread.Sleep((int)Math.Min(8, frameIntervalMs - sinceLast));
-                        continue;
+                        _bitrateChangeRequested = false;
+                        targetBitrate = desiredBitrate;
+                        currentBitrate = targetBitrate;
+                        h264Encoder.UpdateBitrate(currentBitrate);
                     }
                 }
 
-                byte[]? gpuEncodedAnnexB = null;
-                bool gpuEncodedIsKey = false;
-                bool usedGpuZeroCopy = false;
+                int minFrameIntervalMs = Math.Max(14, (int)Math.Round(1000.0 / Math.Max(15, _targetFps)) - 1);
+                long nowMs = sw.ElapsedMilliseconds;
+                int waitMs = capturer.IsHardwareAccelerated
+                    ? ((hasUnencodedFrame || warmupBurstRemaining > 0) ? 4 : 8)
+                    : 0;
+
+                int stagedSlot = -1;
                 RemoteCapturedCursor? cursorUpdate;
                 CaptureFrameStatus status;
 
                 if (capturer is DxgiDesktopDuplicator dxgi && h264Encoder is { SupportsGpuBgraInput: true })
                 {
-                    bool wantIdr = _forceKeyFrameRequested;
-                    status = dxgi.TryCaptureFrame(waitMs, bgraBuffer!, dirtyRects, out cursorUpdate, (gpuTex, _) =>
+                    // Zero-contention 1-thread Release-Before-Encode:
+                    // Stage BGRA / HDR FP16 / 10-bit -> NV12 ring (~0.5 ms), ReleaseFrame() immediately, then encode on same thread!
+                    status = dxgi.TryCaptureFrame(waitMs, bgraBuffer!, dirtyRects, out cursorUpdate, (gpuTex, fmt) =>
                     {
-                        int maxAttempts = (!hasSentFirstH264Frame || wantIdr) ? 6 : 1;
-                        for (int attempt = 0; attempt < maxAttempts; attempt++)
-                        {
-                            byte[]? nal = h264Encoder.EncodeGpuBgraTexture(gpuTex, forceKeyFrame: wantIdr && attempt == 0, out bool isKey);
-                            if (nal is { Length: > 0 })
-                            {
-                                gpuEncodedAnnexB = nal;
-                                gpuEncodedIsKey = isKey || wantIdr;
-                                break;
-                            }
-                        }
-                        usedGpuZeroCopy = true;
-                        return true; // Skip CPU staging CopyResource & Map!
+                        stagedSlot = h264Encoder.StageGpuTextureFrame(gpuTex, fmt, dxgi.SdrWhiteScale, dxgi.IsHdrToneMappingActive);
+                        return stagedSlot >= 0;
                     });
                 }
                 else
@@ -778,126 +1128,171 @@ public sealed class RemoteDesktopHostSession : IDisposable
                         if (_selectedDisplayIndex >= _displays.Count) _selectedDisplayIndex = 0;
                     }
                     EnqueueTopology();
-                    Thread.Sleep(100);
+                    _captureWakeEvent.WaitOne(100);
                     continue;
                 }
 
                 dxgiFailStreak = 0;
 
-                if (status == CaptureFrameStatus.Updated && !usedGpuZeroCopy)
-                    hasValidCpuBgraFrame = true;
+                if (status == CaptureFrameStatus.Updated)
+                {
+                    hasUnencodedFrame = true;
+                    lastMotionMs = nowMs;
+                    idleRefineRemaining = MaxIdleRefinePasses;
+                    if (stagedSlot >= 0)
+                    {
+                        latestFrameIsOnGpu = true;
+                    }
+                    else
+                    {
+                        hasValidCpuBgraFrame = true;
+                        latestFrameIsOnGpu = false;
+                    }
+                }
 
-                // Idle desktop on initial connect: bootstrap Frame 0 via one-shot GDI BitBlt so viewer never sees black!
+                // Idle desktop on initial connect: bootstrap Frame 0 via one-shot GDI BitBlt so viewer never sees blank!
                 if (status == CaptureFrameStatus.NoChange &&
                     !hasSentFirstH264Frame &&
+                    !hasUnencodedFrame &&
                     !hasValidCpuBgraFrame &&
-                    capturer is DxgiDesktopDuplicator dxgiBoot &&
-                    !dxgiBoot.HasValidLastGpuFrame)
+                    h264Encoder is not { HasStagedNv12Frame: true } &&
+                    capturer is DxgiDesktopDuplicator dxgiBoot)
                 {
                     if (dxgiBoot.TryBootstrapInitialFrameGdi(bgraBuffer!))
                     {
                         hasValidCpuBgraFrame = true;
+                        latestFrameIsOnGpu = false;
+                        hasUnencodedFrame = true;
+                        lastMotionMs = nowMs;
+                        idleRefineRemaining = MaxIdleRefinePasses;
                         dirtyRects.Clear();
                         dirtyRects.Add(new Rectangle(0, 0, capturer.Width, capturer.Height));
-                        status = CaptureFrameStatus.Updated;
                     }
                 }
-
-                int sentSeq = Volatile.Read(ref _sentVideoSeq);
-                int ackedSeq = Volatile.Read(ref _lastAckedVideoSeq);
-                int inFlight = sentSeq - ackedSeq;
-                int e2eMs = Volatile.Read(ref _lastE2eMs);
-
-                bool hasLastGpuFrame = capturer is DxgiDesktopDuplicator dLast && dLast.HasValidLastGpuFrame;
-                bool forceStaticKeyFrame = status == CaptureFrameStatus.NoChange &&
-                                           _forceKeyFrameRequested &&
-                                           h264Encoder is not null &&
-                                           (hasLastGpuFrame || hasValidCpuBgraFrame);
-
-                if (status == CaptureFrameStatus.NoChange && !forceStaticKeyFrame)
-                    continue;
-
-                // Adaptive LAN bitrate pacing (never collapse below 10 Mbps / 35% target; never force IDR on congestion)
-                if (!forceStaticKeyFrame)
-                {
-                    if (inFlight >= MaxInFlightFrames || (inFlight >= 4 && e2eMs > 85))
-                    {
-                        lastCongestionMs = nowMs;
-                        if ((nowMs - lastBitrateDropMs) >= 400)
-                        {
-                            lastBitrateDropMs = nowMs;
-                            uint floorBps = Math.Max(10_000_000U, (uint)((ulong)targetBitrate * 35UL / 100UL));
-                            uint nextBps = Math.Max(floorBps, (uint)((ulong)currentBitrate * 85UL / 100UL));
-                            if (nextBps < currentBitrate)
-                            {
-                                currentBitrate = nextBps;
-                                h264Encoder?.UpdateBitrate(currentBitrate);
-                            }
-                        }
-                        if (inFlight >= MaxInFlightFrames && !usedGpuZeroCopy)
-                        {
-                            Thread.Sleep(2);
-                            continue;
-                        }
-                    }
-                    else if (inFlight <= 2 && e2eMs < 45 && (nowMs - lastCongestionMs) > 800 && currentBitrate < targetBitrate)
-                    {
-                        uint step = Math.Max(5_000_000U, targetBitrate / 5U);
-                        currentBitrate = Math.Min(targetBitrate, currentBitrate + step);
-                        h264Encoder?.UpdateBitrate(currentBitrate);
-                        lastCongestionMs = nowMs;
-                    }
-                }
-
-                lastFrameSendMs = nowMs;
 
                 if (h264Encoder is not null)
                 {
-                    byte[]? annexB = gpuEncodedAnnexB;
-                    bool isKey = gpuEncodedIsKey;
+                    int sentSeq = Volatile.Read(ref _sentVideoSeq);
+                    int ackedSeq = Volatile.Read(ref _lastAckedVideoSeq);
+                    int inFlight = sentSeq - ackedSeq;
+                    int e2eMs = Volatile.Read(ref _lastE2eMs);
                     bool forceIdr = _forceKeyFrameRequested;
+                    bool hasFrameSource = h264Encoder.HasStagedNv12Frame || hasValidCpuBgraFrame;
 
-                    if (annexB is null && !usedGpuZeroCopy)
+                    var (shouldEncode, isWarmup, isRefine, isMotion) = ShouldEncodeCurrentTick(
+                        hasFrameSource,
+                        hasUnencodedFrame,
+                        forceIdr,
+                        warmupBurstRemaining,
+                        idleRefineRemaining,
+                        nowMs,
+                        lastMotionMs,
+                        lastEncodeMs,
+                        minFrameIntervalMs,
+                        inFlight,
+                        _mediaQueue.Count);
+
+                    if (!shouldEncode)
                     {
-                        if (forceStaticKeyFrame && capturer is DxgiDesktopDuplicator dxgiRep && dxgiRep.HasValidLastGpuFrame && h264Encoder.SupportsGpuBgraInput)
+                        if (!capturer.IsHardwareAccelerated)
+                            _captureWakeEvent.WaitOne((hasUnencodedFrame || warmupBurstRemaining > 0) ? 4 : 10);
+                        else if (hasUnencodedFrame || warmupBurstRemaining > 0)
+                            _captureWakeEvent.WaitOne(2);
+                        continue;
+                    }
+
+                    // Pre-encode backpressure gate: preserve hasUnencodedFrame so the final resting frame is NEVER lost!
+                    if (!forceIdr && !isWarmup && (inFlight >= 8 || _mediaQueue.Count >= MaxMediaQueueDepth - 1))
+                    {
+                        if (congestionStartMs == 0) congestionStartMs = nowMs;
+                        lastCongestionMs = nowMs;
+                        _captureWakeEvent.WaitOne(3);
+                        continue;
+                    }
+
+                    if (!isWarmup)
+                    {
+                        if (inFlight >= 5 || e2eMs > 75)
                         {
-                            dxgiRep.TryReprocessLastGpuFrame((gpuTex, _) =>
+                            if (congestionStartMs == 0) congestionStartMs = nowMs;
+                            lastCongestionMs = nowMs;
+                            if ((nowMs - congestionStartMs) >= 800 && (nowMs - lastBitrateDropMs) >= 1200)
                             {
-                                for (int attempt = 0; attempt < 6; attempt++)
+                                lastBitrateDropMs = nowMs;
+                                uint floorBps = Math.Max(8_000_000U, Math.Min(targetBitrate, 8_000_000U));
+                                uint nextBps = Math.Max(floorBps, (uint)((ulong)currentBitrate * 80UL / 100UL));
+                                if (nextBps < currentBitrate)
                                 {
-                                    byte[]? nal = h264Encoder.EncodeGpuBgraTexture(gpuTex, forceKeyFrame: attempt == 0, out bool k);
-                                    if (nal is { Length: > 0 })
-                                    {
-                                        annexB = nal;
-                                        isKey = k || forceIdr;
-                                        break;
-                                    }
+                                    currentBitrate = nextBps;
+                                    h264Encoder.UpdateBitrate(currentBitrate);
                                 }
-                                return true;
-                            });
+                            }
                         }
-                        else if (hasValidCpuBgraFrame)
+                        else
                         {
-                            int maxAttempts = (!hasSentFirstH264Frame || forceIdr) ? 6 : 1;
-                            for (int attempt = 0; attempt < maxAttempts; attempt++)
+                            congestionStartMs = 0;
+                            if (inFlight <= 2 && e2eMs < 30 && (nowMs - lastCongestionMs) >= 2500 && currentBitrate < targetBitrate)
                             {
-                                byte[]? nal = h264Encoder.EncodeBgraFrame(bgraBuffer!, capturer.Stride, forceKeyFrame: forceIdr && attempt == 0, out bool k);
-                                if (nal is { Length: > 0 })
-                                {
-                                    annexB = nal;
-                                    isKey = k || forceIdr;
-                                    break;
-                                }
+                                currentBitrate = Math.Min(targetBitrate, currentBitrate + 4_000_000U);
+                                h264Encoder.UpdateBitrate(currentBitrate);
+                                lastCongestionMs = nowMs;
                             }
                         }
                     }
 
-                    // ONLY clear _forceKeyFrameRequested once a real H.264 packet was emitted!
+                    byte[]? annexB = null;
+                    bool isKey = false;
+                    if (stagedSlot >= 0)
+                    {
+                        annexB = h264Encoder.EncodeStagedNv12Slot(stagedSlot, forceIdr, out isKey);
+                    }
+                    else if (latestFrameIsOnGpu && h264Encoder.SupportsGpuBgraInput && h264Encoder.HasStagedNv12Frame)
+                    {
+                        annexB = h264Encoder.EncodeLastStagedNv12(forceIdr, out isKey);
+                    }
+                    else if (h264Encoder.SupportsGpuBgraInput && hasValidCpuBgraFrame)
+                    {
+                        int cpuSlot = h264Encoder.StageCpuBgraFrame(bgraBuffer!, capturer.Stride);
+                        if (cpuSlot >= 0)
+                        {
+                            latestFrameIsOnGpu = true;
+                            annexB = h264Encoder.EncodeStagedNv12Slot(cpuSlot, forceIdr, out isKey);
+                        }
+                    }
+                    else if (hasValidCpuBgraFrame)
+                    {
+                        annexB = h264Encoder.EncodeBgraFrame(bgraBuffer!, capturer.Stride, forceIdr, out isKey);
+                    }
+
+                    // NEVER fake isKey = isKey || forceIdr! Only clear _forceKeyFrameRequested on a REAL IDR slice!
+                    if (forceIdr)
+                    {
+                        if (annexB is { Length: > 0 } && isKey)
+                        {
+                            _forceKeyFrameRequested = false;
+                            consecutiveMissedIdr = 0;
+                        }
+                        else if (++consecutiveMissedIdr >= 3)
+                        {
+                            h264Encoder.FlushAndRestartForKeyFrame();
+                            consecutiveMissedIdr = 0;
+                        }
+                    }
+
                     if (annexB is { Length: > 0 })
                     {
-                        if (forceIdr && isKey)
-                            _forceKeyFrameRequested = false;
+                        lastEncodeMs = nowMs;
                         hasSentFirstH264Frame = true;
+                        if (isMotion || forceIdr)
+                            hasUnencodedFrame = false;
+
+                        if (isKey)
+                            warmupBurstRemaining = Math.Max(warmupBurstRemaining, 6);
+                        else if (warmupBurstRemaining > 0)
+                            warmupBurstRemaining--;
+
+                        if (isRefine)
+                            idleRefineRemaining = annexB.Length < IdleRefineDoneBytes ? 0 : Math.Max(0, idleRefineRemaining - 1);
 
                         uint seq = unchecked((uint)Interlocked.Increment(ref _sentVideoSeq));
                         var flags = RemoteVideoFrameFlags.None;
@@ -920,6 +1315,13 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 }
                 else
                 {
+                    if (!hasUnencodedFrame || (lastEncodeMs > 0 && (nowMs - lastEncodeMs) < minFrameIntervalMs))
+                    {
+                        if (!capturer.IsHardwareAccelerated)
+                            _captureWakeEvent.WaitOne(hasUnencodedFrame ? 4 : 10);
+                        continue;
+                    }
+
                     // Crisp RGB 4:4:4 mode OR Tier-3 fallback (only when H.264 is unavailable or explicitly requested)
                     if (!hasSentFullInitialTileFrame)
                     {
@@ -927,6 +1329,9 @@ public sealed class RemoteDesktopHostSession : IDisposable
                         dirtyRects.Add(new Rectangle(0, 0, capturer.Width, capturer.Height));
                         hasSentFullInitialTileFrame = true;
                     }
+
+                    lastEncodeMs = nowMs;
+                    hasUnencodedFrame = false;
 
                     uint seq = unchecked((uint)Interlocked.Increment(ref _sentVideoSeq));
                     var batch = DirtyTileCodec.EncodeDirtyRects(
@@ -955,9 +1360,9 @@ public sealed class RemoteDesktopHostSession : IDisposable
         }
         finally
         {
-            timeEndPeriod(1);
             h264Encoder?.Dispose();
             capturer?.Dispose();
+            timeEndPeriod(1);
         }
     }
 
@@ -1005,6 +1410,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
         if (_disposed) return;
         _disposed = true;
         Stop("Disposed");
+        try { _captureWakeEvent.Dispose(); } catch { }
         try { _mediaSlotAvailable.Dispose(); } catch { }
         try { _ctrlSendSignal.Dispose(); } catch { }
         try { _mediaSendSignal.Dispose(); } catch { }

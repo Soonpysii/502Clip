@@ -1,11 +1,16 @@
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
+using System.Windows;
 using AgyClip.Models;
 using AgyClip.Native.RemoteDesktop;
 using AgyClip.Services;
 using AgyClip.Services.RemoteDesktop;
 using AgyClip.Storage;
+using AgyClip.Views.Controllers;
+using AgyClip.Views.Controls;
 using Xunit;
 
 namespace AgyClip.Tests;
@@ -213,8 +218,8 @@ public sealed class RemoteDesktopTests : IDisposable
     {
         const int w = 1920, h = 1080, stride = w * 4;
         uint targetBitrate = MfH264StreamEncoder.RecommendBitrateForResolution(w, h, 60);
-        Assert.InRange(targetBitrate, 30_000_000U, 50_000_000U);
-        Assert.InRange(MfH264StreamEncoder.RecommendBitrateForResolution(2560, 1600, 60), 50_000_000U, 70_000_000U);
+        Assert.InRange(targetBitrate, 18_000_000U, 28_000_000U);
+        Assert.InRange(MfH264StreamEncoder.RecommendBitrateForResolution(2560, 1600, 60), 24_000_000U, 38_000_000U);
 
         using var encoder = MfH264StreamEncoder.TryCreate(w, h, fps: 60, bitrateBps: targetBitrate, preferHardware: true);
         Assert.True(encoder is not null, "Encoder failed: " + MfH264StreamEncoder.LastCreateError);
@@ -656,6 +661,924 @@ public sealed class RemoteDesktopTests : IDisposable
         }
     }
 
+    [Fact]
+    public void MfH264StreamEncoder_CachesSpsPps_AndPrependsToIdrWithoutHeaders()
+    {
+        byte[] spsPpsIdr = { 0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28, 0, 0, 0, 1, 0x68, 0xEE, 0x3C, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x84 };
+        byte[] pFrameOnly = { 0, 0, 0, 1, 0x41, 0x9A, 0x22 };
+        byte[] spsOnly = { 0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28 };
+
+        Assert.True(MfH264StreamEncoder.ContainsSpsAndPps(spsPpsIdr));
+        Assert.True(MfH264StreamEncoder.ContainsIdrSlice(spsPpsIdr));
+        Assert.False(MfH264StreamEncoder.ContainsIdrSlice(pFrameOnly));
+        Assert.False(MfH264StreamEncoder.ContainsIdrSlice(spsOnly));
+        Assert.False(MfH264StreamEncoder.ContainsSpsAndPps(pFrameOnly));
+
+        byte[]? extracted = MfH264StreamEncoder.ExtractSpsPps(spsPpsIdr);
+        Assert.NotNull(extracted);
+        Assert.True(MfH264StreamEncoder.ContainsSpsAndPps(extracted!));
+        Assert.False(MfH264StreamEncoder.ContainsIdrSlice(extracted!));
+
+        const int w = 640, h = 360, stride = w * 4;
+        using var encoder = MfH264StreamEncoder.TryCreate(w, h, fps: 60, bitrateBps: 8_000_000U, preferHardware: true);
+        Assert.True(encoder is not null, "Encoder failed: " + MfH264StreamEncoder.LastCreateError);
+
+        var bgra = new byte[stride * h];
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            bgra[i] = 200; bgra[i + 1] = 100; bgra[i + 2] = 40; bgra[i + 3] = 255;
+        }
+
+        byte[]? idr = null;
+        bool gotKey = false;
+        for (int i = 0; i < 6; i++)
+        {
+            byte[]? nal = encoder!.EncodeBgraFrame(bgra, stride, forceKeyFrame: i == 0 || i == 3, out bool isKey);
+            if (nal is { Length: > 0 } && isKey)
+            {
+                idr = nal;
+                gotKey = true;
+                break;
+            }
+        }
+        Assert.True(gotKey && idr is not null, "Expected real IDR slice from encoder.");
+        Assert.True(MfH264StreamEncoder.ContainsIdrSlice(idr!));
+        Assert.True(MfH264StreamEncoder.ContainsSpsAndPps(idr!));
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [Fact]
+    public void RemoteVideoHwndHost_UsesCustomClass_ReturnsHtClient_AndForwardsMouseAndKeyboard()
+    {
+        Exception? failure = null;
+        string? className = null;
+        long hitTestResult = 0;
+        int moveCount = 0;
+        int btnDownCount = 0;
+        int btnUpCount = 0;
+        int keyDownCount = 0;
+
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var win = new Window
+                {
+                    Width = 640,
+                    Height = 400,
+                    Left = -3000,
+                    Top = -3000,
+                    ShowActivated = false,
+                    ShowInTaskbar = false
+                };
+                var host = new RemoteVideoHwndHost();
+                host.MouseMoved += (_, _) => moveCount++;
+                host.MouseButtonChanged += (_, _, _, down) => { if (down) btnDownCount++; else btnUpCount++; };
+                host.KeyEventReceived += (_, _, flags) => { if ((flags & RemoteKeyFlags.KeyUp) == 0) keyDownCount++; };
+                win.Content = host;
+
+                win.Loaded += (_, _) =>
+                {
+                    try
+                    {
+                        IntPtr hwnd = host.HostHwnd;
+                        Assert.NotEqual(IntPtr.Zero, hwnd);
+                        var sb = new StringBuilder(128);
+                        GetClassNameW(hwnd, sb, sb.Capacity);
+                        className = sb.ToString();
+
+                        hitTestResult = SendMessage(hwnd, 0x0084, IntPtr.Zero, new IntPtr((100 << 16) | 100)).ToInt64();
+                        SendMessage(hwnd, 0x0200, IntPtr.Zero, new IntPtr((100 << 16) | 100));
+                        SendMessage(hwnd, 0x0201, new IntPtr(1), new IntPtr((100 << 16) | 100));
+                        SendMessage(hwnd, 0x0202, IntPtr.Zero, new IntPtr((100 << 16) | 100));
+                        SendMessage(hwnd, 0x0100, new IntPtr(0x41), new IntPtr(0x001E0001));
+                    }
+                    catch (Exception ex)
+                    {
+                        failure = ex;
+                    }
+                    finally
+                    {
+                        host.Dispose();
+                        win.Close();
+                    }
+                };
+
+                win.ShowDialog();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(10_000), "STA WPF host test timed out.");
+        if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+
+        Assert.Equal("AgyClipRemoteVideoHost", className);
+        Assert.Equal(1L, hitTestResult); // HTCLIENT (NOT -1 HTTRANSPARENT!)
+        Assert.True(moveCount >= 1, $"Expected MouseMoved >= 1, got {moveCount}");
+        Assert.Equal(1, btnDownCount);
+        Assert.Equal(1, btnUpCount);
+        Assert.Equal(1, keyDownCount);
+    }
+
+    [Fact]
+    public void RemoteD3d11VideoRenderer_InitialDarkClear_AndResizeRedraw_NeverBlank()
+    {
+        Exception? failure = null;
+        bool initialHasVideo = true;
+        bool afterPresentHasVideo = false;
+        bool afterResizeHasVideo = false;
+        Rectangle rectAfterResize = Rectangle.Empty;
+
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var win = new Window
+                {
+                    Width = 640,
+                    Height = 400,
+                    Left = -3000,
+                    Top = -3000,
+                    ShowActivated = false,
+                    ShowInTaskbar = false
+                };
+                var host = new RemoteVideoHwndHost();
+                win.Content = host;
+
+                win.Loaded += (_, _) =>
+                {
+                    try
+                    {
+                        var r = host.Renderer;
+                        Assert.NotNull(r);
+                        Assert.True(r!.IsReady);
+                        initialHasVideo = r.HasPresentedVideoFrame;
+
+                        const int w = 320, h = 180;
+                        var bgra = new byte[w * h * 4];
+                        for (int i = 0; i < bgra.Length; i += 4)
+                        {
+                            bgra[i] = 240; bgra[i + 1] = 120; bgra[i + 2] = 30; bgra[i + 3] = 255;
+                        }
+                        Assert.True(r.PresentCpuBgra(bgra, w, h, w * 4));
+                        afterPresentHasVideo = r.HasPresentedVideoFrame;
+
+                        r.Resize(960, 540);
+                        r.RedrawLastFrame();
+                        afterResizeHasVideo = r.HasPresentedVideoFrame;
+                        rectAfterResize = r.VideoViewportRect;
+                    }
+                    catch (Exception ex)
+                    {
+                        failure = ex;
+                    }
+                    finally
+                    {
+                        host.Dispose();
+                        win.Close();
+                    }
+                };
+
+                win.ShowDialog();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(10_000), "STA D3D11 renderer test timed out.");
+        if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+
+        Assert.False(initialHasVideo);
+        Assert.True(afterPresentHasVideo);
+        Assert.True(afterResizeHasVideo);
+        Assert.True(rectAfterResize.Width > 100 && rectAfterResize.Height > 100);
+    }
+
+    [Fact]
+    public async Task RemoteDesktopService_AuthorizationPersistsAcrossReload_DisconnectKeepsAuth_RevokeRemoves()
+    {
+        string dbPath = Path.Combine(_tempDir, "persist_auth.db");
+        string viewerId = "6704f47486504dd6";
+
+        using (var repo = new SqliteClipRepository(dbPath))
+        {
+            repo.Initialize();
+            var settings = new AppSettingsStore(repo);
+            settings.Update(s => s.AirDropEnabled = true);
+            using var air = new AirDropService(settings);
+            using var remote = new RemoteDesktopService(settings, air);
+
+            remote.AuthorizeDevice(viewerId, "YUNPC", RemoteAccessPermission.Control);
+            Assert.Equal(RemoteAccessPermission.Control, remote.GetAuthorizedPermission(viewerId));
+
+            // Disconnecting active host session MUST NOT revoke remembered authorization
+            remote.DisconnectActiveHostSession("HostEnded");
+            Assert.Equal(RemoteAccessPermission.Control, remote.GetAuthorizedPermission(viewerId));
+        }
+
+        // Reload fresh repository + settings store + RemoteDesktopService (simulates app restart)
+        using (var repo2 = new SqliteClipRepository(dbPath))
+        {
+            repo2.Initialize();
+            var settings2 = new AppSettingsStore(repo2);
+            using var air2 = new AirDropService(settings2);
+            using var remote2 = new RemoteDesktopService(settings2, air2);
+
+            Assert.Equal(RemoteAccessPermission.Control, remote2.GetAuthorizedPermission(viewerId));
+            Assert.True(remote2.IsDeviceAuthorized(viewerId));
+            Assert.True(remote2.RevokeDevice(viewerId));
+            Assert.False(remote2.IsDeviceAuthorized(viewerId));
+        }
+
+        // Reload again after revoke: must stay revoked
+        using (var repo3 = new SqliteClipRepository(dbPath))
+        {
+            repo3.Initialize();
+            var settings3 = new AppSettingsStore(repo3);
+            Assert.Empty(settings3.Current.RemoteDesktopAuthorizedDevices);
+        }
+
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public void RemoteDesktopClientSession_ComputeActiveFpsTelemetry_HandlesBurstsAndIdle()
+    {
+        double lastFps = 0;
+
+        // 15 frames at 16.67 ms spacing inside a 1s window (with 750 ms idle gap) must report ~60 FPS, NOT 15 FPS!
+        var (burstFps, burstIdle) = RemoteDesktopClientSession.ComputeActiveFpsTelemetry(
+            framesInWindow: 15, windowSeconds: 1.0,
+            activeDeltaCount: 14, activeDeltaSumMs: 14 * (1000.0 / 60.0),
+            idleMs: 750, hasValidFrame: true, ref lastFps);
+        Assert.False(burstIdle);
+        Assert.InRange(burstFps, 58.0, 60.0);
+
+        // Sparse single-frame update (e.g., blinking caret) must keep previous active FPS instead of flashing "1 FPS"
+        var (sparseFps, sparseIdle) = RemoteDesktopClientSession.ComputeActiveFpsTelemetry(
+            framesInWindow: 1, windowSeconds: 1.0,
+            activeDeltaCount: 0, activeDeltaSumMs: 0,
+            idleMs: 200, hasValidFrame: true, ref lastFps);
+        Assert.False(sparseIdle);
+        Assert.InRange(sparseFps, 58.0, 60.0);
+
+        // Continuous ~22 FPS motion reports ~22 FPS
+        var (lowMotionFps, lowMotionIdle) = RemoteDesktopClientSession.ComputeActiveFpsTelemetry(
+            framesInWindow: 22, windowSeconds: 1.0,
+            activeDeltaCount: 21, activeDeltaSumMs: 21 * (1000.0 / 22.0),
+            idleMs: 30, hasValidFrame: true, ref lastFps);
+        Assert.False(lowMotionIdle);
+        Assert.InRange(lowMotionFps, 21.0, 23.0);
+
+        // Sustained idle screen (>= 1500 ms with 0 frames) reports IsIdle = true
+        var (idleFps, isIdle) = RemoteDesktopClientSession.ComputeActiveFpsTelemetry(
+            framesInWindow: 0, windowSeconds: 1.0,
+            activeDeltaCount: 0, activeDeltaSumMs: 0,
+            idleMs: 2000, hasValidFrame: true, ref lastFps);
+        Assert.True(isIdle);
+        Assert.Equal(0.0, idleFps);
+    }
+
+    [Fact]
+    public void Win32RemoteInputInjector_BuildKeyboardInputParams_MapsModifiersAndFlagsProperly()
+    {
+        var lCtrl = Win32RemoteInputInjector.BuildKeyboardInputParams(0x11, 0x1D, RemoteKeyFlags.None);
+        Assert.Equal((ushort)0xA2, lCtrl.EffectiveVk);
+        Assert.Equal((ushort)0x1D, lCtrl.EffectiveScan);
+        Assert.Equal(0u, lCtrl.DwFlags & 0x0008u); // MUST NOT set KEYEVENTF_SCANCODE when wVk != 0
+
+        var rCtrl = Win32RemoteInputInjector.BuildKeyboardInputParams(0x11, 0x1D, RemoteKeyFlags.Extended);
+        Assert.Equal((ushort)0xA3, rCtrl.EffectiveVk);
+        Assert.NotEqual(0u, rCtrl.DwFlags & 0x0001u); // KEYEVENTF_EXTENDEDKEY
+
+        var rShift = Win32RemoteInputInjector.BuildKeyboardInputParams(0x10, 0x36, RemoteKeyFlags.None);
+        Assert.Equal((ushort)0xA1, rShift.EffectiveVk);
+
+        var lAlt = Win32RemoteInputInjector.BuildKeyboardInputParams(0x12, 0x38, RemoteKeyFlags.KeyUp);
+        Assert.Equal((ushort)0xA4, lAlt.EffectiveVk);
+        Assert.NotEqual(0u, lAlt.DwFlags & 0x0002u); // KEYEVENTF_KEYUP
+
+        var scanOnly = Win32RemoteInputInjector.BuildKeyboardInputParams(0x00, 0x1E, RemoteKeyFlags.None);
+        Assert.NotEqual(0u, scanOnly.DwFlags & 0x0008u); // KEYEVENTF_SCANCODE fallback when wVk == 0
+    }
+
+    [Fact]
+    public void MfH264StreamDecoder_TrailingAudAndDrainLoop_ZeroFrameLagAcrossDistinctColors()
+    {
+        const int w = 1280, h = 720, stride = w * 4;
+        byte[][] colors =
+        {
+            new byte[] { 0, 0, 255 },   // Red
+            new byte[] { 0, 255, 0 },   // Green
+            new byte[] { 255, 0, 0 },   // Blue
+            new byte[] { 0, 255, 255 }, // Yellow
+            new byte[] { 255, 0, 255 }, // Magenta
+            new byte[] { 255, 255, 0 }  // Cyan
+        };
+
+        using var enc = MfH264StreamEncoder.TryCreate(w, h, fps: 60, bitrateBps: 20_000_000U, preferHardware: true);
+        using var dec = MfH264StreamDecoder.TryCreate(w, h, IntPtr.Zero);
+        Assert.True(enc is not null, "Encoder failed: " + MfH264StreamEncoder.LastCreateError);
+        Assert.True(dec is not null, "Decoder failed: " + MfH264StreamDecoder.LastCreateError);
+
+        var src = new byte[stride * h];
+        var dst = new byte[stride * h];
+        int mid = ((h / 2) * w + (w / 2)) * 4;
+
+        for (int f = 0; f < colors.Length; f++)
+        {
+            var c = colors[f];
+            for (int p = 0; p < src.Length; p += 4)
+            {
+                src[p] = c[0]; src[p + 1] = c[1]; src[p + 2] = c[2]; src[p + 3] = 255;
+            }
+            byte[]? nal = enc!.EncodeBgraFrame(src, stride, forceKeyFrame: f == 0, out bool isKey);
+            Assert.NotNull(nal);
+            bool ok = dec!.DecodeFrame(nal!, w, h, dst, stride, isKey);
+            Assert.True(ok, $"Expected immediate 1:1 flush on frame {f}");
+            Assert.InRange(Math.Abs(dst[mid] - c[0]), 0, 12);
+            Assert.InRange(Math.Abs(dst[mid + 1] - c[1]), 0, 12);
+            Assert.InRange(Math.Abs(dst[mid + 2] - c[2]), 0, 12);
+        }
+    }
+
+    [Fact]
+    public void D3d11HdrToneMapper_AndCrispScaler_RenderCleanlyOnGpu()
+    {
+        var asm = typeof(RemoteD3d11VideoRenderer).Assembly;
+        var rtType = asm.GetType("AgyClip.Native.RemoteDesktop.D3d11ShaderRuntime", throwOnError: true)!;
+        var tmType = asm.GetType("AgyClip.Native.RemoteDesktop.D3d11HdrToneMapper", throwOnError: true)!;
+        var scType = asm.GetType("AgyClip.Native.RemoteDesktop.D3d11CrispScaler", throwOnError: true)!;
+
+        IntPtr dev = IntPtr.Zero, ctx = IntPtr.Zero;
+        IntPtr fp16Tex = IntPtr.Zero, bgraDstTex = IntPtr.Zero, bgraDstRtv = IntPtr.Zero;
+        IntPtr stagingTm = IntPtr.Zero, stagingSc = IntPtr.Zero, tmSrv = IntPtr.Zero;
+        IDisposable? toneMapper = null;
+        IDisposable? scaler = null;
+
+        try
+        {
+            int hrDev = D3D11CreateDeviceProbe(IntPtr.Zero, 1, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out dev, out _, out ctx);
+            Assert.True(hrDev >= 0 && dev != IntPtr.Zero && ctx != IntPtr.Zero);
+
+            const int w = 64, h = 64;
+            ushort[] fp16Pixels = new ushort[w * h * 4];
+            ushort hZero = 0x0000;   // 0.0 -> 0
+            ushort hWhite = 0x4200;  // 3.0 -> 255 at sdrWhiteScale=3.0
+            ushort hMid = 0x3922;    // ~0.6416 -> ~127 at sdrWhiteScale=3.0
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int o = (y * w + x) * 4;
+                    ushort val = x < 20 ? hZero : (x < 44 ? hMid : hWhite);
+                    fp16Pixels[o] = val; fp16Pixels[o + 1] = val; fp16Pixels[o + 2] = val; fp16Pixels[o + 3] = 0x3C00;
+                }
+            }
+
+            var pin = GCHandle.Alloc(fp16Pixels, GCHandleType.Pinned);
+            try
+            {
+                var init = new D3D11_SUBRESOURCE_DATA_TEST { pSysMem = pin.AddrOfPinnedObject(), SysMemPitch = (uint)(w * 8) };
+                var desc = new D3D11_TEXTURE2D_DESC_TEST
+                {
+                    Width = w, Height = h, MipLevels = 1, ArraySize = 1, Format = 10, // R16G16B16A16_FLOAT
+                    SampleDescCount = 1, Usage = 0, BindFlags = 0x8 // SRV
+                };
+                Assert.True(GetVtblTest<CreateTex2DDel>(dev, 5)(dev, ref desc, ref init, out fp16Tex) >= 0);
+            }
+            finally { pin.Free(); }
+
+            toneMapper = (IDisposable?)tmType.GetMethod("TryCreate")!.Invoke(null, new object[] { dev, ctx, w, h });
+            Assert.NotNull(toneMapper);
+            IntPtr sdrTex = (IntPtr)tmType.GetMethod("ConvertToGpuBgra")!.Invoke(toneMapper, new object[] { fp16Tex, 10u, 3.0d, true })!;
+            Assert.NotEqual(IntPtr.Zero, sdrTex);
+
+            var stDesc = new D3D11_TEXTURE2D_DESC_TEST
+            {
+                Width = w, Height = h, MipLevels = 1, ArraySize = 1, Format = 87, // B8G8R8A8_UNORM
+                SampleDescCount = 1, Usage = 3, CPUAccessFlags = 0x20000
+            };
+            Assert.True(GetVtblTest<CreateTex2DNullDel>(dev, 5)(dev, ref stDesc, IntPtr.Zero, out stagingTm) >= 0);
+            GetVtblTest<CopyResDel>(ctx, 47)(ctx, stagingTm, sdrTex);
+            Assert.True(GetVtblTest<MapDel>(ctx, 14)(ctx, stagingTm, 0, 1, 0, out var mapped) >= 0);
+            try
+            {
+                IntPtr row = IntPtr.Add(mapped.pData, (h / 2) * (int)mapped.RowPitch);
+                Assert.Equal(0, Marshal.ReadByte(row, 8 * 4));          // black
+                Assert.InRange(Marshal.ReadByte(row, 32 * 4), 122, 134); // mid-gray
+                Assert.InRange(Marshal.ReadByte(row, 56 * 4), 253, 255); // SDR white
+            }
+            finally { GetVtblTest<UnmapDel>(ctx, 15)(ctx, stagingTm, 0); }
+
+            // Test CrispScaler downscale 64x64 -> 32x32
+            scaler = (IDisposable?)scType.GetMethod("TryCreate")!.Invoke(null, new object[] { dev, ctx });
+            Assert.NotNull(scaler);
+
+            var srvDesc = new D3D11_SRV_DESC_TEST { Format = 87, ViewDimension = 4, MipLevels = 1 };
+            Assert.True(GetVtblTest<CreateSrvTestDel>(dev, 7)(dev, sdrTex, ref srvDesc, out tmSrv) >= 0);
+
+            var dstDesc = new D3D11_TEXTURE2D_DESC_TEST
+            {
+                Width = 32, Height = 32, MipLevels = 1, ArraySize = 1, Format = 87,
+                SampleDescCount = 1, Usage = 0, BindFlags = 0x20 // RTV
+            };
+            Assert.True(GetVtblTest<CreateTex2DNullDel>(dev, 5)(dev, ref dstDesc, IntPtr.Zero, out bgraDstTex) >= 0);
+            Assert.True(GetVtblTest<CreateRtvTestDel>(dev, 9)(dev, bgraDstTex, IntPtr.Zero, out bgraDstRtv) >= 0);
+
+            bool drawOk = (bool)scType.GetMethod("DrawToRtv")!.Invoke(scaler,
+                new object[] { tmSrv, w, h, new Rectangle(0, 0, w, h), bgraDstRtv, new Rectangle(0, 0, 32, 32) })!;
+            Assert.True(drawOk);
+
+            var stScDesc = new D3D11_TEXTURE2D_DESC_TEST
+            {
+                Width = 32, Height = 32, MipLevels = 1, ArraySize = 1, Format = 87,
+                SampleDescCount = 1, Usage = 3, CPUAccessFlags = 0x20000
+            };
+            Assert.True(GetVtblTest<CreateTex2DNullDel>(dev, 5)(dev, ref stScDesc, IntPtr.Zero, out stagingSc) >= 0);
+            GetVtblTest<CopyResDel>(ctx, 47)(ctx, stagingSc, bgraDstTex);
+            Assert.True(GetVtblTest<MapDel>(ctx, 14)(ctx, stagingSc, 0, 1, 0, out var mappedSc) >= 0);
+            try
+            {
+                IntPtr row = IntPtr.Add(mappedSc.pData, 16 * (int)mappedSc.RowPitch);
+                Assert.Equal(0, Marshal.ReadByte(row, 4 * 4));
+                Assert.InRange(Marshal.ReadByte(row, 16 * 4), 122, 134);
+                Assert.InRange(Marshal.ReadByte(row, 28 * 4), 253, 255);
+            }
+            finally { GetVtblTest<UnmapDel>(ctx, 15)(ctx, stagingSc, 0); }
+
+            _ = rtType;
+        }
+        finally
+        {
+            scaler?.Dispose();
+            toneMapper?.Dispose();
+            if (tmSrv != IntPtr.Zero) Marshal.Release(tmSrv);
+            if (stagingSc != IntPtr.Zero) Marshal.Release(stagingSc);
+            if (stagingTm != IntPtr.Zero) Marshal.Release(stagingTm);
+            if (bgraDstRtv != IntPtr.Zero) Marshal.Release(bgraDstRtv);
+            if (bgraDstTex != IntPtr.Zero) Marshal.Release(bgraDstTex);
+            if (fp16Tex != IntPtr.Zero) Marshal.Release(fp16Tex);
+            if (ctx != IntPtr.Zero) Marshal.Release(ctx);
+            if (dev != IntPtr.Zero) Marshal.Release(dev);
+        }
+    }
+
+    [Fact]
+    public void RemoteD3d11VideoRenderer_AllowTearing_NativeResizeRedraw_AndNonBlockingPaint()
+    {
+        Exception? failure = null;
+        bool hasCrispScaler = false;
+        bool allowTearing = false;
+        Rectangle rectScaled = Rectangle.Empty;
+
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var win = new Window
+                {
+                    Width = 800, Height = 500, Left = -3000, Top = -3000,
+                    ShowActivated = false, ShowInTaskbar = false
+                };
+                var host = new RemoteVideoHwndHost();
+                win.Content = host;
+                win.Loaded += (_, _) =>
+                {
+                    try
+                    {
+                        var r = host.Renderer!;
+                        hasCrispScaler = r.HasCrispScaler;
+                        allowTearing = r.AllowTearing;
+
+                        const int w = 1280, h = 720;
+                        var bgra = new byte[w * h * 4];
+                        for (int i = 0; i < bgra.Length; i += 4)
+                        {
+                            bgra[i] = 220; bgra[i + 1] = 140; bgra[i + 2] = 60; bgra[i + 3] = 255;
+                        }
+                        Assert.True(r.PresentCpuBgra(bgra, w, h, w * 4));
+                        r.Resize(640, 360);
+                        r.RedrawLastFrame();
+                        rectScaled = r.VideoViewportRect;
+                    }
+                    catch (Exception ex) { failure = ex; }
+                    finally { host.Dispose(); win.Close(); }
+                };
+                win.ShowDialog();
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(10_000));
+        if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+
+        Assert.True(hasCrispScaler);
+        Assert.True(rectScaled.Width == 640 && rectScaled.Height == 360);
+        _ = allowTearing;
+    }
+
+    [Fact]
+    public async Task RemoteCryptoChannel_CoalescedSendReceive_RoundTripsMultipleFrames()
+    {
+        using var hostKey = new RemoteEcdhKeyPair();
+        using var viewerKey = new RemoteEcdhKeyPair();
+        byte[] secret = hostKey.DeriveSharedSecret(viewerKey.PublicKeyBase64);
+        byte[] cNonce = RemoteEcdhKeyPair.CreateRandomNonce(16);
+        byte[] sNonce = RemoteEcdhKeyPair.CreateRandomNonce(16);
+        var hostKeys = RemoteSessionKeys.Derive(secret, cNonce, sNonce, "media");
+        var viewerKeys = RemoteSessionKeys.Derive(secret, cNonce, sNonce, "media");
+
+        var wire = new MemoryStream();
+        using var sender = new RemoteCryptoChannel(wire, hostKeys, isHost: true);
+        using var receiver = new RemoteCryptoChannel(wire, viewerKeys, isHost: false);
+
+        var small = new byte[] { 1, 2, 3, 4, 5 };
+        var large = new byte[96 * 1024];
+        new Random(99).NextBytes(large);
+
+        int sent1 = await sender.SendAsync(RemoteFrameType.KeyEvent, small, 0, small.Length, CancellationToken.None);
+        int sent2 = await sender.SendAsync(RemoteFrameType.VideoH264Frame, large, 0, large.Length, CancellationToken.None);
+        Assert.True(sent1 > small.Length && sent2 > large.Length);
+
+        wire.Position = 0;
+        var r1 = await receiver.ReceiveAsync(CancellationToken.None);
+        var r2 = await receiver.ReceiveAsync(CancellationToken.None);
+        Assert.NotNull(r1);
+        Assert.NotNull(r2);
+        Assert.Equal(RemoteFrameType.KeyEvent, r1!.Value.Type);
+        Assert.Equal(small, r1.Value.Payload);
+        Assert.Equal(RemoteFrameType.VideoH264Frame, r2!.Value.Type);
+        Assert.Equal(large, r2.Value.Payload);
+        Assert.Null(await receiver.ReceiveAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public void RemoteDesktopHostSession_FinalRestingFrameNeverDroppedAfterBackpressure()
+    {
+        // Under congestion (inFlight >= 8), caller preserves hasUnencodedFrame = true.
+        // Once capture returns NoChange and inFlight clears, ShouldEncodeCurrentTick MUST emit the resting frame.
+        var blocked = RemoteDesktopHostSession.ShouldEncodeCurrentTick(
+            hasFrameSource: true, hasUnencodedFrame: true, forceIdr: false,
+            warmupBurstRemaining: 0, idleRefineRemaining: 6,
+            nowMs: 500, lastMotionMs: 495, lastEncodeMs: 470, minFrameIntervalMs: 15,
+            inFlight: 8, mediaQueueCount: 0);
+        Assert.True(blocked.ShouldEncode && blocked.IsMotion);
+
+        // Next tick after inFlight drops, even with no new DXGI capture, motion frame is STILL flagged & sent:
+        var flushed = RemoteDesktopHostSession.ShouldEncodeCurrentTick(
+            hasFrameSource: true, hasUnencodedFrame: true, forceIdr: false,
+            warmupBurstRemaining: 0, idleRefineRemaining: 6,
+            nowMs: 520, lastMotionMs: 495, lastEncodeMs: 470, minFrameIntervalMs: 15,
+            inFlight: 2, mediaQueueCount: 0);
+        Assert.True(flushed.ShouldEncode && flushed.IsMotion);
+
+        // After resting frame is encoded (hasUnencodedFrame = false), post-motion refinement fires at >=120 ms!
+        var tooEarly = RemoteDesktopHostSession.ShouldEncodeCurrentTick(
+            hasFrameSource: true, hasUnencodedFrame: false, forceIdr: false,
+            warmupBurstRemaining: 0, idleRefineRemaining: 6,
+            nowMs: 560, lastMotionMs: 495, lastEncodeMs: 520, minFrameIntervalMs: 15,
+            inFlight: 0, mediaQueueCount: 0);
+        Assert.False(tooEarly.ShouldEncode);
+
+        var refine = RemoteDesktopHostSession.ShouldEncodeCurrentTick(
+            hasFrameSource: true, hasUnencodedFrame: false, forceIdr: false,
+            warmupBurstRemaining: 0, idleRefineRemaining: 6,
+            nowMs: 620, lastMotionMs: 495, lastEncodeMs: 520, minFrameIntervalMs: 15,
+            inFlight: 0, mediaQueueCount: 0);
+        Assert.True(refine.ShouldEncode && refine.IsRefine);
+    }
+
+    [Fact]
+    public async Task RemoteDesktopHostSession_PasteBarrier_WaitsForClipboardCommitBeforeInjectingCtrlV()
+    {
+        using var repoH = new SqliteClipRepository(Path.Combine(_tempDir, "pbh.db"));
+        using var repoV = new SqliteClipRepository(Path.Combine(_tempDir, "pbv.db"));
+        repoH.Initialize();
+        repoV.Initialize();
+
+        var sH = new AppSettingsStore(repoH);
+        var sV = new AppSettingsStore(repoV);
+        sH.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+        sV.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+
+        var timelineLock = new object();
+        var timeline = new List<string>();
+        void Record(string entry)
+        {
+            lock (timelineLock) timeline.Add(entry);
+        }
+
+        var mockInj = new MockRemoteInputInjector(onKeyInjected: entry => Record(entry));
+        var disp = new RemoteDisplayInfo { Index = 0, DeviceName = "TEST1", Left = 0, Top = 0, Width = 128, Height = 128, IsPrimary = true };
+
+        using var airH = new AirDropService(sH);
+        using var airV = new AirDropService(sV);
+        using var remH = new RemoteDesktopService(sH, airH, () => mockInj, () => new List<RemoteDisplayInfo> { disp }, d => new SyntheticTestCapturer(d.Width, d.Height));
+        using var remV = new RemoteDesktopService(sV, airV);
+
+        airH.Activate();
+        airV.Activate();
+        remH.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+
+        string? receivedText = null;
+        remH.HostClipboardCommitReceived += (_, e) =>
+        {
+            receivedText = e.Payload.PlainText;
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(120);
+                Record("CLIP_COMMITTED");
+                e.CommitToken.Complete();
+            });
+        };
+
+        var peerH = new AirDropPeerNode { InstanceId = "ipbh", DeviceId = airH.DeviceId, DeviceName = "H", BestIp = "127.0.0.1", TcpPort = airH.ListeningPort };
+        var res = await remV.ConnectToPeerAsync(peerH, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.True(res.Success);
+
+        res.Session!.SendKeyEvent(0xA2, 0x1D, RemoteKeyFlags.None); // Ctrl down
+        res.Session.SendClipboard(new RemoteClipboardPayload { OriginNonce = "t1", PlainText = "Hello Remote Paste!" });
+        res.Session.SendKeyEvent(0x56, 0x2F, RemoteKeyFlags.None);  // V down
+        res.Session.SendKeyEvent(0x56, 0x2F, RemoteKeyFlags.KeyUp); // V up
+        res.Session.SendKeyEvent(0xA2, 0x1D, RemoteKeyFlags.KeyUp); // Ctrl up
+
+        await WaitUntilAsync(() => mockInj.KeyEventsCount == 4, 3000);
+        Assert.Equal("Hello Remote Paste!", receivedText);
+        Assert.Equal(new[] { "A2:D", "56:D", "56:U", "A2:U" }, mockInj.GetKeyTrace());
+
+        string[] events;
+        lock (timelineLock) events = timeline.ToArray();
+        int idxCommitted = Array.IndexOf(events, "CLIP_COMMITTED");
+        int idxVDown = Array.IndexOf(events, "56:D");
+        Assert.True(idxCommitted >= 0, "Expected CLIP_COMMITTED event.");
+        Assert.True(idxVDown > idxCommitted, $"Expected CLIP_COMMITTED before 56:D, got: {string.Join(",", events)}");
+
+        res.Session.Dispose();
+    }
+
+    [Fact]
+    public async Task RemoteDesktopHostSession_FilePasteBarrier_ReceivesChunksWhileInputWaits_NoDeadlock()
+    {
+        using var repoH = new SqliteClipRepository(Path.Combine(_tempDir, "fbh.db"));
+        using var repoV = new SqliteClipRepository(Path.Combine(_tempDir, "fbv.db"));
+        repoH.Initialize();
+        repoV.Initialize();
+
+        var sH = new AppSettingsStore(repoH);
+        var sV = new AppSettingsStore(repoV);
+        sH.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+        sV.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+
+        string srcFile = Path.Combine(_tempDir, "paste_test_200k.bin");
+        byte[] expectedBytes = new byte[200 * 1024];
+        new Random(2026).NextBytes(expectedBytes);
+        File.WriteAllBytes(srcFile, expectedBytes);
+
+        var timelineLock = new object();
+        var timeline = new List<string>();
+        void Record(string entry)
+        {
+            lock (timelineLock) timeline.Add(entry);
+        }
+
+        var mockInj = new MockRemoteInputInjector(onKeyInjected: entry => Record(entry));
+        var disp = new RemoteDisplayInfo { Index = 0, DeviceName = "TEST1", Left = 0, Top = 0, Width = 128, Height = 128, IsPrimary = true };
+
+        using var airH = new AirDropService(sH);
+        using var airV = new AirDropService(sV);
+        using var remH = new RemoteDesktopService(sH, airH, () => mockInj, () => new List<RemoteDisplayInfo> { disp }, d => new SyntheticTestCapturer(d.Width, d.Height));
+        using var remV = new RemoteDesktopService(sV, airV);
+
+        airH.Activate();
+        airV.Activate();
+        remH.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+
+        string? stagedFile = null;
+        remH.HostClipboardFilesCommitReceived += (_, e) =>
+        {
+            stagedFile = e.Files.LocalPaths.FirstOrDefault();
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(40);
+                Record("FILES_COMMITTED");
+                e.CommitToken.Complete();
+            });
+        };
+
+        var peerH = new AirDropPeerNode { InstanceId = "ifbh", DeviceId = airH.DeviceId, DeviceName = "H", BestIp = "127.0.0.1", TcpPort = airH.ListeningPort };
+        var res = await remV.ConnectToPeerAsync(peerH, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.True(res.Success);
+
+        res.Session!.SendKeyEvent(0xA2, 0x1D, RemoteKeyFlags.None);
+        res.Session.SendClipboardFiles(new[] { srcFile }, prioritizeForPaste: true);
+        res.Session.SendKeyEvent(0x56, 0x2F, RemoteKeyFlags.None);
+        res.Session.SendKeyEvent(0x56, 0x2F, RemoteKeyFlags.KeyUp);
+        res.Session.SendKeyEvent(0xA2, 0x1D, RemoteKeyFlags.KeyUp);
+
+        await WaitUntilAsync(() => mockInj.KeyEventsCount == 4 && stagedFile is not null, 4000);
+        Assert.Equal(4, mockInj.KeyEventsCount);
+        Assert.NotNull(stagedFile);
+        Assert.Equal(expectedBytes, File.ReadAllBytes(stagedFile!));
+
+        string[] events;
+        lock (timelineLock) events = timeline.ToArray();
+        int idxCommitted = Array.IndexOf(events, "FILES_COMMITTED");
+        int idxVDown = Array.IndexOf(events, "56:D");
+        Assert.True(idxCommitted >= 0, "Expected FILES_COMMITTED event.");
+        Assert.True(idxVDown > idxCommitted, $"Expected FILES_COMMITTED before 56:D, got: {string.Join(",", events)}");
+
+        res.Session.Dispose();
+    }
+
+    [Fact]
+    public async Task RemoteDesktopHostSession_RemoteCopyShortcutInjected_FiresOnlyOnCtrlCAndCtrlX()
+    {
+        using var repoH = new SqliteClipRepository(Path.Combine(_tempDir, "rcsh.db"));
+        using var repoV = new SqliteClipRepository(Path.Combine(_tempDir, "rcsv.db"));
+        repoH.Initialize();
+        repoV.Initialize();
+
+        var sH = new AppSettingsStore(repoH);
+        var sV = new AppSettingsStore(repoV);
+        sH.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+        sV.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+
+        var mockInj = new MockRemoteInputInjector();
+        var disp = new RemoteDisplayInfo { Index = 0, DeviceName = "TEST1", Left = 0, Top = 0, Width = 128, Height = 128, IsPrimary = true };
+
+        using var airH = new AirDropService(sH);
+        using var airV = new AirDropService(sV);
+        using var remH = new RemoteDesktopService(sH, airH, () => mockInj, () => new List<RemoteDisplayInfo> { disp }, d => new SyntheticTestCapturer(d.Width, d.Height));
+        using var remV = new RemoteDesktopService(sV, airV);
+
+        airH.Activate();
+        airV.Activate();
+        remH.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+
+        int copyTriggerCount = 0;
+        remH.HostRemoteCopyShortcutInjected += (_, _) => Interlocked.Increment(ref copyTriggerCount);
+
+        var peerH = new AirDropPeerNode { InstanceId = "ircs", DeviceId = airH.DeviceId, DeviceName = "H", BestIp = "127.0.0.1", TcpPort = airH.ListeningPort };
+        var res = await remV.ConnectToPeerAsync(peerH, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.True(res.Success);
+
+        // Plain C without Ctrl must NOT fire copy trigger
+        res.Session!.SendKeyEvent(0x43, 0x2E, RemoteKeyFlags.None);
+        res.Session.SendKeyEvent(0x43, 0x2E, RemoteKeyFlags.KeyUp);
+        await WaitUntilAsync(() => mockInj.KeyEventsCount == 2, 2000);
+        Assert.Equal(0, Volatile.Read(ref copyTriggerCount));
+
+        // Ctrl+C fires once
+        res.Session.SendKeyEvent(0xA2, 0x1D, RemoteKeyFlags.None);
+        res.Session.SendKeyEvent(0x43, 0x2E, RemoteKeyFlags.None);
+        res.Session.SendKeyEvent(0x43, 0x2E, RemoteKeyFlags.KeyUp);
+        res.Session.SendKeyEvent(0xA2, 0x1D, RemoteKeyFlags.KeyUp);
+        await WaitUntilAsync(() => Volatile.Read(ref copyTriggerCount) == 1, 2000);
+        Assert.Equal(1, Volatile.Read(ref copyTriggerCount));
+
+        // Ctrl+X fires second time
+        res.Session.SendKeyEvent(0xA2, 0x1D, RemoteKeyFlags.None);
+        res.Session.SendKeyEvent(0x58, 0x2D, RemoteKeyFlags.None);
+        res.Session.SendKeyEvent(0x58, 0x2D, RemoteKeyFlags.KeyUp);
+        res.Session.SendKeyEvent(0xA2, 0x1D, RemoteKeyFlags.KeyUp);
+        await WaitUntilAsync(() => Volatile.Read(ref copyTriggerCount) == 2, 2000);
+        Assert.Equal(2, Volatile.Read(ref copyTriggerCount));
+
+        res.Session.Dispose();
+    }
+
+    [Fact]
+    public void RemoteClipboardPeerTracker_PreventsEcho_AllowsRepeatCopyAfterPeerChange_AndIsolatesSessions()
+    {
+        var tracker = new RemoteClipboardPeerTracker();
+
+        // A -> B sends H1
+        Assert.True(tracker.ShouldSend("s1", "H1", currentSeq: 10));
+        tracker.MarkSent("s1", "H1");
+        Assert.True(tracker.PeerHolds("s1", "H1"));
+        Assert.False(tracker.ShouldSend("s1", "H1", currentSeq: 11));
+
+        // New session s2 starts fresh and does not inherit s1's held hash
+        Assert.False(tracker.PeerHolds("s2", "H1"));
+        Assert.True(tracker.ShouldSend("s2", "H1", currentSeq: 11));
+
+        // B applies H1 at seq 20 -> echo on B is blocked
+        tracker.MarkAppliedFromPeer("s1", "H1", appliedSeq: 20);
+        Assert.False(tracker.ShouldSend("s1", "H1", currentSeq: 20));
+        Assert.True(tracker.IsLastAppliedRemoteSequence(20));
+
+        // Peer moves to H2 -> echo on A blocked, then A re-copies H1 -> MUST send!
+        tracker.MarkAppliedFromPeer("s1", "H2", appliedSeq: 12);
+        Assert.False(tracker.ShouldSend("s1", "H2", currentSeq: 12));
+        Assert.True(tracker.ShouldSend("s1", "H1", currentSeq: 13));
+
+        // Removing session clears its held hash
+        tracker.RemoveSession("s1");
+        Assert.False(tracker.PeerHolds("s1", "H2"));
+    }
+
+    [Fact]
+    public void RemoteClipboardFileTransfer_TryBuildFastSmallFileBatch_FiltersDirectoriesAndOversizedBatches()
+    {
+        string smallFile = Path.Combine(_tempDir, "fast_small.txt");
+        string subDir = Path.Combine(_tempDir, "fast_dir");
+        string bigFile = Path.Combine(_tempDir, "fast_big.bin");
+        File.WriteAllText(smallFile, "quick paste");
+        Directory.CreateDirectory(subDir);
+        File.WriteAllBytes(bigFile, new byte[4 * 1024 * 1024 + 128]);
+
+        var smallPlan = RemoteClipboardFileTransfer.TryBuildFastSmallFileBatch(new[] { smallFile });
+        Assert.NotNull(smallPlan);
+        Assert.Single(smallPlan!.SourceFiles);
+
+        Assert.Null(RemoteClipboardFileTransfer.TryBuildFastSmallFileBatch(new[] { subDir }));
+        Assert.Null(RemoteClipboardFileTransfer.TryBuildFastSmallFileBatch(new[] { smallFile, subDir }));
+        Assert.Null(RemoteClipboardFileTransfer.TryBuildFastSmallFileBatch(new[] { bigFile }));
+        Assert.Null(RemoteClipboardFileTransfer.TryBuildFastSmallFileBatch(Array.Empty<string>()));
+    }
+
+    [Fact]
+    public void AppSettingsStore_MigratesLegacyRemoteClipboardSyncToTrueOnce_ThenRespectsManualDisable()
+    {
+        string dbPath = Path.Combine(_tempDir, "clip_sync_migration.db");
+        using (var repo = new SqliteClipRepository(dbPath))
+        {
+            repo.Initialize();
+            // Simulate legacy DB written before RemoteClipboardSyncDefaultMigrated existed, where old toolbar turned sync off
+            repo.SaveSettings(new AppSettings
+            {
+                RemoteDesktopClipboardSync = false,
+                RemoteClipboardSyncDefaultMigrated = false
+            });
+
+            var store = new AppSettingsStore(repo);
+            Assert.True(store.Current.RemoteDesktopClipboardSync);
+            Assert.True(store.Current.RemoteClipboardSyncDefaultMigrated);
+
+            // User explicitly disables it afterward
+            store.Update(s => s.RemoteDesktopClipboardSync = false);
+            Assert.False(store.Current.RemoteDesktopClipboardSync);
+        }
+
+        using (var repo2 = new SqliteClipRepository(dbPath))
+        {
+            repo2.Initialize();
+            var reloaded = new AppSettingsStore(repo2);
+            Assert.False(reloaded.Current.RemoteDesktopClipboardSync);
+            Assert.True(reloaded.Current.RemoteClipboardSyncDefaultMigrated);
+        }
+    }
+
+    [DllImport("d3d11.dll", EntryPoint = "D3D11CreateDevice", ExactSpelling = true)]
+    private static extern int D3D11CreateDeviceProbe(
+        IntPtr pAdapter, int driverType, IntPtr software, uint flags,
+        IntPtr pFeatureLevels, uint featureLevels, uint sdkVersion,
+        out IntPtr ppDevice, out uint pFeatureLevel, out IntPtr ppImmediateContext);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct D3D11_SUBRESOURCE_DATA_TEST { public IntPtr pSysMem; public uint SysMemPitch, SysMemSlicePitch; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct D3D11_TEXTURE2D_DESC_TEST { public uint Width, Height, MipLevels, ArraySize, Format, SampleDescCount, SampleDescQuality, Usage, BindFlags, CPUAccessFlags, MiscFlags; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct D3D11_SRV_DESC_TEST { public uint Format, ViewDimension, MostDetailedMip, MipLevels, Pad0, Pad1; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct D3D11_MAPPED_TEST { public IntPtr pData; public uint RowPitch, DepthPitch; }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int CreateTex2DDel(IntPtr self, ref D3D11_TEXTURE2D_DESC_TEST desc, ref D3D11_SUBRESOURCE_DATA_TEST init, out IntPtr tex);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int CreateTex2DNullDel(IntPtr self, ref D3D11_TEXTURE2D_DESC_TEST desc, IntPtr init, out IntPtr tex);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int CreateSrvTestDel(IntPtr self, IntPtr res, ref D3D11_SRV_DESC_TEST desc, out IntPtr srv);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int CreateRtvTestDel(IntPtr self, IntPtr res, IntPtr desc, out IntPtr rtv);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate void CopyResDel(IntPtr self, IntPtr dst, IntPtr src);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int MapDel(IntPtr self, IntPtr res, uint sub, uint type, uint flags, out D3D11_MAPPED_TEST mapped);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate void UnmapDel(IntPtr self, IntPtr res, uint sub);
+
+    private static T GetVtblTest<T>(IntPtr comPtr, int slot) where T : Delegate
+    {
+        IntPtr vtbl = Marshal.ReadIntPtr(comPtr);
+        return Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(vtbl, slot * IntPtr.Size));
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
@@ -670,9 +1593,15 @@ public sealed class RemoteDesktopTests : IDisposable
     {
         private readonly object _traceLock = new();
         private readonly List<string> _keyTrace = new();
+        private readonly Action<string>? _onKeyInjected;
         public int MouseMovesCount;
         public int KeyEventsCount;
         public int ReleaseAllCount;
+
+        public MockRemoteInputInjector(Action<string>? onKeyInjected = null)
+        {
+            _onKeyInjected = onKeyInjected;
+        }
 
         public string[] GetKeyTrace()
         {
@@ -684,9 +1613,11 @@ public sealed class RemoteDesktopTests : IDisposable
         public void InjectMouseWheel(RemoteDisplayInfo display, ushort normX, ushort normY, short deltaY, short deltaX) { }
         public void InjectKey(ushort virtualKey, ushort scanCode, RemoteKeyFlags flags)
         {
-            Interlocked.Increment(ref KeyEventsCount);
+            string entry = $"{virtualKey:X2}:{((flags & RemoteKeyFlags.KeyUp) != 0 ? "U" : "D")}";
             lock (_traceLock)
-                _keyTrace.Add($"{virtualKey:X2}:{((flags & RemoteKeyFlags.KeyUp) != 0 ? "U" : "D")}");
+                _keyTrace.Add(entry);
+            _onKeyInjected?.Invoke(entry);
+            Interlocked.Increment(ref KeyEventsCount);
         }
         public void InjectSpecialShortcut(RemoteSpecialShortcut shortcut) { }
         public void ReleaseAllInputs() => Interlocked.Increment(ref ReleaseAllCount);

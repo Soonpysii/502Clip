@@ -39,6 +39,7 @@ public partial class RemoteDesktopViewerWindow : Window
     private const int WM_SYSKEYDOWN = 0x0104;
     private const int WM_SYSKEYUP = 0x0105;
     private const int WM_MOUSEHWHEEL = 0x020E;
+    private const int VK_SHIFT = 0x10;
     private const int VK_CONTROL = 0x11;
     private const int VK_MENU = 0x12;
     private const ushort VK_CANCEL = 0x03;
@@ -46,6 +47,7 @@ public partial class RemoteDesktopViewerWindow : Window
     private const ushort VK_PAUSE = 0x13;
     private const ushort VK_ESCAPE = 0x1B;
     private const ushort VK_HOME = 0x24;
+    private const ushort VK_INSERT = 0x2D;
     private const ushort VK_F11 = 0x7A;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
 
@@ -64,6 +66,7 @@ public partial class RemoteDesktopViewerWindow : Window
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
     [DllImport("user32.dll")] private static extern short GetKeyState(int nVirtKey);
+    [DllImport("imm32.dll")] private static extern IntPtr ImmAssociateContext(IntPtr hWnd, IntPtr hIMC);
 
     private readonly RemoteDesktopClientSession _session;
     private readonly AirDropService _airDropService;
@@ -93,6 +96,7 @@ public partial class RemoteDesktopViewerWindow : Window
     private bool _isFullscreen;
     private bool _isLoadingControls;
     private bool _hasRemoteHardwareCursor;
+    private int _sessionTornDown;
     private ulong _activeCursorHash;
     private long _fullscreenBarRevealUntilMs;
     private long _fullscreenLastTopHoverMs;
@@ -107,6 +111,7 @@ public partial class RemoteDesktopViewerWindow : Window
     public RemoteD3d11VideoRenderer? GpuRenderer => _videoHost.IsHardwareRendererReady ? _videoHost.Renderer : null;
 
     public event EventHandler? ViewerActivatedForClipboardSync;
+    public event EventHandler? BeforePasteShortcut;
 
     public RemoteDesktopViewerWindow(
         RemoteDesktopClientSession session,
@@ -166,6 +171,7 @@ public partial class RemoteDesktopViewerWindow : Window
             if (_session.GrantedPermission == RemoteAccessPermission.Control && !_keyboardHook.IsInstalled)
                 _session.SendKeyEvent(vk, scan, flags);
         };
+        _videoHost.BeforePasteShortcut += () => BeforePasteShortcut?.Invoke(this, EventArgs.Empty);
         _videoHost.FullscreenEscapeRequested += () => Dispatcher.BeginInvoke(() =>
         {
             if (_isFullscreen) SetFullscreen(false);
@@ -196,7 +202,8 @@ public partial class RemoteDesktopViewerWindow : Window
                 _videoHost.SetSuppressKeyboardForwarding(false);
                 _session.SendReleaseAllInputs();
                 if (_isFullscreen) SetFullscreen(false);
-            }));
+            }),
+            onBeforePasteShortcut: () => BeforePasteShortcut?.Invoke(this, EventArgs.Empty));
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2600) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); ViewerToastBanner.Visibility = Visibility.Collapsed; };
@@ -213,6 +220,7 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.CursorShapeUpdated += OnSessionCursorShapeUpdated;
         _session.CursorMoved += OnSessionCursorMoved;
         _session.TelemetryUpdated += OnSessionTelemetryUpdated;
+        _session.GpuRendererFallbackRequested += OnGpuRendererFallbackRequested;
         _session.Disconnected += OnSessionDisconnected;
 
         SourceInitialized += OnSourceInitialized;
@@ -221,6 +229,7 @@ public partial class RemoteDesktopViewerWindow : Window
         Deactivated += OnWindowDeactivated;
         PreviewDragOver += OnPreviewDragOver;
         Drop += OnFileDrop;
+        Closing += OnWindowClosing;
         Closed += OnWindowClosed;
     }
 
@@ -232,9 +241,20 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.AttachGpuRenderer(_videoHost.Renderer);
     }
 
+    private void OnGpuRendererFallbackRequested(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_usingGpuHost) return;
+            _usingGpuHost = false;
+            _session.AttachGpuRenderer(null);
+            _videoHost.Visibility = Visibility.Collapsed;
+            FitViewbox.Visibility = Visibility.Visible;
+        });
+
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         var hwnd = new WindowInteropHelper(this).Handle;
+        try { ImmAssociateContext(hwnd, IntPtr.Zero); } catch { }
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(WndProc);
     }
@@ -244,6 +264,7 @@ public partial class RemoteDesktopViewerWindow : Window
         if (_videoHost.IsHardwareRendererReady)
         {
             OnGpuRendererReady();
+            _videoHost.FocusHost();
         }
         else
         {
@@ -254,6 +275,7 @@ public partial class RemoteDesktopViewerWindow : Window
 
         // Start session AFTER renderer attachment so Frame-0 decodes straight to GPU SwapChain!
         _session.Start();
+        _session.RequestKeyFrame();
 
         if (!_usingGpuHost)
         {
@@ -293,6 +315,7 @@ public partial class RemoteDesktopViewerWindow : Window
         {
             ushort vk = (ushort)(wParam.ToInt64() & 0xFFFF);
             bool isUp = msg is WM_KEYUP or WM_SYSKEYUP;
+            bool shiftDown = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
             bool ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             bool altDown = (GetKeyState(VK_MENU) & 0x8000) != 0;
 
@@ -310,6 +333,9 @@ public partial class RemoteDesktopViewerWindow : Window
 
             if (_session.GrantedPermission == RemoteAccessPermission.Control && IsActive)
             {
+                if (!isUp && ((ctrlDown && !altDown && vk == 0x56) || (shiftDown && !ctrlDown && !altDown && vk == VK_INSERT)))
+                    BeforePasteShortcut?.Invoke(this, EventArgs.Empty);
+
                 long lp = lParam.ToInt64();
                 ushort scanCode = (ushort)((lp >> 16) & 0xFF);
                 bool extended = ((lp >> 24) & 1) != 0;
@@ -632,8 +658,11 @@ public partial class RemoteDesktopViewerWindow : Window
     private void OnSessionTelemetryUpdated(object? sender, RemoteSessionTelemetry t) =>
         Dispatcher.BeginInvoke(() =>
         {
+            string fpsLabel = t.IsIdle && t.Width > 0
+                ? AppLocalization.T("Str_Remote_TelemetryIdle")
+                : $"{t.Fps:0} FPS";
             string txt = t.Width > 0
-                ? $"{t.Width}×{t.Height} · {t.Fps:0} FPS · {t.RttMs}ms"
+                ? $"{t.Width}×{t.Height} · {fpsLabel} · {t.RttMs}ms"
                 : $"{t.Fps:0} FPS · {t.RttMs}ms";
             TelemetryText.Text = txt;
             _fullscreenBar?.UpdateTelemetry(txt);
@@ -855,8 +884,23 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.SendReleaseAllInputs();
     }
 
+    private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        // Stop decode thread & detach GPU renderer BEFORE WPF destroys the child HWND & D3D11 SwapChain!
+        TeardownSessionBeforeHwndDestroy();
+    }
+
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        TeardownSessionBeforeHwndDestroy();
+        _videoHost.Dispose();
+    }
+
+    private void TeardownSessionBeforeHwndDestroy()
+    {
+        if (Interlocked.Exchange(ref _sessionTornDown, 1) != 0)
+            return;
+
         _toastTimer.Stop();
         _fullscreenPollTimer.Stop();
         _keyboardHook.Dispose();
@@ -867,8 +911,9 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.CursorShapeUpdated -= OnSessionCursorShapeUpdated;
         _session.CursorMoved -= OnSessionCursorMoved;
         _session.TelemetryUpdated -= OnSessionTelemetryUpdated;
+        _session.GpuRendererFallbackRequested -= OnGpuRendererFallbackRequested;
         _session.Disconnected -= OnSessionDisconnected;
+        _session.AttachGpuRenderer(null);
         _session.Dispose();
-        _videoHost.Dispose();
     }
 }

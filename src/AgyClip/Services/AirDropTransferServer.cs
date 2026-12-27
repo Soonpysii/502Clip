@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using AgyClip.Infrastructure;
 using AgyClip.Models;
 
 namespace AgyClip.Services;
@@ -803,12 +804,36 @@ public sealed class AirDropTransferServer : IDisposable
 
                         case AirDropCommand.RemoteControlRequest:
                             if (RemoteControlRequestHandler is not null)
-                                await RemoteControlRequestHandler(socket, stream, len, remoteIp, ct).ConfigureAwait(false);
+                            {
+                                try
+                                {
+                                    await RemoteControlRequestHandler(socket, stream, len, remoteIp, ct).ConfigureAwait(false);
+                                }
+                                catch (OperationCanceledException) { }
+                                catch (IOException) { }
+                                catch (SocketException) { }
+                                catch (Exception ex)
+                                {
+                                    AppLogger.LogError("AirDropTransferServer.RemoteControlRequest", ex);
+                                }
+                            }
                             return;
 
                         case AirDropCommand.RemoteMediaOpen:
                             if (RemoteMediaOpenHandler is not null)
-                                await RemoteMediaOpenHandler(socket, stream, len, remoteIp, ct).ConfigureAwait(false);
+                            {
+                                try
+                                {
+                                    await RemoteMediaOpenHandler(socket, stream, len, remoteIp, ct).ConfigureAwait(false);
+                                }
+                                catch (OperationCanceledException) { }
+                                catch (IOException) { }
+                                catch (SocketException) { }
+                                catch (Exception ex)
+                                {
+                                    AppLogger.LogError("AirDropTransferServer.RemoteMediaOpen", ex);
+                                }
+                            }
                             return;
                     }
                 }

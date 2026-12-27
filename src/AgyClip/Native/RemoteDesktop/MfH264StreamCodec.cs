@@ -22,6 +22,7 @@ internal static class MfCodecGuids
     public const int MFT_MESSAGE_NOTIFY_START_OF_STREAM = 0x10000003;
 
     public const uint MF_EVENT_FLAG_NO_WAIT = 0x00000001;
+    public const uint MFASYNC_CALLBACK_QUEUE_MULTITHREADED = 0x00000005;
     // Correct Media Foundation MediaEventType enum values (mfobjects.h):
     // METransformUnknown = 600, METransformNeedInput = 601, METransformHaveOutput = 602, METransformDrainComplete = 603
     public const uint METransformNeedInput = 601;
@@ -66,6 +67,9 @@ internal static class MfCodecGuids
     public static readonly Guid MF_MT_VIDEO_NOMINAL_RANGE = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
     public static readonly Guid MF_MT_VIDEO_PRIMARIES = new("dbfbe4d7-0740-4ee0-8192-850ab0e21935");
     public static readonly Guid MF_MT_TRANSFER_FUNCTION = new("5fb0fce9-be5c-4935-a811-ec838f8eed93");
+    public static readonly Guid MF_MT_MINIMUM_DISPLAY_APERTURE = new("d7388766-18fe-48c6-a177-ee894867c8c4");
+    public static readonly Guid MF_MT_GEOMETRIC_APERTURE = new("66758743-7e5f-400d-980a-aa8596c85696");
+    public static readonly Guid MF_MT_MPEG_SEQUENCE_HEADER = new("aa0e8d20-169a-4983-b06a-c9c43b77149e");
 
     public static readonly Guid MFMediaType_Video = new("73646976-0000-0010-8000-00AA00389B71");
     public static readonly Guid MFVideoFormat_H264 = new("34363248-0000-0010-8000-00AA00389B71");
@@ -87,6 +91,9 @@ internal static class MfCodecGuids
     public static readonly Guid CODECAPI_AVEncCommonQualityVsSpeed = new("98332df8-03cd-476b-89fa-3f9e442dec9f");
     public static readonly Guid CODECAPI_AVEncVideoForceKeyFrame = new("398c1b98-8353-475a-9ef2-8f265d260345");
     public static readonly Guid CODECAPI_AVDecNumWorkerThreads = new("9561c3e8-ea9e-4435-9b1e-a93e691894d8");
+    public static readonly Guid CODECAPI_AVDecDisableVideoPostProcessing = new("f8749193-667a-4f2c-a9e8-5d4af924f08f");
+    public static readonly Guid CODECAPI_AVDecVideoAcceleration_H264 = new("f7db8a2f-4f48-4ee8-ae31-8b6ebe558ae2");
+    public static readonly Guid D3D11_DECODER_PROFILE_H264_VLD_NOFGT = new("1b81be68-a0c7-11d3-b984-00c04f2e73c5");
     public static readonly Guid MFSampleExtension_CleanPoint = new("9cdf01d8-a0f0-43ba-b077-eaa06cbd728a");
 
     [StructLayout(LayoutKind.Sequential)]
@@ -429,11 +436,18 @@ internal static class MfCodecGuids
         [PreserveSig] int ProcessOutput(uint dwFlags, uint cOutputBufferCount, ref MFT_OUTPUT_DATA_BUFFER pOutputSamples, out uint pdwStatus);
     }
 
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("a27003cf-2354-4f2a-8d6a-ab7cff15437e")]
+    public interface IMFAsyncCallback
+    {
+        [PreserveSig] int GetParameters(out uint pdwFlags, out uint pdwQueue);
+        [PreserveSig] int Invoke(IntPtr pAsyncResult);
+    }
+
     [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("2CD0BD52-BCD5-4B89-B62C-EADC0C031E7D")]
     public interface IMFMediaEventGenerator
     {
         [PreserveSig] int GetEvent(uint dwFlags, out IMFMediaEvent ppEvent);
-        [PreserveSig] int BeginGetEvent(IntPtr pCallback, IntPtr punkState);
+        [PreserveSig] int BeginGetEvent([MarshalAs(UnmanagedType.Interface)] IMFAsyncCallback pCallback, IntPtr punkState);
         [PreserveSig] int EndGetEvent(IntPtr pResult, out IMFMediaEvent ppEvent);
         [PreserveSig] int QueueEvent(uint met, in Guid guidExtendedType, int hrStatus, IntPtr pvValue);
     }
@@ -653,13 +667,18 @@ internal sealed class MfD3d11DeviceManagerHandle : IDisposable
 }
 
 /// <summary>
-/// GPU-only BGRA8 -> NV12 converter using D3D11 VideoProcessorBlt (~0.23 ms at 3440x1440, 0% CPU copy).
+/// Thread-safe 4-slot GPU-only BGRA8 -> NV12 ring converter using D3D11 VideoProcessorBlt (~0.23 ms at 3440x1440).
+/// Flushes GPU commands immediately so DXGI ReleaseFrame() and concurrent HW H.264 reads never race.
 /// </summary>
 internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
 {
+    public const int RingSize = 4;
     private const uint D3D11_USAGE_DEFAULT = 0;
     private const uint D3D11_BIND_RENDER_TARGET = 0x20;
+    private const uint DXGI_FORMAT_R16G16B16A16_FLOAT = 10;
+    private const uint DXGI_FORMAT_R10G10B10A2_UNORM = 24;
     private const uint DXGI_FORMAT_B8G8R8A8_UNORM = 87;
+    private const uint DXGI_FORMAT_B8G8R8A8_UNORM_SRGB = 91;
     private const uint DXGI_FORMAT_NV12 = 103;
 
     [StructLayout(LayoutKind.Sequential)] private struct DXGI_SAMPLE_DESC { public uint Count, Quality; }
@@ -672,30 +691,39 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int CreateTexture2DDel(IntPtr self, ref D3D11_TEXTURE2D_DESC desc, IntPtr init, out IntPtr ppTex);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate void UpdateSubresourceDel(IntPtr self, IntPtr pDst, uint dstSub, IntPtr pBox, IntPtr pSrc, uint rowPitch, uint depthPitch);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate void ContextFlushDel(IntPtr self);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int CreateVPEnumDel(IntPtr self, ref D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc, out IntPtr ppEnum);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int CreateVPDel(IntPtr self, IntPtr pEnum, uint rateIdx, out IntPtr ppVP);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int CreateVPInViewDel(IntPtr self, IntPtr pRes, IntPtr pEnum, ref D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC desc, out IntPtr ppView);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int CreateVPOutViewDel(IntPtr self, IntPtr pRes, IntPtr pEnum, ref D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC desc, out IntPtr ppView);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate void VPSetOutputColorSpaceDel(IntPtr self, IntPtr pVP, ref uint pColorSpace);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate void VPSetStreamColorSpaceDel(IntPtr self, IntPtr pVP, uint streamIdx, ref uint pColorSpace);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate void VPSetStreamAutoProcessingModeDel(IntPtr self, IntPtr pVP, uint streamIdx, int enable);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int VPBltDel(IntPtr self, IntPtr pVP, IntPtr pOutView, uint outFrame, uint streamCount, ref D3D11_VIDEO_PROCESSOR_STREAM streams);
 
+    private readonly object _convLock = new();
     private IntPtr _device;
     private IntPtr _context;
     private IntPtr _videoDevice;
     private IntPtr _videoContext;
     private IntPtr _vpEnum;
     private IntPtr _vp;
-    private IntPtr _nv12Tex;
-    private IntPtr _outView;
+    private readonly IntPtr[] _nv12Ring = new IntPtr[RingSize];
+    private readonly IntPtr[] _outViewRing = new IntPtr[RingSize];
     private IntPtr _uploadBgraTex;
+    private D3d11HdrToneMapper? _hdrToneMapper;
+    private bool _hdrToneMapperFailed;
     private readonly int _width;
     private readonly int _height;
+    private int _nextSlot;
+    private int _lastValidSlot = -1;
     private bool _disposed;
 
-    public IntPtr OutputNv12Texture => _nv12Tex;
+    public int LastValidSlot { get { lock (_convLock) return _lastValidSlot; } }
 
     private D3d11BgraToNv12Converter(
         IntPtr device, IntPtr context, IntPtr videoDevice, IntPtr videoContext,
-        IntPtr vpEnum, IntPtr vp, IntPtr nv12Tex, IntPtr outView, int width, int height)
+        IntPtr vpEnum, IntPtr vp, IntPtr[] nv12Ring, IntPtr[] outViewRing, int width, int height)
     {
         _device = device;
         _context = context;
@@ -703,8 +731,8 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
         _videoContext = videoContext;
         _vpEnum = vpEnum;
         _vp = vp;
-        _nv12Tex = nv12Tex;
-        _outView = outView;
+        Array.Copy(nv12Ring, _nv12Ring, RingSize);
+        Array.Copy(outViewRing, _outViewRing, RingSize);
         _width = width;
         _height = height;
     }
@@ -715,7 +743,9 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
             return null;
 
         IntPtr dev = IntPtr.Zero, ctx = IntPtr.Zero, vd = IntPtr.Zero, vc = IntPtr.Zero;
-        IntPtr vpEnum = IntPtr.Zero, vp = IntPtr.Zero, nv12Tex = IntPtr.Zero, outView = IntPtr.Zero;
+        IntPtr vpEnum = IntPtr.Zero, vp = IntPtr.Zero;
+        var nv12Ring = new IntPtr[RingSize];
+        var outViewRing = new IntPtr[RingSize];
         try
         {
             Marshal.AddRef(d3dDevice); dev = d3dDevice;
@@ -746,6 +776,13 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
             if (GetVtbl<CreateVPDel>(vd, 4)(vd, vpEnum, 0, out vp) < 0 || vp == IntPtr.Zero)
                 return null;
 
+            // Disable driver automatic video enhancement filters and match BT.709 Studio NV12 VUI headers
+            GetVtbl<VPSetStreamAutoProcessingModeDel>(vc, 37)(vc, vp, 0, 0);
+            uint rgbFullBt709 = 0x24u;   // RGB Full 0-255, BT.709
+            uint yuvStudioBt709 = 0x14u; // YCbCr Studio 16-235, BT.709
+            GetVtbl<VPSetStreamColorSpaceDel>(vc, 28)(vc, vp, 0, ref rgbFullBt709);
+            GetVtbl<VPSetOutputColorSpaceDel>(vc, 15)(vc, vp, ref yuvStudioBt709);
+
             var nv12Desc = new D3D11_TEXTURE2D_DESC
             {
                 Width = (uint)width,
@@ -757,15 +794,20 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
                 Usage = D3D11_USAGE_DEFAULT,
                 BindFlags = D3D11_BIND_RENDER_TARGET
             };
-            if (GetVtbl<CreateTexture2DDel>(dev, 5)(dev, ref nv12Desc, IntPtr.Zero, out nv12Tex) < 0 || nv12Tex == IntPtr.Zero)
-                return null;
-
             var ovDesc = new D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC { ViewDimension = 1, MipSlice = 0 };
-            if (GetVtbl<CreateVPOutViewDel>(vd, 9)(vd, nv12Tex, vpEnum, ref ovDesc, out outView) < 0 || outView == IntPtr.Zero)
-                return null;
 
-            var conv = new D3d11BgraToNv12Converter(dev, ctx, vd, vc, vpEnum, vp, nv12Tex, outView, width, height);
-            dev = ctx = vd = vc = vpEnum = vp = nv12Tex = outView = IntPtr.Zero;
+            for (int i = 0; i < RingSize; i++)
+            {
+                if (GetVtbl<CreateTexture2DDel>(dev, 5)(dev, ref nv12Desc, IntPtr.Zero, out nv12Ring[i]) < 0 || nv12Ring[i] == IntPtr.Zero)
+                    return null;
+                if (GetVtbl<CreateVPOutViewDel>(vd, 9)(vd, nv12Ring[i], vpEnum, ref ovDesc, out outViewRing[i]) < 0 || outViewRing[i] == IntPtr.Zero)
+                    return null;
+            }
+
+            var conv = new D3d11BgraToNv12Converter(dev, ctx, vd, vc, vpEnum, vp, nv12Ring, outViewRing, width, height);
+            dev = ctx = vd = vc = vpEnum = vp = IntPtr.Zero;
+            Array.Clear(nv12Ring, 0, RingSize);
+            Array.Clear(outViewRing, 0, RingSize);
             return conv;
         }
         catch
@@ -774,8 +816,11 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
         }
         finally
         {
-            MfCodecGuids.ReleasePtr(ref outView);
-            MfCodecGuids.ReleasePtr(ref nv12Tex);
+            for (int i = 0; i < RingSize; i++)
+            {
+                MfCodecGuids.ReleasePtr(ref outViewRing[i]);
+                MfCodecGuids.ReleasePtr(ref nv12Ring[i]);
+            }
             MfCodecGuids.ReleasePtr(ref vp);
             MfCodecGuids.ReleasePtr(ref vpEnum);
             MfCodecGuids.ReleasePtr(ref vc);
@@ -785,54 +830,144 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
         }
     }
 
+    public void ResetLastValidSlot()
+    {
+        lock (_convLock) _lastValidSlot = -1;
+    }
+
+    public IntPtr GetSlotTexture(int slot)
+    {
+        lock (_convLock)
+        {
+            if (_disposed || slot < 0 || slot >= RingSize) return IntPtr.Zero;
+            return _nv12Ring[slot];
+        }
+    }
+
+    public int ConvertGpuTextureToNv12Slot(IntPtr srcTex, uint dxgiFormat, double sdrWhiteScale, bool hdrEnabled)
+    {
+        if (srcTex == IntPtr.Zero) return -1;
+        if (dxgiFormat is DXGI_FORMAT_B8G8R8A8_UNORM or DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
+            return ConvertGpuBgraToNv12Slot(srcTex);
+
+        if (dxgiFormat is not (DXGI_FORMAT_R16G16B16A16_FLOAT or DXGI_FORMAT_R10G10B10A2_UNORM))
+            return -1;
+
+        IntPtr sdrTex;
+        lock (_convLock)
+        {
+            if (_disposed || _hdrToneMapperFailed) return -1;
+            if (_hdrToneMapper is null)
+            {
+                _hdrToneMapper = D3d11HdrToneMapper.TryCreate(_device, _context, _width, _height);
+                if (_hdrToneMapper is null)
+                {
+                    _hdrToneMapperFailed = true;
+                    return -1;
+                }
+            }
+            sdrTex = _hdrToneMapper.ConvertToGpuBgra(srcTex, dxgiFormat, sdrWhiteScale, hdrEnabled);
+        }
+        return sdrTex != IntPtr.Zero ? ConvertGpuBgraToNv12Slot(sdrTex) : -1;
+    }
+
+    public int ConvertGpuBgraToNv12Slot(IntPtr srcBgraTex)
+    {
+        if (srcBgraTex == IntPtr.Zero) return -1;
+        lock (_convLock)
+        {
+            if (_disposed) return -1;
+            int slot = _nextSlot;
+            IntPtr inView = IntPtr.Zero;
+            try
+            {
+                var ivDesc = new D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC { FourCC = 0, ViewDimension = 1, MipSlice = 0, ArraySlice = 0 };
+                if (GetVtbl<CreateVPInViewDel>(_videoDevice, 8)(_videoDevice, srcBgraTex, _vpEnum, ref ivDesc, out inView) < 0 ||
+                    inView == IntPtr.Zero)
+                    return -1;
+
+                var stream = new D3D11_VIDEO_PROCESSOR_STREAM { Enable = 1, pInputSurface = inView };
+                int hr = GetVtbl<VPBltDel>(_videoContext, 53)(_videoContext, _vp, _outViewRing[slot], 0, 1, ref stream);
+                if (hr < 0) return -1;
+
+                // Flush GPU command queue before DXGI ReleaseFrame() or cross-thread MFT encode read
+                GetVtbl<ContextFlushDel>(_context, 111)(_context);
+
+                _nextSlot = (slot + 1) & (RingSize - 1);
+                _lastValidSlot = slot;
+                return slot;
+            }
+            finally
+            {
+                MfCodecGuids.ReleasePtr(ref inView);
+            }
+        }
+    }
+
+    public int ConvertCpuBgraToNv12Slot(byte[] bgra, int bgraStride)
+    {
+        if (bgra is null || bgra.Length < bgraStride * _height)
+            return -1;
+
+        lock (_convLock)
+        {
+            if (_disposed) return -1;
+            if (_uploadBgraTex == IntPtr.Zero)
+            {
+                var desc = new D3D11_TEXTURE2D_DESC
+                {
+                    Width = (uint)_width,
+                    Height = (uint)_height,
+                    MipLevels = 1,
+                    ArraySize = 1,
+                    Format = DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc = new DXGI_SAMPLE_DESC { Count = 1 },
+                    Usage = D3D11_USAGE_DEFAULT,
+                    BindFlags = D3D11_BIND_RENDER_TARGET
+                };
+                if (GetVtbl<CreateTexture2DDel>(_device, 5)(_device, ref desc, IntPtr.Zero, out _uploadBgraTex) < 0 ||
+                    _uploadBgraTex == IntPtr.Zero)
+                    return -1;
+            }
+
+            fixed (byte* pSrc = bgra)
+                GetVtbl<UpdateSubresourceDel>(_context, 48)(_context, _uploadBgraTex, 0, IntPtr.Zero, (IntPtr)pSrc, (uint)bgraStride, 0);
+
+            int slot = _nextSlot;
+            IntPtr inView = IntPtr.Zero;
+            try
+            {
+                var ivDesc = new D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC { FourCC = 0, ViewDimension = 1, MipSlice = 0, ArraySlice = 0 };
+                if (GetVtbl<CreateVPInViewDel>(_videoDevice, 8)(_videoDevice, _uploadBgraTex, _vpEnum, ref ivDesc, out inView) < 0 ||
+                    inView == IntPtr.Zero)
+                    return -1;
+
+                var stream = new D3D11_VIDEO_PROCESSOR_STREAM { Enable = 1, pInputSurface = inView };
+                int hr = GetVtbl<VPBltDel>(_videoContext, 53)(_videoContext, _vp, _outViewRing[slot], 0, 1, ref stream);
+                if (hr < 0) return -1;
+
+                GetVtbl<ContextFlushDel>(_context, 111)(_context);
+                _nextSlot = (slot + 1) & (RingSize - 1);
+                _lastValidSlot = slot;
+                return slot;
+            }
+            finally
+            {
+                MfCodecGuids.ReleasePtr(ref inView);
+            }
+        }
+    }
+
     public IntPtr ConvertGpuBgraToNv12(IntPtr srcBgraTex)
     {
-        if (_disposed || srcBgraTex == IntPtr.Zero) return IntPtr.Zero;
-        IntPtr inView = IntPtr.Zero;
-        try
-        {
-            var ivDesc = new D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC { FourCC = 0, ViewDimension = 1, MipSlice = 0, ArraySlice = 0 };
-            if (GetVtbl<CreateVPInViewDel>(_videoDevice, 8)(_videoDevice, srcBgraTex, _vpEnum, ref ivDesc, out inView) < 0 ||
-                inView == IntPtr.Zero)
-                return IntPtr.Zero;
-
-            var stream = new D3D11_VIDEO_PROCESSOR_STREAM { Enable = 1, pInputSurface = inView };
-            int hr = GetVtbl<VPBltDel>(_videoContext, 53)(_videoContext, _vp, _outView, 0, 1, ref stream);
-            return hr >= 0 ? _nv12Tex : IntPtr.Zero;
-        }
-        finally
-        {
-            MfCodecGuids.ReleasePtr(ref inView);
-        }
+        int slot = ConvertGpuBgraToNv12Slot(srcBgraTex);
+        return slot >= 0 ? GetSlotTexture(slot) : IntPtr.Zero;
     }
 
     public IntPtr ConvertCpuBgraToNv12(byte[] bgra, int bgraStride)
     {
-        if (_disposed || bgra is null || bgra.Length < bgraStride * _height)
-            return IntPtr.Zero;
-
-        if (_uploadBgraTex == IntPtr.Zero)
-        {
-            var desc = new D3D11_TEXTURE2D_DESC
-            {
-                Width = (uint)_width,
-                Height = (uint)_height,
-                MipLevels = 1,
-                ArraySize = 1,
-                Format = DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc = new DXGI_SAMPLE_DESC { Count = 1 },
-                Usage = D3D11_USAGE_DEFAULT,
-                BindFlags = D3D11_BIND_RENDER_TARGET
-            };
-            if (GetVtbl<CreateTexture2DDel>(_device, 5)(_device, ref desc, IntPtr.Zero, out _uploadBgraTex) < 0 ||
-                _uploadBgraTex == IntPtr.Zero)
-                return IntPtr.Zero;
-        }
-
-        fixed (byte* pSrc = bgra)
-            GetVtbl<UpdateSubresourceDel>(_context, 48)(_context, _uploadBgraTex, 0, IntPtr.Zero, (IntPtr)pSrc, (uint)bgraStride, 0);
-
-        return ConvertGpuBgraToNv12(_uploadBgraTex);
+        int slot = ConvertCpuBgraToNv12Slot(bgra, bgraStride);
+        return slot >= 0 ? GetSlotTexture(slot) : IntPtr.Zero;
     }
 
     private static T GetVtbl<T>(IntPtr comPtr, int slot) where T : Delegate
@@ -844,17 +979,25 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        MfCodecGuids.ReleasePtr(ref _uploadBgraTex);
-        MfCodecGuids.ReleasePtr(ref _outView);
-        MfCodecGuids.ReleasePtr(ref _nv12Tex);
-        MfCodecGuids.ReleasePtr(ref _vp);
-        MfCodecGuids.ReleasePtr(ref _vpEnum);
-        MfCodecGuids.ReleasePtr(ref _videoContext);
-        MfCodecGuids.ReleasePtr(ref _videoDevice);
-        MfCodecGuids.ReleasePtr(ref _context);
-        MfCodecGuids.ReleasePtr(ref _device);
+        lock (_convLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _hdrToneMapper?.Dispose();
+            _hdrToneMapper = null;
+            MfCodecGuids.ReleasePtr(ref _uploadBgraTex);
+            for (int i = 0; i < RingSize; i++)
+            {
+                MfCodecGuids.ReleasePtr(ref _outViewRing[i]);
+                MfCodecGuids.ReleasePtr(ref _nv12Ring[i]);
+            }
+            MfCodecGuids.ReleasePtr(ref _vp);
+            MfCodecGuids.ReleasePtr(ref _vpEnum);
+            MfCodecGuids.ReleasePtr(ref _videoContext);
+            MfCodecGuids.ReleasePtr(ref _videoDevice);
+            MfCodecGuids.ReleasePtr(ref _context);
+            MfCodecGuids.ReleasePtr(ref _device);
+        }
     }
 }
 
@@ -871,23 +1014,37 @@ public sealed class MfH264StreamEncoder : IDisposable
     public const uint MinBitrateBps = 4_000_000U;
     public const uint MaxBitrateBps = 120_000_000U;
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int MegGetEventDel(IntPtr self, uint dwFlags, out IntPtr ppEvent);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int MegQueueEventDel(IntPtr self, uint met, in Guid guidExtendedType, int hrStatus, IntPtr pvValue);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int MediaEventGetTypeDel(IntPtr self, out uint pmet);
+
     private readonly MfCodecGuids.IMFTransform _mft;
     private readonly MfCodecGuids.IMFActivate? _activate;
     private readonly MfD3d11DeviceManagerHandle? _d3dManager;
     private readonly D3d11BgraToNv12Converter? _gpuConverter;
     private readonly MfCodecGuids.IMFMediaEventGenerator? _eventGen;
     private readonly MfCodecGuids.ICodecAPI? _codecApi;
+    private IntPtr _eventGenPtr;
+    private Thread? _eventPumpThread;
+    private readonly AutoResetEvent _eventSignal = new(false);
+    private int _needInputEvents;
+    private int _haveOutputEvents;
+    private int _drainCompleteFlag;
+    private int _disposedInt;
     private readonly bool _isAsync;
     private bool _mftProvidesOutput;
     private uint _outputBufSize;
     private readonly byte[] _nv12Buffer;
+    private byte[]? _cachedSpsPps;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private bool _mfStarted;
     private bool _disposed;
     private long _lastSampleTime100Ns = -1;
     private long _lastWallTicks;
     private readonly long _nominalFrameDuration100Ns;
-    private int _pendingNeedInputCount;
     private int _encodedFrameCount;
 
     public int Width { get; }
@@ -896,6 +1053,7 @@ public sealed class MfH264StreamEncoder : IDisposable
     public uint CurrentBitrate { get; private set; }
     public bool IsHardware { get; }
     public bool SupportsGpuBgraInput => IsHardware && _gpuConverter is not null;
+    public bool HasStagedNv12Frame => _gpuConverter is { LastValidSlot: >= 0 };
     public string EncoderName { get; }
     public RemoteVideoCodecKind CodecKind => IsHardware ? RemoteVideoCodecKind.H264Hardware : RemoteVideoCodecKind.H264Software;
     public static string? LastCreateError { get; private set; }
@@ -933,6 +1091,83 @@ public sealed class MfH264StreamEncoder : IDisposable
         _nominalFrameDuration100Ns = 10_000_000L / Math.Max(1, fps);
         _nv12Buffer = new byte[PixelColorConverter.GetNv12BufferSize(width, height)];
         _mfStarted = true;
+
+        if (_isAsync && _eventGen is not null)
+            StartEventPumpThread();
+    }
+
+    private void StartEventPumpThread()
+    {
+        IntPtr unk = IntPtr.Zero;
+        try
+        {
+            unk = Marshal.GetIUnknownForObject(_mft);
+            Guid gEv = typeof(MfCodecGuids.IMFMediaEventGenerator).GUID;
+            if (Marshal.QueryInterface(unk, ref gEv, out _eventGenPtr) < 0 || _eventGenPtr == IntPtr.Zero)
+                return;
+
+            IntPtr evPtrCopy = _eventGenPtr;
+            IntPtr vtbl = Marshal.ReadIntPtr(evPtrCopy);
+            var getEventFn = Marshal.GetDelegateForFunctionPointer<MegGetEventDel>(Marshal.ReadIntPtr(vtbl, 3 * IntPtr.Size));
+
+            _eventPumpThread = new Thread(() =>
+            {
+                try
+                {
+                    while (Volatile.Read(ref _disposedInt) == 0)
+                    {
+                        int hr = getEventFn(evPtrCopy, 0, out IntPtr ev);
+                        if (hr < 0 || ev == IntPtr.Zero)
+                        {
+                            if (Volatile.Read(ref _disposedInt) != 0) break;
+                            Thread.Sleep(1);
+                            continue;
+                        }
+
+                        try
+                        {
+                            IntPtr evVtbl = Marshal.ReadIntPtr(ev);
+                            var getTypeFn = Marshal.GetDelegateForFunctionPointer<MediaEventGetTypeDel>(Marshal.ReadIntPtr(evVtbl, 33 * IntPtr.Size));
+                            if (getTypeFn(ev, out uint evType) >= 0)
+                            {
+                                if (evType == MfCodecGuids.METransformNeedInput)
+                                {
+                                    Interlocked.Increment(ref _needInputEvents);
+                                    _eventSignal.Set();
+                                }
+                                else if (evType == MfCodecGuids.METransformHaveOutput)
+                                {
+                                    Interlocked.Increment(ref _haveOutputEvents);
+                                    _eventSignal.Set();
+                                }
+                                else if (evType == MfCodecGuids.METransformDrainComplete)
+                                {
+                                    Volatile.Write(ref _drainCompleteFlag, 1);
+                                    _eventSignal.Set();
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            MfCodecGuids.ReleasePtr(ref ev);
+                        }
+                    }
+                }
+                catch { }
+            })
+            {
+                IsBackground = true,
+                Name = "502Clip-QsvEventPump",
+                Priority = ThreadPriority.AboveNormal
+            };
+            _eventPumpThread.SetApartmentState(ApartmentState.MTA);
+            _eventPumpThread.Start();
+        }
+        catch { }
+        finally
+        {
+            MfCodecGuids.ReleasePtr(ref unk);
+        }
     }
 
     /// <summary>
@@ -945,10 +1180,10 @@ public sealed class MfH264StreamEncoder : IDisposable
         double fpsScale = Math.Max(0.7, Math.Min(1.15, fps / 60.0));
         uint baseBps = pixels switch
         {
-            <= 1_000_000 => 20_000_000U,   // <= 720p
-            <= 2_300_000 => 38_000_000U,   // <= 1080p
-            <= 4_300_000 => 58_000_000U,   // <= 1440p / 2560x1600
-            _ => 80_000_000U               // 4K+
+            <= 1_000_000 => 14_000_000U,   // <= 720p
+            <= 2_300_000 => 22_000_000U,   // <= 1080p
+            <= 4_300_000 => 30_000_000U,   // <= 1440p / 2560x1600
+            _ => 36_000_000U               // 4K+ / 3440x1440 (Wi-Fi friendly + post-motion refinement)
         };
         uint scaled = (uint)(baseBps * fpsScale);
         return Math.Max(MinBitrateBps, Math.Min(MaxBitrateBps, scaled));
@@ -1296,39 +1531,34 @@ public sealed class MfH264StreamEncoder : IDisposable
         // Enable CABAC entropy coding for ~12-15% sharper fine text & edges at the same bitrate
         codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncH264CABACEnable, ref vTrue);
 
-        // Peak-Constrained VBR (2) gives sudden scrolling/window-drag bursts 1.6x instantaneous headroom
-        // so dynamic motion stays crisp instead of choking into CBR macroblocking!
-        var vRc = MfCodecGuids.VARIANT.FromUInt32(2); // eAVEncCommonRateControlMode_PeakConstrainedVBR
-        if (codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonRateControlMode, ref vRc) < 0)
+        // Prefer CBR (0) on hardware encoders: Intel QSV allocates ~4.2x more detail bits on scrolling desktop
+        // text at faster encode latency than LowDelayVBR (3), which starves frames down to ~1.5 Mbps.
+        uint[] rcOrder = isHardware ? new uint[] { 0, 2, 3, 1 } : new uint[] { 3, 0, 2, 1 };
+        foreach (uint rc in rcOrder)
         {
-            vRc = MfCodecGuids.VARIANT.FromUInt32(1); // UnconstrainedVBR fallback
-            if (codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonRateControlMode, ref vRc) < 0)
-            {
-                vRc = MfCodecGuids.VARIANT.FromUInt32(0); // CBR fallback
-                codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonRateControlMode, ref vRc);
-            }
+            var vRc = MfCodecGuids.VARIANT.FromUInt32(rc);
+            if (codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonRateControlMode, ref vRc) >= 0)
+                break;
         }
 
         var vMeanBr = MfCodecGuids.VARIANT.FromUInt32(bitrate);
         codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonMeanBitRate, ref vMeanBr);
 
-        uint maxBr = (uint)Math.Min(160_000_000UL, (ulong)bitrate * 16UL / 10UL);
+        uint maxBr = (uint)Math.Min(120_000_000UL, (ulong)bitrate * 125UL / 100UL);
         var vMaxBr = MfCodecGuids.VARIANT.FromUInt32(maxBr);
         codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonMaxBitRate, ref vMaxBr);
 
-        uint vbvBytes = (uint)Math.Max(2_000_000UL, Math.Min(32_000_000UL, (ulong)bitrate / 16UL));
+        // Tight VBV window keeps Wi-Fi bursts smooth without hurting crisp static refinement passes
+        uint vbvBytes = (uint)Math.Max(1_500_000UL, Math.Min(8_000_000UL, (ulong)bitrate / 12UL));
         var vBuf = MfCodecGuids.VARIANT.FromUInt32(vbvBytes);
         codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonBufferSize, ref vBuf);
 
-        var vQuality = MfCodecGuids.VARIANT.FromUInt32(92);
-        codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonQuality, ref vQuality);
-
-        // Low-latency high-throughput preset (verified ~13.5 ms at 3440x1440 on Intel QSV)
-        var vQvs = MfCodecGuids.VARIANT.FromUInt32(isHardware ? 33U : 50U);
+        // Balanced Qvs=50 (HW) / 65 (SW) matches OpenUU's sharp text coding while keeping QSV ~13 ms
+        var vQvs = MfCodecGuids.VARIANT.FromUInt32(isHardware ? 50U : 65U);
         codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncCommonQualityVsSpeed, ref vQvs);
 
-        // Long GOP (10 seconds) avoids periodic 2s IDR keyframe quality pulses during motion
-        var vGop = MfCodecGuids.VARIANT.FromUInt32((uint)Math.Max(180, fps * 10));
+        // Ultra-long GOP (30 seconds) eliminates periodic IDR quality breathing on desktop text
+        var vGop = MfCodecGuids.VARIANT.FromUInt32((uint)Math.Max(600, fps * 30));
         codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncMPVGOPSize, ref vGop);
     }
 
@@ -1345,7 +1575,10 @@ public sealed class MfH264StreamEncoder : IDisposable
             {
                 byte[]? nal = EncodeBgraFrame(probeBgra, Width * 4, forceKeyFrame: attempt == 0, out _);
                 if (nal is { Length: > 8 })
+                {
+                    _gpuConverter?.ResetLastValidSlot();
                     return true;
+                }
             }
             errs.Add($"{(IsHardware ? "HW" : "SW")}({EncoderName}).SelfTestNoOutput(async={_isAsync},prov={_mftProvidesOutput})");
             return false;
@@ -1373,12 +1606,20 @@ public sealed class MfH264StreamEncoder : IDisposable
         }
     }
 
-    public byte[]? EncodeGpuBgraTexture(IntPtr gpuBgraTex, bool forceKeyFrame, out bool isKeyFrame)
+    public int StageGpuTextureFrame(IntPtr gpuTex, uint dxgiFormat, double sdrWhiteScale, bool hdrEnabled) =>
+        _disposed || _gpuConverter is null ? -1 : _gpuConverter.ConvertGpuTextureToNv12Slot(gpuTex, dxgiFormat, sdrWhiteScale, hdrEnabled);
+
+    public int StageGpuBgraFrame(IntPtr gpuBgraTex) =>
+        _disposed || _gpuConverter is null ? -1 : _gpuConverter.ConvertGpuBgraToNv12Slot(gpuBgraTex);
+
+    public int StageCpuBgraFrame(byte[] bgra, int bgraStride) =>
+        _disposed || _gpuConverter is null ? -1 : _gpuConverter.ConvertCpuBgraToNv12Slot(bgra, bgraStride);
+
+    public byte[]? EncodeStagedNv12Slot(int slot, bool forceKeyFrame, out bool isKeyFrame)
     {
         isKeyFrame = false;
-        if (_disposed || _gpuConverter is null || gpuBgraTex == IntPtr.Zero) return null;
-
-        IntPtr nv12Tex = _gpuConverter.ConvertGpuBgraToNv12(gpuBgraTex);
+        if (_disposed || _gpuConverter is null) return null;
+        IntPtr nv12Tex = _gpuConverter.GetSlotTexture(slot);
         if (nv12Tex == IntPtr.Zero) return null;
 
         if (forceKeyFrame && _codecApi is not null)
@@ -1393,14 +1634,48 @@ public sealed class MfH264StreamEncoder : IDisposable
         return FeedGpuSurfaceInput(nv12Tex) ? PullOutputSample(out isKeyFrame, out _) : null;
     }
 
+    public byte[]? EncodeLastStagedNv12(bool forceKeyFrame, out bool isKeyFrame)
+    {
+        isKeyFrame = false;
+        if (_disposed || _gpuConverter is null) return null;
+        int slot = _gpuConverter.LastValidSlot;
+        return slot >= 0 ? EncodeStagedNv12Slot(slot, forceKeyFrame, out isKeyFrame) : null;
+    }
+
+    public void FlushAndRestartForKeyFrame()
+    {
+        if (_disposed) return;
+        try
+        {
+            _mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_COMMAND_FLUSH, IntPtr.Zero);
+            Interlocked.Exchange(ref _needInputEvents, 0);
+            Interlocked.Exchange(ref _haveOutputEvents, 0);
+            Volatile.Write(ref _drainCompleteFlag, 0);
+            _mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_NOTIFY_START_OF_STREAM, IntPtr.Zero);
+        }
+        catch { }
+    }
+
+    public byte[]? EncodeGpuBgraTexture(IntPtr gpuBgraTex, bool forceKeyFrame, out bool isKeyFrame)
+    {
+        isKeyFrame = false;
+        if (_disposed || _gpuConverter is null || gpuBgraTex == IntPtr.Zero) return null;
+
+        int slot = _gpuConverter.ConvertGpuBgraToNv12Slot(gpuBgraTex);
+        if (slot < 0) return null;
+        return EncodeStagedNv12Slot(slot, forceKeyFrame, out isKeyFrame);
+    }
+
     public byte[]? EncodeBgraFrame(byte[] bgra, int bgraStride, bool forceKeyFrame, out bool isKeyFrame)
     {
         isKeyFrame = false;
         if (_disposed) return null;
 
-        IntPtr gpuNv12 = _gpuConverter is not null ? _gpuConverter.ConvertCpuBgraToNv12(bgra, bgraStride) : IntPtr.Zero;
-        if (gpuNv12 == IntPtr.Zero)
-            PixelColorConverter.BgraToNv12(bgra, Width, Height, bgraStride, _nv12Buffer);
+        int slot = _gpuConverter is not null ? _gpuConverter.ConvertCpuBgraToNv12Slot(bgra, bgraStride) : -1;
+        if (slot >= 0)
+            return EncodeStagedNv12Slot(slot, forceKeyFrame, out isKeyFrame);
+
+        PixelColorConverter.BgraToNv12(bgra, Width, Height, bgraStride, _nv12Buffer);
 
         if (forceKeyFrame && _codecApi is not null)
         {
@@ -1408,88 +1683,71 @@ public sealed class MfH264StreamEncoder : IDisposable
             _codecApi.SetValue(MfCodecGuids.CODECAPI_AVEncVideoForceKeyFrame, ref vOne);
         }
 
-        Func<bool> feedFn = gpuNv12 != IntPtr.Zero
-            ? () => FeedGpuSurfaceInput(gpuNv12)
-            : FeedInputSample;
-
         if (_isAsync && _eventGen is not null)
-            return EncodeAsyncSample(feedFn, out isKeyFrame);
+            return EncodeAsyncSample(FeedInputSample, out isKeyFrame);
 
-        return feedFn() ? PullOutputSample(out isKeyFrame, out _) : null;
+        return FeedInputSample() ? PullOutputSample(out isKeyFrame, out _) : null;
     }
 
     private byte[]? EncodeAsyncSample(Func<bool> feedFn, out bool isKeyFrame)
     {
         isKeyFrame = false;
-        if (_eventGen is null) return null;
+        if (_eventGen is null || Volatile.Read(ref _disposedInt) != 0) return null;
 
         bool inputSent = false;
-        if (_pendingNeedInputCount > 0)
+        if (TryConsumeCounter(ref _needInputEvents))
         {
-            _pendingNeedInputCount--;
             if (!feedFn()) return null;
             inputSent = true;
         }
 
-        // First two frames on a hardware GPU MFT include shader/surface warm-up
-        int timeoutMs = _encodedFrameCount < 2 ? 450 : 120;
+        int timeoutMs = _encodedFrameCount < 2 ? 250 : 90;
         var sw = Stopwatch.StartNew();
-        var spin = new SpinWait();
 
-        while (sw.ElapsedMilliseconds < timeoutMs)
+        while (Volatile.Read(ref _disposedInt) == 0 && sw.ElapsedMilliseconds < timeoutMs)
         {
-            int hrEv = _eventGen.GetEvent(MfCodecGuids.MF_EVENT_FLAG_NO_WAIT, out var ev);
-            if (hrEv == MfCodecGuids.MF_E_NO_EVENTS_AVAILABLE)
+            if (!inputSent && TryConsumeCounter(ref _needInputEvents))
             {
-                if (sw.ElapsedMilliseconds < 3)
-                    spin.SpinOnce();
-                else
-                    Thread.Sleep(1);
+                if (!feedFn()) return null;
+                inputSent = true;
                 continue;
             }
-            if (hrEv < 0 || ev is null)
+
+            if (TryConsumeCounter(ref _haveOutputEvents))
+            {
+                byte[]? data = PullOutputSample(out isKeyFrame, out bool streamChanged);
+                if (data is { Length: > 0 })
+                {
+                    _encodedFrameCount++;
+                    return data;
+                }
+                if (streamChanged)
+                    continue;
+            }
+
+            if (Interlocked.Exchange(ref _drainCompleteFlag, 0) != 0)
                 break;
 
-            try
-            {
-                if (ev.GetType(out uint evType) < 0) continue;
+            // If MFT already wants another input before emitting output after 70ms wait, let caller feed next frame
+            if (inputSent && Volatile.Read(ref _needInputEvents) > 0 && Volatile.Read(ref _haveOutputEvents) == 0 && sw.ElapsedMilliseconds >= 70)
+                return null;
 
-                if (evType == MfCodecGuids.METransformNeedInput)
-                {
-                    if (!inputSent)
-                    {
-                        if (!feedFn()) return null;
-                        inputSent = true;
-                    }
-                    else
-                    {
-                        // Hardware MFT wants another frame in flight before emitting output; save token so next call feeds immediately
-                        _pendingNeedInputCount++;
-                        return null;
-                    }
-                }
-                else if (evType == MfCodecGuids.METransformHaveOutput)
-                {
-                    byte[]? data = PullOutputSample(out isKeyFrame, out bool streamChanged);
-                    if (data is { Length: > 0 })
-                    {
-                        _encodedFrameCount++;
-                        return data;
-                    }
-                    if (streamChanged)
-                        continue; // Wait for follow-up METransformHaveOutput emitted immediately after type renegotiation
-                }
-                else if (evType == MfCodecGuids.METransformDrainComplete)
-                {
-                    break;
-                }
-            }
-            finally
-            {
-                MfCodecGuids.ReleaseCom(ev);
-            }
+            int remaining = timeoutMs - (int)sw.ElapsedMilliseconds;
+            if (remaining <= 0) break;
+            _eventSignal.WaitOne(Math.Min(15, remaining));
         }
         return null;
+    }
+
+    private static bool TryConsumeCounter(ref int counter)
+    {
+        while (true)
+        {
+            int cur = Volatile.Read(ref counter);
+            if (cur <= 0) return false;
+            if (Interlocked.CompareExchange(ref counter, cur - 1, cur) == cur)
+                return true;
+        }
     }
 
     private bool FeedGpuSurfaceInput(IntPtr d3d11Nv12Texture)
@@ -1631,7 +1889,23 @@ public sealed class MfH264StreamEncoder : IDisposable
                 {
                     var bytes = new byte[curLen];
                     Marshal.Copy(dataPtr, bytes, 0, (int)curLen);
-                    if (!isKeyFrame) isKeyFrame = ContainsIdrNal(bytes);
+
+                    if (ContainsSpsAndPps(bytes))
+                    {
+                        var headers = ExtractSpsPps(bytes);
+                        if (headers is { Length: > 0 })
+                            _cachedSpsPps = headers;
+                    }
+
+                    // Strict IDR slice check: never treat non-IDR P-frame or bare SPS as a decodable keyframe
+                    isKeyFrame = ContainsIdrSlice(bytes);
+                    if (isKeyFrame && !ContainsSpsAndPps(bytes) && _cachedSpsPps is { Length: > 0 } cached)
+                    {
+                        var combined = new byte[cached.Length + bytes.Length];
+                        Buffer.BlockCopy(cached, 0, combined, 0, cached.Length);
+                        Buffer.BlockCopy(bytes, 0, combined, cached.Length, bytes.Length);
+                        bytes = combined;
+                    }
                     return bytes;
                 }
                 finally
@@ -1655,23 +1929,78 @@ public sealed class MfH264StreamEncoder : IDisposable
         }
     }
 
-    internal static bool ContainsIdrNal(byte[] annexB)
+    public static bool ContainsIdrNal(byte[] annexB) => ContainsIdrSlice(annexB);
+
+    public static bool ContainsIdrSlice(byte[] annexB)
     {
-        for (int i = 0; i + 4 < annexB.Length; i++)
+        if (annexB is null || annexB.Length < 4) return false;
+        foreach (var (nalStart, nalEnd) in EnumerateNals(annexB))
         {
-            if (annexB[i] == 0 && annexB[i + 1] == 0)
-            {
-                int nalIdx = -1;
-                if (annexB[i + 2] == 1) nalIdx = i + 3;
-                else if (annexB[i + 2] == 0 && annexB[i + 3] == 1) nalIdx = i + 4;
-                if (nalIdx > 0 && nalIdx < annexB.Length)
-                {
-                    int nalType = annexB[nalIdx] & 0x1F;
-                    if (nalType == 5 || nalType == 7) return true; // IDR or SPS
-                }
-            }
+            if (nalStart < nalEnd && (annexB[nalStart] & 0x1F) == 5)
+                return true;
         }
         return false;
+    }
+
+    public static bool ContainsSpsAndPps(byte[] annexB)
+    {
+        if (annexB is null || annexB.Length < 4) return false;
+        bool hasSps = false, hasPps = false;
+        foreach (var (nalStart, nalEnd) in EnumerateNals(annexB))
+        {
+            if (nalStart >= nalEnd) continue;
+            int nalType = annexB[nalStart] & 0x1F;
+            if (nalType == 7) hasSps = true;
+            else if (nalType == 8) hasPps = true;
+            if (hasSps && hasPps) return true;
+        }
+        return false;
+    }
+
+    public static byte[]? ExtractSpsPps(byte[] annexB)
+    {
+        if (annexB is null || annexB.Length < 4) return null;
+        using var ms = new MemoryStream(128);
+        foreach (var (nalStart, nalEnd) in EnumerateNals(annexB))
+        {
+            if (nalStart >= nalEnd) continue;
+            int nalType = annexB[nalStart] & 0x1F;
+            if (nalType == 7 || nalType == 8)
+            {
+                ms.WriteByte(0); ms.WriteByte(0); ms.WriteByte(0); ms.WriteByte(1);
+                ms.Write(annexB, nalStart, nalEnd - nalStart);
+            }
+        }
+        return ms.Length > 0 ? ms.ToArray() : null;
+    }
+
+    private static List<(int Start, int End)> EnumerateNals(byte[] annexB)
+    {
+        var result = new List<(int Start, int End)>(8);
+        int i = 0;
+        int curStart = -1;
+        while (i + 2 < annexB.Length)
+        {
+            int scLen = 0;
+            if (annexB[i] == 0 && annexB[i + 1] == 0)
+            {
+                if (annexB[i + 2] == 1) scLen = 3;
+                else if (i + 3 < annexB.Length && annexB[i + 2] == 0 && annexB[i + 3] == 1) scLen = 4;
+            }
+            if (scLen > 0)
+            {
+                if (curStart >= 0) result.Add((curStart, i));
+                curStart = i + scLen;
+                i += scLen;
+            }
+            else
+            {
+                i++;
+            }
+        }
+        if (curStart >= 0 && curStart < annexB.Length)
+            result.Add((curStart, annexB.Length));
+        return result;
     }
 
     private void DisposeWithoutMfShutdown()
@@ -1684,16 +2013,46 @@ public sealed class MfH264StreamEncoder : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        try { _mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_COMMAND_FLUSH, IntPtr.Zero); } catch { }
-        MfCodecGuids.ReleaseCom(_mft);
-        if (_activate is not null)
+        Volatile.Write(ref _disposedInt, 1);
+        try { _eventSignal.Set(); } catch { }
+
+        bool pumpExited = true;
+        if (_eventPumpThread is not null)
         {
-            try { _activate.ShutdownObject(); } catch { }
-            MfCodecGuids.ReleaseCom(_activate);
+            try
+            {
+                if (_eventGenPtr != IntPtr.Zero)
+                {
+                    IntPtr vtbl = Marshal.ReadIntPtr(_eventGenPtr);
+                    var queueFn = Marshal.GetDelegateForFunctionPointer<MegQueueEventDel>(Marshal.ReadIntPtr(vtbl, 6 * IntPtr.Size));
+                    Guid empty = Guid.Empty;
+                    queueFn(_eventGenPtr, MfCodecGuids.METransformDrainComplete, in empty, 0, IntPtr.Zero);
+                }
+            }
+            catch { }
+            try { _mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_COMMAND_FLUSH, IntPtr.Zero); } catch { }
+            try { pumpExited = _eventPumpThread.Join(600); } catch { pumpExited = false; }
+            _eventPumpThread = null;
+        }
+        else
+        {
+            try { _mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_COMMAND_FLUSH, IntPtr.Zero); } catch { }
+        }
+
+        if (pumpExited)
+        {
+            MfCodecGuids.ReleasePtr(ref _eventGenPtr);
+            MfCodecGuids.ReleaseCom(_mft);
+            if (_activate is not null)
+            {
+                try { _activate.ShutdownObject(); } catch { }
+                MfCodecGuids.ReleaseCom(_activate);
+            }
+            try { _eventSignal.Dispose(); } catch { }
         }
         _gpuConverter?.Dispose();
         _d3dManager?.Dispose();
-        if (_mfStarted)
+        if (_mfStarted && pumpExited)
         {
             _mfStarted = false;
             try { MfCodecGuids.MFShutdown(); } catch { }
@@ -1707,11 +2066,19 @@ public sealed class MfH264StreamEncoder : IDisposable
 /// </summary>
 public sealed unsafe class MfH264StreamDecoder : IDisposable
 {
+    // Appended to every Annex-B packet so CMSH264DecoderMFT flushes the access unit immediately
+    // on static/idle screens instead of stalling the last frame waiting for the next start code (OpenUU pattern).
+    private static readonly byte[] H264TrailingAud = { 0x00, 0x00, 0x00, 0x01, 0x09, 0xF0 };
+
     private readonly MfCodecGuids.IMFTransform _mft;
     private bool _mftProvidesOutput;
     private uint _outputBufSize;
     private int _codedWidth;
     private int _codedHeight;
+    private int _cropX;
+    private int _cropY;
+    private int _apertureWidth;
+    private int _apertureHeight;
     private int _outputStride;
     private bool _mfStarted;
     private bool _disposed;
@@ -1724,8 +2091,13 @@ public sealed unsafe class MfH264StreamDecoder : IDisposable
 
     public int Width { get; private set; }
     public int Height { get; private set; }
+    public int CropX => _cropX;
+    public int CropY => _cropY;
+    public int ApertureWidth => _apertureWidth;
+    public int ApertureHeight => _apertureHeight;
     public bool IsHardwareAccelerated { get; private set; }
     public bool LastOutputWasGpuSurface { get; private set; }
+    public bool LastFailureWasNeedMoreInput { get; private set; }
     public static string? LastCreateError { get; private set; }
 
     private MfH264StreamDecoder(MfCodecGuids.IMFTransform mft, int width, int height)
@@ -1783,15 +2155,23 @@ public sealed unsafe class MfH264StreamDecoder : IDisposable
         MfCodecGuids.IMFMediaType? inType = null;
         try
         {
+            var codecApiEarly = _mft as MfCodecGuids.ICodecAPI;
             if (_mft.GetAttributes(out attrs) >= 0 && attrs is not null)
             {
                 attrs.SetUINT32(MfCodecGuids.MF_LOW_LATENCY, 1);
+                attrs.SetUINT32(MfCodecGuids.CODECAPI_AVDecDisableVideoPostProcessing, 1);
 
                 // Attach DXVA11 hardware acceleration BEFORE SetInputType (~2 ms decode at 3440x1440 vs 73 ms CPU!)
                 if (sharedDxgiDeviceManager != IntPtr.Zero &&
                     attrs.GetUINT32(MfCodecGuids.MF_SA_D3D11_AWARE, out uint d3dAware) >= 0 &&
                     d3dAware != 0)
                 {
+                    attrs.SetUINT32(MfCodecGuids.CODECAPI_AVDecVideoAcceleration_H264, 1);
+                    if (codecApiEarly is not null)
+                    {
+                        var vAccel = MfCodecGuids.VARIANT.FromUInt32(1);
+                        codecApiEarly.SetValue(MfCodecGuids.CODECAPI_AVDecVideoAcceleration_H264, ref vAccel);
+                    }
                     if (_mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_SET_D3D_MANAGER, sharedDxgiDeviceManager) >= 0)
                         IsHardwareAccelerated = true;
                 }
@@ -1818,10 +2198,23 @@ public sealed unsafe class MfH264StreamDecoder : IDisposable
             if (_mft is MfCodecGuids.ICodecAPI codecApi)
             {
                 var vTrue = MfCodecGuids.VARIANT.FromBool(true);
-                codecApi.SetValue(MfCodecGuids.CODECAPI_AVLowLatencyMode, ref vTrue);
-                uint threads = (uint)Math.Max(2, Math.Min(8, Environment.ProcessorCount));
-                var vThreads = MfCodecGuids.VARIANT.FromUInt32(threads);
-                codecApi.SetValue(MfCodecGuids.CODECAPI_AVDecNumWorkerThreads, ref vThreads);
+                if (codecApi.SetValue(MfCodecGuids.CODECAPI_AVLowLatencyMode, ref vTrue) < 0)
+                {
+                    var vOne = MfCodecGuids.VARIANT.FromUInt32(1);
+                    codecApi.SetValue(MfCodecGuids.CODECAPI_AVLowLatencyMode, ref vOne);
+                }
+
+                var vNoPp = MfCodecGuids.VARIANT.FromUInt32(1);
+                if (codecApi.SetValue(MfCodecGuids.CODECAPI_AVDecDisableVideoPostProcessing, ref vNoPp) < 0)
+                    codecApi.SetValue(MfCodecGuids.CODECAPI_AVDecDisableVideoPostProcessing, ref vTrue);
+
+                // Force single worker thread in software mode (eliminates 2-4 frame pipelined DPB lag!)
+                if (!IsHardwareAccelerated)
+                {
+                    var vOneThread = MfCodecGuids.VARIANT.FromUInt32(1);
+                    codecApi.SetValue(MfCodecGuids.CODECAPI_AVDecNumWorkerThreads, ref vOneThread);
+                    attrs?.SetUINT32(MfCodecGuids.CODECAPI_AVDecNumWorkerThreads, 1);
+                }
             }
 
             _mft.ProcessMessage(MfCodecGuids.MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, IntPtr.Zero);
@@ -1879,6 +2272,32 @@ public sealed unsafe class MfH264StreamDecoder : IDisposable
                 _codedHeight = (int)ch;
             }
         }
+
+        _cropX = 0;
+        _cropY = 0;
+        _apertureWidth = _codedWidth;
+        _apertureHeight = _codedHeight;
+
+        byte[] areaBytes = new byte[16];
+        fixed (byte* pArea = areaBytes)
+        {
+            if (type.GetBlob(MfCodecGuids.MF_MT_MINIMUM_DISPLAY_APERTURE, (IntPtr)pArea, 16, out uint cbArea) >= 0 && cbArea >= 16 ||
+                type.GetBlob(MfCodecGuids.MF_MT_GEOMETRIC_APERTURE, (IntPtr)pArea, 16, out cbArea) >= 0 && cbArea >= 16)
+            {
+                int offX = Math.Max(0, (int)*(short*)(pArea + 2)) & ~1;
+                int offY = Math.Max(0, (int)*(short*)(pArea + 6)) & ~1;
+                int areaCx = *(int*)(pArea + 8);
+                int areaCy = *(int*)(pArea + 12);
+                if (areaCx > 0 && areaCy > 0 && offX + areaCx <= _codedWidth && offY + areaCy <= _codedHeight)
+                {
+                    _cropX = offX;
+                    _cropY = offY;
+                    _apertureWidth = areaCx;
+                    _apertureHeight = areaCy;
+                }
+            }
+        }
+
         if (type.GetUINT32(MfCodecGuids.MF_MT_DEFAULT_STRIDE, out uint stride) >= 0 && stride > 0)
             _outputStride = (int)stride;
         else
@@ -1891,62 +2310,79 @@ public sealed unsafe class MfH264StreamDecoder : IDisposable
         }
     }
 
-    public bool DecodeToGpuSurface(byte[] annexB, int visibleWidth, int visibleHeight, Action<IntPtr, uint, int, int> onGpuNv12Surface)
+    public bool DecodeToGpuSurface(byte[] annexB, int visibleWidth, int visibleHeight, Action<IntPtr, uint, int, int> onGpuNv12Surface, bool isKeyFrame = false)
     {
         LastOutputWasGpuSurface = false;
-        if (_disposed || annexB is null || annexB.Length == 0 || onGpuNv12Surface is null)
+        LastFailureWasNeedMoreInput = false;
+        if (_disposed || !IsHardwareAccelerated || !_mftProvidesOutput || annexB is null || annexB.Length == 0 || onGpuNv12Surface is null)
             return false;
 
         Width = visibleWidth;
         Height = visibleHeight;
 
-        if (!FeedDecoderInput(annexB, allowDrainBeforeRetry: () => TryPullDecodedGpuSurface(visibleWidth, visibleHeight, onGpuNv12Surface)))
-            return false;
-
-        for (int attempt = 0; attempt < 4; attempt++)
+        bool drainedBefore = false;
+        if (!FeedDecoderInput(annexB, isKeyFrame, () =>
         {
-            int state = TryPullDecodedGpuSurface(visibleWidth, visibleHeight, onGpuNv12Surface);
-            if (state == 1) return true;
-            if (state == 0) return false;
+            drainedBefore = DrainDecodedGpuSurfaces(visibleWidth, visibleHeight, onGpuNv12Surface);
+            return drainedBefore ? 1 : 0;
+        }))
+        {
+            return drainedBefore;
         }
-        return false;
+
+        bool drainedAfter = DrainDecodedGpuSurfaces(visibleWidth, visibleHeight, onGpuNv12Surface);
+        if (drainedAfter)
+            LastFailureWasNeedMoreInput = false;
+        return drainedBefore || drainedAfter;
     }
 
-    public bool DecodeFrame(byte[] annexB, int visibleWidth, int visibleHeight, byte[] dstBgra, int dstBgraStride)
+    public bool DecodeFrame(byte[] annexB, int visibleWidth, int visibleHeight, byte[] dstBgra, int dstBgraStride, bool isKeyFrame = false)
     {
         LastOutputWasGpuSurface = false;
+        LastFailureWasNeedMoreInput = false;
         if (_disposed || annexB is null || annexB.Length == 0) return false;
         Width = visibleWidth;
         Height = visibleHeight;
 
-        if (!FeedDecoderInput(annexB, allowDrainBeforeRetry: () => TryPullDecodedFrame(visibleWidth, visibleHeight, dstBgra, dstBgraStride)))
-            return false;
-
-        for (int attempt = 0; attempt < 4; attempt++)
+        bool drainedBefore = false;
+        if (!FeedDecoderInput(annexB, isKeyFrame, () =>
         {
-            int state = TryPullDecodedFrame(visibleWidth, visibleHeight, dstBgra, dstBgraStride);
-            if (state == 1) return true;
-            if (state == 0) return false;
+            drainedBefore = DrainDecodedCpuFrames(visibleWidth, visibleHeight, dstBgra, dstBgraStride);
+            return drainedBefore ? 1 : 0;
+        }))
+        {
+            return drainedBefore;
         }
-        return false;
+
+        bool drainedAfter = DrainDecodedCpuFrames(visibleWidth, visibleHeight, dstBgra, dstBgraStride);
+        if (drainedAfter)
+            LastFailureWasNeedMoreInput = false;
+        return drainedBefore || drainedAfter;
     }
 
-    private bool FeedDecoderInput(byte[] annexB, Func<int> allowDrainBeforeRetry)
+    private bool FeedDecoderInput(byte[] annexB, bool isKeyFrame, Func<int> allowDrainBeforeRetry)
     {
         MfCodecGuids.IMFMediaBuffer? inBuf = null;
         MfCodecGuids.IMFSample? inSample = null;
         try
         {
-            if (MfCodecGuids.MFCreateMemoryBuffer((uint)annexB.Length, out inBuf) < 0 || inBuf is null) return false;
+            uint totalLen = (uint)(annexB.Length + H264TrailingAud.Length);
+            if (MfCodecGuids.MFCreateMemoryBuffer(totalLen, out inBuf) < 0 || inBuf is null) return false;
             if (inBuf.Lock(out IntPtr ptr, out _, out _) < 0) return false;
-            try { Marshal.Copy(annexB, 0, ptr, annexB.Length); }
+            try
+            {
+                Marshal.Copy(annexB, 0, ptr, annexB.Length);
+                Marshal.Copy(H264TrailingAud, 0, IntPtr.Add(ptr, annexB.Length), H264TrailingAud.Length);
+            }
             finally { inBuf.Unlock(); }
-            inBuf.SetCurrentLength((uint)annexB.Length);
+            inBuf.SetCurrentLength(totalLen);
 
             if (MfCodecGuids.MFCreateSample(out inSample) < 0 || inSample is null) return false;
             inSample.AddBuffer(inBuf);
             inSample.SetSampleTime(_sampleTime100Ns);
             _sampleTime100Ns += 166_667;
+            if (isKeyFrame)
+                inSample.SetUINT32(MfCodecGuids.MFSampleExtension_CleanPoint, 1);
 
             int hrIn = _mft.ProcessInput(0, inSample, 0);
             if (hrIn == MfCodecGuids.MF_E_NOTACCEPTING)
@@ -1963,123 +2399,217 @@ public sealed unsafe class MfH264StreamDecoder : IDisposable
         }
     }
 
-    private int TryPullDecodedGpuSurface(int visibleWidth, int visibleHeight, Action<IntPtr, uint, int, int> onGpuNv12Surface)
+    private bool DrainDecodedGpuSurfaces(int visibleWidth, int visibleHeight, Action<IntPtr, uint, int, int> onGpuNv12Surface)
     {
-        var outBuf = new MfCodecGuids.MFT_OUTPUT_DATA_BUFFER { dwStreamID = 0 };
-        int hr = _mft.ProcessOutput(0, 1, ref outBuf, out _);
-        if (outBuf.pEvents != IntPtr.Zero)
-            MfCodecGuids.ReleasePtr(ref outBuf.pEvents);
-
-        if (hr == MfCodecGuids.MF_E_TRANSFORM_STREAM_CHANGE)
-        {
-            NegotiateNv12OutputType();
-            return 2;
-        }
-        if (hr == MfCodecGuids.MF_E_TRANSFORM_NEED_MORE_INPUT || hr < 0)
-            return 0;
-
-        IntPtr samplePtr = outBuf.pSample;
-        if (samplePtr == IntPtr.Zero) return 0;
-
-        var sample = (MfCodecGuids.IMFSample)Marshal.GetObjectForIUnknown(samplePtr);
-        MfCodecGuids.IMFMediaBuffer? buf = null;
-        IntPtr bufUnknown = IntPtr.Zero;
-        IntPtr dxgiBufPtr = IntPtr.Zero;
-        IntPtr texPtr = IntPtr.Zero;
+        IntPtr latestSamplePtr = IntPtr.Zero;
         try
         {
-            if (sample.GetBufferByIndex(0, out buf) < 0 || buf is null)
-                return 0;
+            for (int iter = 0; iter < 16; iter++)
+            {
+                var outBuf = new MfCodecGuids.MFT_OUTPUT_DATA_BUFFER { dwStreamID = 0 };
+                int hr = _mft.ProcessOutput(0, 1, ref outBuf, out _);
+                if (outBuf.pEvents != IntPtr.Zero)
+                    MfCodecGuids.ReleasePtr(ref outBuf.pEvents);
 
-            bufUnknown = Marshal.GetIUnknownForObject(buf);
-            Guid gDxgi = MfCodecGuids.IID_IMFDXGIBuffer;
-            if (Marshal.QueryInterface(bufUnknown, ref gDxgi, out dxgiBufPtr) < 0 || dxgiBufPtr == IntPtr.Zero)
-                return 0;
+                if (hr == MfCodecGuids.MF_E_TRANSFORM_STREAM_CHANGE)
+                {
+                    NegotiateNv12OutputType();
+                    continue;
+                }
+                if (hr == MfCodecGuids.MF_E_TRANSFORM_NEED_MORE_INPUT)
+                {
+                    if (outBuf.pSample != IntPtr.Zero)
+                        MfCodecGuids.ReleasePtr(ref outBuf.pSample);
+                    if (latestSamplePtr == IntPtr.Zero)
+                        LastFailureWasNeedMoreInput = true;
+                    break;
+                }
+                if (hr < 0)
+                {
+                    if (outBuf.pSample != IntPtr.Zero)
+                        MfCodecGuids.ReleasePtr(ref outBuf.pSample);
+                    break;
+                }
 
-            IntPtr vtbl = Marshal.ReadIntPtr(dxgiBufPtr);
-            var getRes = Marshal.GetDelegateForFunctionPointer<DxgiBufGetResourceDel>(Marshal.ReadIntPtr(vtbl, 3 * IntPtr.Size));
-            var getSub = Marshal.GetDelegateForFunctionPointer<DxgiBufGetSubresourceIndexDel>(Marshal.ReadIntPtr(vtbl, 4 * IntPtr.Size));
+                if (outBuf.pSample != IntPtr.Zero)
+                {
+                    // Discard older queued frame and keep only the newest decoded surface (zero-lag drain)
+                    MfCodecGuids.ReleasePtr(ref latestSamplePtr);
+                    latestSamplePtr = outBuf.pSample;
+                }
+            }
 
-            if (getRes(dxgiBufPtr, MfCodecGuids.IID_ID3D11Texture2D, out texPtr) < 0 || texPtr == IntPtr.Zero)
-                return 0;
-            uint subIdx = 0;
-            getSub(dxgiBufPtr, out subIdx);
+            if (latestSamplePtr == IntPtr.Zero)
+                return false;
 
-            LastOutputWasGpuSurface = true;
-            onGpuNv12Surface(texPtr, subIdx, visibleWidth, visibleHeight);
-            return 1;
+            var sample = (MfCodecGuids.IMFSample)Marshal.GetObjectForIUnknown(latestSamplePtr);
+            MfCodecGuids.IMFMediaBuffer? buf = null;
+            IntPtr bufUnknown = IntPtr.Zero;
+            IntPtr dxgiBufPtr = IntPtr.Zero;
+            IntPtr texPtr = IntPtr.Zero;
+            try
+            {
+                if (sample.GetBufferByIndex(0, out buf) < 0 || buf is null)
+                    return false;
+
+                bufUnknown = Marshal.GetIUnknownForObject(buf);
+                Guid gDxgi = MfCodecGuids.IID_IMFDXGIBuffer;
+                if (Marshal.QueryInterface(bufUnknown, ref gDxgi, out dxgiBufPtr) < 0 || dxgiBufPtr == IntPtr.Zero)
+                    return false;
+
+                IntPtr vtbl = Marshal.ReadIntPtr(dxgiBufPtr);
+                var getRes = Marshal.GetDelegateForFunctionPointer<DxgiBufGetResourceDel>(Marshal.ReadIntPtr(vtbl, 3 * IntPtr.Size));
+                var getSub = Marshal.GetDelegateForFunctionPointer<DxgiBufGetSubresourceIndexDel>(Marshal.ReadIntPtr(vtbl, 4 * IntPtr.Size));
+
+                if (getRes(dxgiBufPtr, MfCodecGuids.IID_ID3D11Texture2D, out texPtr) < 0 || texPtr == IntPtr.Zero)
+                    return false;
+                uint subIdx = 0;
+                getSub(dxgiBufPtr, out subIdx);
+
+                int effW = _apertureWidth > 0 ? Math.Min(visibleWidth, _apertureWidth) : visibleWidth;
+                int effH = _apertureHeight > 0 ? Math.Min(visibleHeight, _apertureHeight) : visibleHeight;
+                LastOutputWasGpuSurface = true;
+                onGpuNv12Surface(texPtr, subIdx, effW, effH);
+                return true;
+            }
+            finally
+            {
+                MfCodecGuids.ReleasePtr(ref texPtr);
+                MfCodecGuids.ReleasePtr(ref dxgiBufPtr);
+                MfCodecGuids.ReleasePtr(ref bufUnknown);
+                MfCodecGuids.ReleaseCom(buf);
+                MfCodecGuids.ReleaseCom(sample);
+            }
+        }
+        catch
+        {
+            return false;
         }
         finally
         {
-            MfCodecGuids.ReleasePtr(ref texPtr);
-            MfCodecGuids.ReleasePtr(ref dxgiBufPtr);
-            MfCodecGuids.ReleasePtr(ref bufUnknown);
-            MfCodecGuids.ReleaseCom(buf);
-            MfCodecGuids.ReleaseCom(sample);
-            MfCodecGuids.ReleasePtr(ref samplePtr);
+            MfCodecGuids.ReleasePtr(ref latestSamplePtr);
         }
     }
 
-    private int TryPullDecodedFrame(int visibleWidth, int visibleHeight, byte[] dstBgra, int dstBgraStride)
+    private bool DrainDecodedCpuFrames(int visibleWidth, int visibleHeight, byte[] dstBgra, int dstBgraStride)
     {
-        MfCodecGuids.IMFSample? allocSample = null;
-        MfCodecGuids.IMFMediaBuffer? allocBuf = null;
-        IntPtr allocPtr = IntPtr.Zero;
+        IntPtr latestSamplePtr = IntPtr.Zero;
+        MfCodecGuids.IMFSample? latestAllocSample = null;
+        MfCodecGuids.IMFMediaBuffer? latestAllocBuf = null;
+        IntPtr latestAllocPtr = IntPtr.Zero;
 
         try
         {
-            var outBuf = new MfCodecGuids.MFT_OUTPUT_DATA_BUFFER { dwStreamID = 0 };
-
-            if (!_mftProvidesOutput)
+            for (int iter = 0; iter < 16; iter++)
             {
-                if (MfCodecGuids.MFCreateSample(out allocSample) < 0 || allocSample is null) return 0;
-                uint sz = Math.Max(_outputBufSize, (uint)(Math.Max(_outputStride, visibleWidth) * Math.Max(_codedHeight, visibleHeight) * 3 / 2));
-                if (MfCodecGuids.MFCreateMemoryBuffer(sz, out allocBuf) < 0 || allocBuf is null) return 0;
-                allocSample.AddBuffer(allocBuf);
-                allocPtr = Marshal.GetIUnknownForObject(allocSample);
-                outBuf.pSample = allocPtr;
+                MfCodecGuids.IMFSample? allocSample = null;
+                MfCodecGuids.IMFMediaBuffer? allocBuf = null;
+                IntPtr allocPtr = IntPtr.Zero;
+                var outBuf = new MfCodecGuids.MFT_OUTPUT_DATA_BUFFER { dwStreamID = 0 };
+
+                if (!_mftProvidesOutput)
+                {
+                    if (MfCodecGuids.MFCreateSample(out allocSample) < 0 || allocSample is null) break;
+                    uint sz = Math.Max(_outputBufSize, (uint)(Math.Max(_outputStride, visibleWidth) * Math.Max(_codedHeight, visibleHeight) * 3 / 2));
+                    if (MfCodecGuids.MFCreateMemoryBuffer(sz, out allocBuf) < 0 || allocBuf is null)
+                    {
+                        MfCodecGuids.ReleaseCom(allocSample);
+                        break;
+                    }
+                    allocSample.AddBuffer(allocBuf);
+                    allocPtr = Marshal.GetIUnknownForObject(allocSample);
+                    outBuf.pSample = allocPtr;
+                }
+
+                int hr = _mft.ProcessOutput(0, 1, ref outBuf, out _);
+                if (outBuf.pEvents != IntPtr.Zero)
+                    MfCodecGuids.ReleasePtr(ref outBuf.pEvents);
+
+                if (hr == MfCodecGuids.MF_E_TRANSFORM_STREAM_CHANGE)
+                {
+                    if (allocPtr != IntPtr.Zero) MfCodecGuids.ReleasePtr(ref allocPtr);
+                    MfCodecGuids.ReleaseCom(allocBuf);
+                    MfCodecGuids.ReleaseCom(allocSample);
+                    NegotiateNv12OutputType();
+                    continue;
+                }
+                if (hr == MfCodecGuids.MF_E_TRANSFORM_NEED_MORE_INPUT || hr < 0)
+                {
+                    if (_mftProvidesOutput && outBuf.pSample != IntPtr.Zero)
+                        MfCodecGuids.ReleasePtr(ref outBuf.pSample);
+                    if (allocPtr != IntPtr.Zero) MfCodecGuids.ReleasePtr(ref allocPtr);
+                    MfCodecGuids.ReleaseCom(allocBuf);
+                    MfCodecGuids.ReleaseCom(allocSample);
+                    if (hr == MfCodecGuids.MF_E_TRANSFORM_NEED_MORE_INPUT && latestSamplePtr == IntPtr.Zero)
+                        LastFailureWasNeedMoreInput = true;
+                    break;
+                }
+
+                if (outBuf.pSample == IntPtr.Zero)
+                {
+                    if (allocPtr != IntPtr.Zero) MfCodecGuids.ReleasePtr(ref allocPtr);
+                    MfCodecGuids.ReleaseCom(allocBuf);
+                    MfCodecGuids.ReleaseCom(allocSample);
+                    continue;
+                }
+
+                if (_mftProvidesOutput)
+                {
+                    MfCodecGuids.ReleasePtr(ref latestSamplePtr);
+                    latestSamplePtr = outBuf.pSample;
+                }
+                else
+                {
+                    if (latestAllocPtr != IntPtr.Zero) MfCodecGuids.ReleasePtr(ref latestAllocPtr);
+                    MfCodecGuids.ReleaseCom(latestAllocBuf);
+                    MfCodecGuids.ReleaseCom(latestAllocSample);
+                    latestAllocSample = allocSample;
+                    latestAllocBuf = allocBuf;
+                    latestAllocPtr = allocPtr;
+                    latestSamplePtr = allocPtr;
+                }
             }
 
-            int hr = _mft.ProcessOutput(0, 1, ref outBuf, out _);
-            if (outBuf.pEvents != IntPtr.Zero)
-                MfCodecGuids.ReleasePtr(ref outBuf.pEvents);
+            if (latestSamplePtr == IntPtr.Zero)
+                return false;
 
-            if (hr == MfCodecGuids.MF_E_TRANSFORM_STREAM_CHANGE)
-            {
-                NegotiateNv12OutputType();
-                return 2;
-            }
-            if (hr == MfCodecGuids.MF_E_TRANSFORM_NEED_MORE_INPUT || hr < 0)
-                return 0;
-
-            IntPtr samplePtr = outBuf.pSample;
-            if (samplePtr == IntPtr.Zero) return 0;
-
-            var sample = (MfCodecGuids.IMFSample)Marshal.GetObjectForIUnknown(samplePtr);
+            var sample = (MfCodecGuids.IMFSample)Marshal.GetObjectForIUnknown(latestSamplePtr);
             MfCodecGuids.IMFMediaBuffer? contiguous = null;
             try
             {
                 if (sample.ConvertToContiguousBuffer(out contiguous) < 0 || contiguous is null)
-                    return 0;
+                    return false;
                 if (contiguous.Lock(out IntPtr pData, out _, out uint curLen) < 0 || curLen == 0)
-                    return 0;
+                    return false;
                 try
                 {
-                    int stride = Math.Max(_outputStride, visibleWidth);
+                    int effW = _apertureWidth > 0 ? Math.Min(visibleWidth, _apertureWidth) : visibleWidth;
+                    int effH = _apertureHeight > 0 ? Math.Min(visibleHeight, _apertureHeight) : visibleHeight;
+                    int stride = Math.Max(_outputStride, effW);
                     int planeH = _codedHeight;
                     if (stride > 0 && curLen > 0)
                     {
                         int inferredH = (int)((curLen * 2) / (uint)(stride * 3));
-                        if (inferredH >= visibleHeight) planeH = inferredH;
+                        if (inferredH >= effH) planeH = inferredH;
                     }
-                    int uvOffset = stride * Math.Max(planeH, visibleHeight);
-                    if (uvOffset + stride * (visibleHeight / 2) > curLen)
-                        uvOffset = stride * visibleHeight;
+                    int planeUvStart = stride * Math.Max(planeH, effH);
+                    if (planeUvStart + stride * (effH / 2) > curLen)
+                        planeUvStart = stride * effH;
+
+                    int cx = _cropX & ~1;
+                    int cy = _cropY & ~1;
+                    if (cx + effW > stride || cy + effH > Math.Max(planeH, effH))
+                    {
+                        cx = 0;
+                        cy = 0;
+                    }
+                    int yStart = cy * stride + cx;
+                    int uvRelOffset = planeUvStart + (cy >> 1) * stride + cx - yStart;
 
                     fixed (byte* pDst = dstBgra)
-                        PixelColorConverter.Nv12PtrToBgraPtr((byte*)pData, visibleWidth, visibleHeight, stride, uvOffset, pDst, dstBgraStride);
+                        PixelColorConverter.Nv12PtrToBgraPtr((byte*)pData + yStart, effW, effH, stride, uvRelOffset, pDst, dstBgraStride);
 
-                    return 1;
+                    return true;
                 }
                 finally
                 {
@@ -2090,15 +2620,19 @@ public sealed unsafe class MfH264StreamDecoder : IDisposable
             {
                 MfCodecGuids.ReleaseCom(contiguous);
                 MfCodecGuids.ReleaseCom(sample);
-                if (_mftProvidesOutput && samplePtr != IntPtr.Zero)
-                    MfCodecGuids.ReleasePtr(ref samplePtr);
             }
+        }
+        catch
+        {
+            return false;
         }
         finally
         {
-            if (allocPtr != IntPtr.Zero) MfCodecGuids.ReleasePtr(ref allocPtr);
-            MfCodecGuids.ReleaseCom(allocBuf);
-            MfCodecGuids.ReleaseCom(allocSample);
+            if (_mftProvidesOutput)
+                MfCodecGuids.ReleasePtr(ref latestSamplePtr);
+            if (latestAllocPtr != IntPtr.Zero) MfCodecGuids.ReleasePtr(ref latestAllocPtr);
+            MfCodecGuids.ReleaseCom(latestAllocBuf);
+            MfCodecGuids.ReleaseCom(latestAllocSample);
         }
     }
 

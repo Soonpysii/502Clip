@@ -179,14 +179,25 @@ public sealed class AppSettingsStore : IAppSettingsStore
 
     private static bool MigrateDefaultsIfNeeded(AppSettings settings)
     {
-        if (settings.ExplorerDefaultIgnoreMigrated)
-            return false;
+        bool migrated = false;
 
-        settings.IgnoredProcesses ??= new List<string>();
-        if (!settings.IgnoredProcesses.Any(p => string.Equals(p.Trim(), "explorer.exe", StringComparison.OrdinalIgnoreCase)))
-            settings.IgnoredProcesses.Insert(0, "explorer.exe");
+        if (!settings.ExplorerDefaultIgnoreMigrated)
+        {
+            settings.IgnoredProcesses ??= new List<string>();
+            if (!settings.IgnoredProcesses.Any(p => string.Equals(p.Trim(), "explorer.exe", StringComparison.OrdinalIgnoreCase)))
+                settings.IgnoredProcesses.Insert(0, "explorer.exe");
 
-        settings.ExplorerDefaultIgnoreMigrated = true;
-        return true;
+            settings.ExplorerDefaultIgnoreMigrated = true;
+            migrated = true;
+        }
+
+        if (!settings.RemoteClipboardSyncDefaultMigrated)
+        {
+            settings.RemoteDesktopClipboardSync = true;
+            settings.RemoteClipboardSyncDefaultMigrated = true;
+            migrated = true;
+        }
+
+        return migrated;
     }
 }

@@ -372,29 +372,37 @@ public static class AirDropFraming
     public static async Task<bool> ReadFrameHeaderAsync(Stream stream, byte[] header, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        int first;
-        try
+        int read = 0;
+        while (read < AirDropConstants.HeaderSize)
         {
-            first = await stream.ReadAsync(header, 0, 1, ct).ConfigureAwait(false);
-        }
-        catch (IOException)
-        {
-            if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
-            return false;
-        }
-        catch (ObjectDisposedException)
-        {
-            if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
-            return false;
+            ct.ThrowIfCancellationRequested();
+            int n;
+            try
+            {
+                n = await stream.ReadAsync(header, read, AirDropConstants.HeaderSize - read, ct).ConfigureAwait(false);
+            }
+            catch (IOException)
+            {
+                if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
+                if (read == 0) return false;
+                throw;
+            }
+            catch (ObjectDisposedException)
+            {
+                if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
+                if (read == 0) return false;
+                throw;
+            }
+
+            if (n <= 0)
+            {
+                if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
+                if (read == 0) return false;
+                throw new EndOfStreamException("Connection closed.");
+            }
+            read += n;
         }
 
-        if (first <= 0)
-        {
-            if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
-            return false;
-        }
-
-        await ReadExactAsync(stream, header, 1, AirDropConstants.HeaderSize - 1, ct).ConfigureAwait(false);
         if (header[0] != AirDropConstants.FrameMagic[0] ||
             header[1] != AirDropConstants.FrameMagic[1] ||
             header[2] != AirDropConstants.FrameMagic[2] ||
@@ -421,18 +429,23 @@ public static class AirDropFraming
         return len;
     }
 
+    public static void WriteHeader(byte[] buffer, int offset, AirDropCommand command, int payloadLength)
+    {
+        buffer[offset] = AirDropConstants.FrameMagic[0];
+        buffer[offset + 1] = AirDropConstants.FrameMagic[1];
+        buffer[offset + 2] = AirDropConstants.FrameMagic[2];
+        buffer[offset + 3] = AirDropConstants.FrameMagic[3];
+        buffer[offset + 4] = (byte)command;
+        buffer[offset + 5] = (byte)(payloadLength & 0xFF);
+        buffer[offset + 6] = (byte)((payloadLength >> 8) & 0xFF);
+        buffer[offset + 7] = (byte)((payloadLength >> 16) & 0xFF);
+        buffer[offset + 8] = (byte)((payloadLength >> 24) & 0xFF);
+    }
+
     public static byte[] BuildHeader(AirDropCommand command, int payloadLength)
     {
         var header = new byte[AirDropConstants.HeaderSize];
-        header[0] = AirDropConstants.FrameMagic[0];
-        header[1] = AirDropConstants.FrameMagic[1];
-        header[2] = AirDropConstants.FrameMagic[2];
-        header[3] = AirDropConstants.FrameMagic[3];
-        header[4] = (byte)command;
-        header[5] = (byte)(payloadLength & 0xFF);
-        header[6] = (byte)((payloadLength >> 8) & 0xFF);
-        header[7] = (byte)((payloadLength >> 16) & 0xFF);
-        header[8] = (byte)((payloadLength >> 24) & 0xFF);
+        WriteHeader(header, 0, command, payloadLength);
         return header;
     }
 

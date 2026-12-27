@@ -77,6 +77,7 @@ public sealed class AppSettings
         "lastpass.exe"
     };
     public bool ExplorerDefaultIgnoreMigrated { get; set; }
+    public bool RemoteClipboardSyncDefaultMigrated { get; set; }
     public Dictionary<string, string> AppGroupMappings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, AppStripPlacement> FullscreenStripPlacements { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, WindowDisplayMode> FullscreenPreferredStripModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);

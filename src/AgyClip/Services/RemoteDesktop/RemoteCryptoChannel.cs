@@ -163,6 +163,8 @@ public sealed class RemoteCryptoChannel : IDisposable
     private readonly byte[] _rxIvBuf = new byte[IvSize];
     private byte[] _txPlainBuf = new byte[4096];
     private byte[] _rxPlainBuf = new byte[4096];
+    private byte[] _txWireBuf = new byte[4096];
+    private byte[] _rxEnvelopeBuf = new byte[4096];
     private ulong _txSeq;
     private ulong _rxExpectedSeq;
     private bool _disposed;
@@ -216,10 +218,10 @@ public sealed class RemoteCryptoChannel : IDisposable
         {
             if (_disposed) throw new ObjectDisposedException(nameof(RemoteCryptoChannel));
             ulong seq = _txSeq++;
-            byte[] envelope = EncryptEnvelope(seq, frameType, payload, offset, count);
-            await AirDropFraming.WriteFrameAsync(_stream, AirDropCommand.RemoteEncryptedFrame, envelope, 0, envelope.Length, ct)
-                .ConfigureAwait(false);
-            return AirDropConstants.HeaderSize + envelope.Length;
+            int totalLen = EncryptIntoWireBuffer(seq, frameType, payload, offset, count);
+            // Coalesced single-syscall write: [9B AirDrop Header][Seq][IV][Ciphertext][HMAC]
+            await _stream.WriteAsync(_txWireBuf, 0, totalLen, ct).ConfigureAwait(false);
+            return totalLen;
         }
         finally
         {
@@ -241,8 +243,54 @@ public sealed class RemoteCryptoChannel : IDisposable
         if (len < MinEnvelopeSize)
             throw new CryptographicException("Encrypted remote frame too short.");
 
-        byte[] envelope = await AirDropFraming.ReadPayloadAsync(_stream, len, ct).ConfigureAwait(false);
-        return DecryptEnvelope(envelope);
+        if (_rxEnvelopeBuf.Length < len)
+            _rxEnvelopeBuf = new byte[Math.Max(len, _rxEnvelopeBuf.Length * 2)];
+        await AirDropFraming.ReadExactAsync(_stream, _rxEnvelopeBuf, 0, len, ct).ConfigureAwait(false);
+        return DecryptEnvelope(_rxEnvelopeBuf, len);
+    }
+
+    private int EncryptIntoWireBuffer(ulong seq, RemoteFrameType frameType, byte[]? payload, int offset, int count)
+    {
+        lock (_txCryptoLock)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(RemoteCryptoChannel));
+            _rng.GetBytes(_txIvBuf);
+
+            int plainLen = 1 + count;
+            if (_txPlainBuf.Length < plainLen)
+                _txPlainBuf = new byte[Math.Max(plainLen, _txPlainBuf.Length * 2)];
+
+            _txPlainBuf[0] = (byte)frameType;
+            if (payload is not null && count > 0)
+                Buffer.BlockCopy(payload, offset, _txPlainBuf, 1, count);
+
+            int cipherLen = ((plainLen / 16) + 1) * 16;
+            int envLen = SeqSize + IvSize + cipherLen + MacSize;
+            int totalLen = AirDropConstants.HeaderSize + envLen;
+            if (_txWireBuf.Length < totalLen)
+                _txWireBuf = new byte[Math.Max(totalLen, _txWireBuf.Length * 2)];
+
+            AirDropFraming.WriteHeader(_txWireBuf, 0, AirDropCommand.RemoteEncryptedFrame, envLen);
+            int envOffset = AirDropConstants.HeaderSize;
+            AirDropFraming.WriteUInt64(_txWireBuf, envOffset, seq);
+            Buffer.BlockCopy(_txIvBuf, 0, _txWireBuf, envOffset + SeqSize, IvSize);
+
+            int ctOffset = envOffset + SeqSize + IvSize;
+            using (var enc = _txAes.CreateEncryptor(_txEncKey, _txIvBuf))
+            {
+                int fullBlocks = (plainLen / 16) * 16;
+                int written = 0;
+                if (fullBlocks > 0)
+                    written = enc.TransformBlock(_txPlainBuf, 0, fullBlocks, _txWireBuf, ctOffset);
+                byte[] tail = enc.TransformFinalBlock(_txPlainBuf, fullBlocks, plainLen - fullBlocks);
+                Buffer.BlockCopy(tail, 0, _txWireBuf, ctOffset + written, tail.Length);
+            }
+
+            int macLen = SeqSize + IvSize + cipherLen;
+            byte[] tag = _txHmac.ComputeHash(_txWireBuf, envOffset, macLen);
+            Buffer.BlockCopy(tag, 0, _txWireBuf, envOffset + macLen, MacSize);
+            return totalLen;
+        }
     }
 
     public byte[] EncryptEnvelope(ulong seq, RemoteFrameType frameType, byte[]? payload, int offset, int count)
@@ -283,15 +331,18 @@ public sealed class RemoteCryptoChannel : IDisposable
         }
     }
 
-    public RemoteDecryptedFrame DecryptEnvelope(byte[] envelope)
+    public RemoteDecryptedFrame DecryptEnvelope(byte[] envelope) =>
+        DecryptEnvelope(envelope, envelope?.Length ?? 0);
+
+    internal RemoteDecryptedFrame DecryptEnvelope(byte[] envelope, int envelopeLength)
     {
-        if (envelope.Length < MinEnvelopeSize)
+        if (envelope is null || envelopeLength < MinEnvelopeSize)
             throw new CryptographicException("Truncated remote crypto envelope.");
 
         lock (_rxCryptoLock)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(RemoteCryptoChannel));
-            int macOffset = envelope.Length - MacSize;
+            int macOffset = envelopeLength - MacSize;
             byte[] computedTag = _rxHmac.ComputeHash(envelope, 0, macOffset);
 
             if (!ConstantTimeEquals(computedTag, 0, envelope, macOffset, MacSize))

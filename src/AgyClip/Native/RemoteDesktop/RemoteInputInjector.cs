@@ -215,23 +215,45 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
             SendMouseInput(dx, dy, unchecked((uint)(int)deltaX), MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_HWHEEL);
     }
 
+    public static (ushort EffectiveVk, ushort EffectiveScan, uint DwFlags) BuildKeyboardInputParams(
+        ushort virtualKey,
+        ushort scanCode,
+        RemoteKeyFlags flags)
+    {
+        bool isUp = (flags & RemoteKeyFlags.KeyUp) != 0;
+        bool isExt = (flags & RemoteKeyFlags.Extended) != 0;
+        ushort resolvedVk = virtualKey switch
+        {
+            0x11 => isExt ? (ushort)0xA3 : (ushort)0xA2, // VK_CONTROL -> R/LCONTROL
+            0x12 => isExt ? (ushort)0xA5 : (ushort)0xA4, // VK_MENU -> R/LMENU
+            0x10 => scanCode == 0x36 ? (ushort)0xA1 : (ushort)0xA0, // VK_SHIFT -> R/LSHIFT
+            _ => virtualKey
+        };
+        ushort effectiveScan = scanCode != 0 ? scanCode : (ushort)MapVirtualKey(resolvedVk, MAPVK_VK_TO_VSC);
+
+        uint dwFlags = 0;
+        if (isExt) dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        if (isUp) dwFlags |= KEYEVENTF_KEYUP;
+        // Send wVk + wScan without KEYEVENTF_SCANCODE for normal virtual keys so Ctrl+C/V/X/A
+        // and GetKeyState() work consistently across WPF, Win32, browsers, and Chinese IME.
+        if (resolvedVk == 0 && effectiveScan != 0)
+            dwFlags |= KEYEVENTF_SCANCODE;
+
+        return (resolvedVk, effectiveScan, dwFlags);
+    }
+
     public void InjectKey(ushort virtualKey, ushort scanCode, RemoteKeyFlags flags)
     {
         bool isUp = (flags & RemoteKeyFlags.KeyUp) != 0;
         bool isExt = (flags & RemoteKeyFlags.Extended) != 0;
-        ushort effectiveScan = scanCode != 0 ? scanCode : (ushort)MapVirtualKey(virtualKey, MAPVK_VK_TO_VSC);
+        var (effVk, effScan, dwFlags) = BuildKeyboardInputParams(virtualKey, scanCode, flags);
 
         lock (_stateLock)
         {
-            var entry = (virtualKey, effectiveScan, isExt);
+            var entry = (effVk, effScan, isExt);
             if (isUp) _heldKeys.Remove(entry);
             else _heldKeys.Add(entry);
         }
-
-        uint dwFlags = 0;
-        if (effectiveScan != 0) dwFlags |= KEYEVENTF_SCANCODE;
-        if (isExt) dwFlags |= KEYEVENTF_EXTENDEDKEY;
-        if (isUp) dwFlags |= KEYEVENTF_KEYUP;
 
         var input = new INPUT
         {
@@ -240,8 +262,8 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
             {
                 ki = new KEYBDINPUT
                 {
-                    wVk = effectiveScan != 0 ? (ushort)0 : virtualKey,
-                    wScan = effectiveScan,
+                    wVk = effVk,
+                    wScan = effScan,
                     dwFlags = dwFlags
                 }
             }
@@ -286,15 +308,14 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
         var inputs = new List<INPUT>(keys.Count + buttons.Count);
         foreach (var (vk, scan, ext) in keys)
         {
-            uint flags = KEYEVENTF_KEYUP;
-            if (scan != 0) flags |= KEYEVENTF_SCANCODE;
-            if (ext) flags |= KEYEVENTF_EXTENDEDKEY;
+            var upFlags = RemoteKeyFlags.KeyUp | (ext ? RemoteKeyFlags.Extended : RemoteKeyFlags.None);
+            var (effVk, effScan, dwFlags) = BuildKeyboardInputParams(vk, scan, upFlags);
             inputs.Add(new INPUT
             {
                 type = INPUT_KEYBOARD,
                 u = new InputUnion
                 {
-                    ki = new KEYBDINPUT { wVk = scan != 0 ? (ushort)0 : vk, wScan = scan, dwFlags = flags }
+                    ki = new KEYBDINPUT { wVk = effVk, wScan = effScan, dwFlags = dwFlags }
                 }
             });
         }

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Services;
 using Microsoft.Data.Sqlite;
@@ -1088,16 +1089,33 @@ public sealed class SqliteClipRepository : IClipRepository
     public void SaveSettings(AppSettings settings)
     {
         var json = JsonSerializer.Serialize(settings, SettingsJsonOptions);
+        const int maxAttempts = 4;
         lock (_lock)
         {
-            var conn = GetConnection();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                INSERT INTO settings (key, value) VALUES ('app_settings', $val)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value;
-                """;
-            cmd.Parameters.AddWithValue("$val", json);
-            cmd.ExecuteNonQuery();
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                try
+                {
+                    var conn = GetConnection();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = """
+                        INSERT INTO settings (key, value) VALUES ('app_settings', $val)
+                        ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+                        """;
+                    cmd.Parameters.AddWithValue("$val", json);
+                    cmd.ExecuteNonQuery();
+                    return;
+                }
+                catch (SqliteException ex)
+                {
+                    if (attempt == maxAttempts - 1)
+                    {
+                        AppLogger.LogError("SqliteClipRepository.SaveSettings", ex);
+                        throw;
+                    }
+                    Thread.Sleep(40);
+                }
+            }
         }
     }
 

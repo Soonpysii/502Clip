@@ -13,18 +13,15 @@ namespace AgyClip.Views;
 public partial class RemoteDesktopHostBannerWindow : Window
 {
     private readonly Action _onDisconnect;
-    private readonly Action _onRevokeAndDisconnect;
     private readonly Action _onRestartElevated;
 
     public RemoteDesktopHostBannerWindow(
         RemoteHostSessionInfo info,
         Action onDisconnect,
-        Action onRevokeAndDisconnect,
         Action onRestartElevated)
     {
         InitializeComponent();
         _onDisconnect = onDisconnect;
-        _onRevokeAndDisconnect = onRevokeAndDisconnect;
         _onRestartElevated = onRestartElevated;
 
         SourceInitialized += (_, _) =>
@@ -58,6 +55,5 @@ public partial class RemoteDesktopHostBannerWindow : Window
     }
 
     private void Disconnect_Click(object sender, RoutedEventArgs e) => _onDisconnect();
-    private void RevokeDisconnect_Click(object sender, RoutedEventArgs e) => _onRevokeAndDisconnect();
     private void RestartAdmin_Click(object sender, RoutedEventArgs e) => _onRestartElevated();
 }

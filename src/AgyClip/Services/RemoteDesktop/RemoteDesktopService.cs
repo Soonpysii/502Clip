@@ -53,6 +53,9 @@ public sealed class RemoteDesktopService : IDisposable
     public event EventHandler<string>? HostSessionEnded;
     public event EventHandler<RemoteClipboardPayload>? HostClipboardReceived;
     public event EventHandler<RemoteClipboardFilesReadyEventArgs>? HostClipboardFilesReceived;
+    public event EventHandler<RemoteClipboardReceivedEventArgs>? HostClipboardCommitReceived;
+    public event EventHandler<RemoteClipboardFilesCommitEventArgs>? HostClipboardFilesCommitReceived;
+    public event EventHandler? HostRemoteCopyShortcutInjected;
     public event EventHandler? AuthorizedDevicesChanged;
     public event EventHandler<bool>? ActivityChanged;
 
@@ -532,6 +535,9 @@ public sealed class RemoteDesktopService : IDisposable
         hostSession.SessionInfoUpdated += (_, info) => HostSessionUpdated?.Invoke(this, info);
         hostSession.ClipboardReceived += (_, clip) => HostClipboardReceived?.Invoke(this, clip);
         hostSession.ClipboardFilesReceived += (_, files) => HostClipboardFilesReceived?.Invoke(this, files);
+        hostSession.ClipboardCommitReceived += (_, e) => HostClipboardCommitReceived?.Invoke(this, e);
+        hostSession.ClipboardFilesCommitReceived += (_, e) => HostClipboardFilesCommitReceived?.Invoke(this, e);
+        hostSession.RemoteCopyShortcutInjected += (_, _) => HostRemoteCopyShortcutInjected?.Invoke(this, EventArgs.Empty);
         hostSession.Ended += (_, reason) =>
         {
             lock (_hostLock)

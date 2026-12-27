@@ -19,6 +19,7 @@ public sealed class RemoteKeyboardHook : IDisposable
     private const uint LLKHF_EXTENDED = 0x01;
     private const uint LLKHF_INJECTED = 0x10;
 
+    private const ushort VK_SHIFT = 0x10;
     private const ushort VK_CONTROL = 0x11;
     private const ushort VK_MENU = 0x12;
     private const ushort VK_CANCEL = 0x03;
@@ -26,6 +27,8 @@ public sealed class RemoteKeyboardHook : IDisposable
     private const ushort VK_PAUSE = 0x13;
     private const ushort VK_ESCAPE = 0x1B;
     private const ushort VK_HOME = 0x24;
+    private const ushort VK_INSERT = 0x2D;
+    private const ushort VK_V = 0x56;
     private const ushort VK_F11 = 0x7A;
 
     private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
@@ -60,6 +63,7 @@ public sealed class RemoteKeyboardHook : IDisposable
     private readonly Func<bool> _shouldIntercept;
     private readonly Action<ushort, ushort, RemoteKeyFlags> _onKeyForward;
     private readonly Action _onEscapeGrab;
+    private readonly Action? _onBeforePasteShortcut;
     private IntPtr _hookHandle;
     private bool _disposed;
 
@@ -68,11 +72,13 @@ public sealed class RemoteKeyboardHook : IDisposable
     public RemoteKeyboardHook(
         Func<bool> shouldIntercept,
         Action<ushort, ushort, RemoteKeyFlags> onKeyForward,
-        Action onEscapeGrab)
+        Action onEscapeGrab,
+        Action? onBeforePasteShortcut = null)
     {
         _shouldIntercept = shouldIntercept;
         _onKeyForward = onKeyForward;
         _onEscapeGrab = onEscapeGrab;
+        _onBeforePasteShortcut = onBeforePasteShortcut;
         _proc = HookCallback;
     }
 
@@ -104,6 +110,7 @@ public sealed class RemoteKeyboardHook : IDisposable
                 if ((info.flags & LLKHF_INJECTED) == 0)
                 {
                     bool isUp = msg is WM_KEYUP or WM_SYSKEYUP;
+                    bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
                     bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
                     bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
 
@@ -120,6 +127,11 @@ public sealed class RemoteKeyboardHook : IDisposable
                     {
                         _onEscapeGrab();
                         return new IntPtr(1);
+                    }
+
+                    if (!isUp && ((ctrlDown && !altDown && info.vkCode == VK_V) || (shiftDown && !ctrlDown && !altDown && info.vkCode == VK_INSERT)))
+                    {
+                        try { _onBeforePasteShortcut?.Invoke(); } catch { }
                     }
 
                     var flags = RemoteKeyFlags.None;

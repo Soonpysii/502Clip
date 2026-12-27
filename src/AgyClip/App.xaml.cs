@@ -43,6 +43,16 @@ public partial class App : System.Windows.Application
             AppLogger.LogError("DispatcherUnhandledException", args.Exception);
             args.Handled = true;
         };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex)
+                AppLogger.LogError($"AppDomain.UnhandledException(isTerminating={args.IsTerminating})", ex);
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            AppLogger.LogError("TaskScheduler.UnobservedTaskException", args.Exception);
+            args.SetObserved();
+        };
 
         _singleInstance = new SingleInstanceGuard();
         if (!_singleInstance.TryAcquire(() => Dispatcher.BeginInvoke(() => _mainWindow?.ShowAndExpand())))

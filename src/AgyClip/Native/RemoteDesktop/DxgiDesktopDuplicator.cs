@@ -89,6 +89,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
     private static readonly Guid IID_IDXGIFactory1 = new("770aae78-f26f-4dba-a829-253c83d1b387");
     private static readonly Guid IID_IDXGIOutput1 = new("00cddea8-939b-4b83-a340-a685226666cc");
     private static readonly Guid IID_IDXGIOutput5 = new("80A07424-AB52-42EB-833C-0C42FD282D98");
+    private static readonly Guid IID_IDXGIOutput6 = new("068346e8-aaec-4b84-add7-137f513f77a1");
     private static readonly Guid IID_ID3D11Texture2D = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
     private static readonly Guid IID_ID3D10Multithread = new("9B7E4E00-342C-4106-A19F-4F2704F689F0");
 
@@ -178,6 +179,30 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
         public IntPtr Monitor;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DXGI_OUTPUT_DESC1
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string DeviceName;
+        public RECT DesktopCoordinates;
+        public int AttachedToDesktop;
+        public int Rotation;
+        public IntPtr Monitor;
+        public uint BitsPerColor;
+        public uint ColorSpace;
+        public float RedPrimaryX;
+        public float RedPrimaryY;
+        public float GreenPrimaryX;
+        public float GreenPrimaryY;
+        public float BluePrimaryX;
+        public float BluePrimaryY;
+        public float WhitePointX;
+        public float WhitePointY;
+        public float MinLuminance;
+        public float MaxLuminance;
+        public float MaxFullFrameLuminance;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct DXGI_OUTDUPL_POINTER_POSITION
     {
@@ -252,6 +277,8 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
     private delegate int EnumOutputsDelegate(IntPtr self, uint output, out IntPtr ppOutput);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int OutputGetDescDelegate(IntPtr self, out DXGI_OUTPUT_DESC desc);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int Output6GetDesc1Delegate(IntPtr self, out DXGI_OUTPUT_DESC1 desc);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int DuplicateOutputDelegate(IntPtr self, IntPtr pDevice, out IntPtr ppDuplication);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -564,12 +591,27 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
             int h = Math.Max(1, finalDesc.DesktopCoordinates.Bottom - finalDesc.DesktopCoordinates.Top);
 
             var (hdrEnabled, sdrWhiteScale) = QueryDisplayHdrInfo(finalDesc.DeviceName);
+            bool isWcgOrHdr = hdrEnabled;
+            Guid out6Guid = IID_IDXGIOutput6;
+            if (Marshal.QueryInterface(matchedOutput, ref out6Guid, out IntPtr output6) >= 0 && output6 != IntPtr.Zero)
+            {
+                try
+                {
+                    if (GetVtbl<Output6GetDesc1Delegate>(output6, 27)(output6, out var desc1) >= 0 && desc1.ColorSpace != 0)
+                        isWcgOrHdr = true;
+                }
+                finally
+                {
+                    SafeRelease(ref output6);
+                }
+            }
 
-            // Prefer IDXGIOutput5::DuplicateOutput1 (slot 26) so HDR displays yield linear FP16 scRGB instead of blown-out clipped BGRA8!
+            // Prefer IDXGIOutput5::DuplicateOutput1 (slot 26) so HDR or Win11 ACM/WCG displays yield linear FP16
+            // scRGB instead of darkened/clipped 8-bit BGRA8!
             Guid out5Guid = IID_IDXGIOutput5;
             if (Marshal.QueryInterface(matchedOutput, ref out5Guid, out output5) >= 0 && output5 != IntPtr.Zero)
             {
-                uint[] formats = hdrEnabled
+                uint[] formats = isWcgOrHdr
                     ? new[] { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM }
                     : new[] { DXGI_FORMAT_B8G8R8A8_UNORM };
                 var dup1Fn = GetVtbl<DuplicateOutput1Delegate>(output5, 26);
@@ -668,7 +710,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
                     TryExtractCursorShape(frameInfo.PointerShapeBufferSize, cursorUpdate);
             }
 
-            if (frameInfo.AccumulatedFrames == 0 && _hasCapturedFirstFrame)
+            if (frameInfo.AccumulatedFrames == 0 && (_hasCapturedFirstFrame || frameInfo.LastPresentTime == 0))
                 return CaptureFrameStatus.NoChange;
 
             if (resource == IntPtr.Zero)
@@ -678,20 +720,17 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
             if (Marshal.QueryInterface(resource, ref texGuid, out desktopTex) < 0 || desktopTex == IntPtr.Zero)
                 return CaptureFrameStatus.FatalError;
 
-            // Zero-copy GPU fast path: when SDR BGRA8 texture is acquired and caller accepts GPU texture directly,
-            // cache a GPU->GPU copy for static IDR resends and skip staging CopyResource + CPU Map completely!
+            // Zero-copy GPU fast path: hand BGRA8, HDR FP16 scRGB, or 10-bit surfaces directly to caller
+            // (D3D11 tone-mapper shader + VideoProcessor -> 4-slot NV12 ring) without CPU staging map or PCIe readback!
             if (onGpuBgraTexture is not null)
             {
                 GetVtbl<Texture2DGetDescDelegate>(desktopTex, 10)(desktopTex, out var gpuDesc);
-                if (gpuDesc.Format is DXGI_FORMAT_B8G8R8A8_UNORM or DXGI_FORMAT_B8G8R8A8_UNORM_SRGB &&
-                    (int)gpuDesc.Width == Width && (int)gpuDesc.Height == Height)
+                bool supportedGpuFmt = gpuDesc.Format is DXGI_FORMAT_B8G8R8A8_UNORM
+                    or DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+                    or DXGI_FORMAT_R16G16B16A16_FLOAT
+                    or DXGI_FORMAT_R10G10B10A2_UNORM;
+                if (supportedGpuFmt && (int)gpuDesc.Width == Width && (int)gpuDesc.Height == Height)
                 {
-                    if (EnsureLastGpuBgraTexture((int)gpuDesc.Width, (int)gpuDesc.Height))
-                    {
-                        GetVtbl<CopyResourceDelegate>(_context, 47)(_context, _lastGpuBgraTex, desktopTex);
-                        _hasValidLastGpuFrame = true;
-                    }
-
                     if (onGpuBgraTexture(desktopTex, gpuDesc.Format))
                     {
                         _hasCapturedFirstFrame = true;

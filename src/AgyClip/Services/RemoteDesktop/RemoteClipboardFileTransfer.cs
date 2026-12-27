@@ -43,7 +43,54 @@ public sealed class RemoteClipboardFileBatchPlan
 public static class RemoteClipboardFileTransfer
 {
     public const long MaxClipboardFileBatchBytes = 512L * 1024 * 1024; // 512 MB
+    public const long FastSyncFileBytesThreshold = 1024L * 1024L; // 1 MB high-priority cutoff
+    public const long PrePasteSyncStartMaxBytes = 4L * 1024L * 1024L; // 4 MB synchronous start cutoff
     public const int ChunkSize = 64 * 1024; // 64 KB
+
+    public static RemoteClipboardFileBatchPlan? TryBuildFastSmallFileBatch(
+        IReadOnlyList<string> localPaths,
+        long maxTotalBytes = PrePasteSyncStartMaxBytes,
+        int maxFileCount = 32)
+    {
+        if (localPaths is null || localPaths.Count == 0 || localPaths.Count > maxFileCount)
+            return null;
+
+        long totalBytes = 0;
+        int validFiles = 0;
+        for (int i = 0; i < localPaths.Count; i++)
+        {
+            string raw = localPaths[i];
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            string fullPath;
+            try { fullPath = Path.GetFullPath(raw); }
+            catch { continue; }
+
+            if (Directory.Exists(fullPath))
+                return null;
+
+            if (!File.Exists(fullPath))
+                continue;
+
+            try
+            {
+                long len = new FileInfo(fullPath).Length;
+                totalBytes += len;
+                if (totalBytes > maxTotalBytes)
+                    return null;
+                validFiles++;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        if (validFiles == 0)
+            return null;
+
+        var plan = BuildBatchFromPaths(localPaths, maxTotalBytes);
+        return plan.TooLarge || plan.RootEntryNames.Count == 0 ? null : plan;
+    }
 
     public static RemoteClipboardFileBatchPlan BuildBatchFromPaths(
         IReadOnlyList<string> localPaths,
@@ -163,13 +210,17 @@ public static class RemoteClipboardFileTransfer
     public static async Task SendBatchAsync(
         Func<RemoteFrameType, byte[], CancellationToken, Task> sendAsync,
         RemoteClipboardFileBatchPlan plan,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool skipStartFrame = false)
     {
         if (plan is null || plan.RootEntryNames.Count == 0 || plan.TooLarge)
             return;
 
-        byte[] startBytes = RemoteWireProtocol.SerializeJson(plan.ToStartPayload());
-        await sendAsync(RemoteFrameType.ClipboardFileStart, startBytes, ct).ConfigureAwait(false);
+        if (!skipStartFrame)
+        {
+            byte[] startBytes = RemoteWireProtocol.SerializeJson(plan.ToStartPayload());
+            await sendAsync(RemoteFrameType.ClipboardFileStart, startBytes, ct).ConfigureAwait(false);
+        }
 
         bool succeeded = false;
         string? errMsg = null;

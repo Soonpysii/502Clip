@@ -714,6 +714,7 @@ public static class AppLocalization
         ["Str_Remote_ToastFilesSyncingFmt"] = ("正在同步 {0} 个剪贴板文件…", "Syncing {0} clipboard file(s)…"),
         ["Str_Remote_ToastFilesSyncedFmt"] = ("已同步 {0} 个文件，可直接 Ctrl+V 粘贴", "{0} file(s) synced — ready to paste"),
         ["Str_Remote_ToastFilesTooLarge"] = ("文件超过 512 MB，请直接拖入远程窗口传输", "Files exceed 512 MB — drag & drop into the remote window instead"),
+        ["Str_Remote_TelemetryIdle"] = ("静止", "Idle"),
         ["Str_Remote_ExitConfirmMsg"] = ("当前仍有活动远程桌面会话，退出将立即断开连接，确定要退出 502Clip 吗？", "An active remote desktop session is running. Quitting will disconnect it. Quit 502Clip anyway?")
     };
 

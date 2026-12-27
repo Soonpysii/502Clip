@@ -21,7 +21,12 @@ public sealed class RemoteKeyboardHook : IDisposable
 
     private const ushort VK_CONTROL = 0x11;
     private const ushort VK_MENU = 0x12;
+    private const ushort VK_CANCEL = 0x03;
+    private const ushort VK_RETURN = 0x0D;
+    private const ushort VK_PAUSE = 0x13;
+    private const ushort VK_ESCAPE = 0x1B;
     private const ushort VK_HOME = 0x24;
+    private const ushort VK_F11 = 0x7A;
 
     private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -102,8 +107,16 @@ public sealed class RemoteKeyboardHook : IDisposable
                     bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
                     bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
 
-                    // Local escape combo: Ctrl+Alt+Home exits grab / fullscreen cleanly
-                    if (!isUp && info.vkCode == VK_HOME && ctrlDown && altDown)
+                    // Local escape triggers: F11, Ctrl+Alt+Esc/Home/Break/Pause/Enter exit fullscreen cleanly
+                    bool isLocalEscape = !isUp && (
+                        info.vkCode == VK_F11 ||
+                        (ctrlDown && altDown && (
+                            info.vkCode == VK_ESCAPE ||
+                            info.vkCode == VK_HOME ||
+                            info.vkCode == VK_CANCEL ||
+                            info.vkCode == VK_PAUSE ||
+                            info.vkCode == VK_RETURN)));
+                    if (isLocalEscape)
                     {
                         _onEscapeGrab();
                         return new IntPtr(1);

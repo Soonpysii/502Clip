@@ -249,6 +249,7 @@ public sealed class RemoteCryptoChannel : IDisposable
     {
         lock (_txCryptoLock)
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(RemoteCryptoChannel));
             _rng.GetBytes(_txIvBuf);
 
             int plainLen = 1 + count;
@@ -289,6 +290,7 @@ public sealed class RemoteCryptoChannel : IDisposable
 
         lock (_rxCryptoLock)
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(RemoteCryptoChannel));
             int macOffset = envelope.Length - MacSize;
             byte[] computedTag = _rxHmac.ComputeHash(envelope, 0, macOffset);
 
@@ -356,12 +358,30 @@ public sealed class RemoteCryptoChannel : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true;
-        _txAes.Dispose();
-        _rxAes.Dispose();
-        _txHmac.Dispose();
-        _rxHmac.Dispose();
-        _rng.Dispose();
-        _sendLock.Dispose();
+
+        bool gotSend = false;
+        try { gotSend = _sendLock.Wait(500); } catch { }
+        try
+        {
+            lock (_txCryptoLock)
+            lock (_rxCryptoLock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                try { _txAes.Dispose(); } catch { }
+                try { _rxAes.Dispose(); } catch { }
+                try { _txHmac.Dispose(); } catch { }
+                try { _rxHmac.Dispose(); } catch { }
+                try { _rng.Dispose(); } catch { }
+            }
+        }
+        finally
+        {
+            if (gotSend)
+            {
+                try { _sendLock.Release(); } catch { }
+            }
+        }
+        try { _sendLock.Dispose(); } catch { }
     }
 }

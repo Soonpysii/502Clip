@@ -514,6 +514,148 @@ public sealed class RemoteDesktopTests : IDisposable
         r3.Session.Dispose();
     }
 
+    [Fact]
+    public async Task MutualExclusion_BlocksReverseConnection_SelfConnect_AndDuplicateConnection()
+    {
+        using var repoA = new SqliteClipRepository(Path.Combine(_tempDir, "a.db"));
+        using var repoB = new SqliteClipRepository(Path.Combine(_tempDir, "b.db"));
+        repoA.Initialize();
+        repoB.Initialize();
+
+        var settingsA = new AppSettingsStore(repoA);
+        var settingsB = new AppSettingsStore(repoB);
+        settingsA.Update(s => { s.AirDropEnabled = true; s.AirDropDeviceName = "PC-A"; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+        settingsB.Update(s => { s.AirDropEnabled = true; s.AirDropDeviceName = "PC-B"; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+
+        var disp = new RemoteDisplayInfo { Index = 0, DeviceName = "TEST1", Left = 0, Top = 0, Width = 128, Height = 128, IsPrimary = true };
+        using var airA = new AirDropService(settingsA);
+        using var airB = new AirDropService(settingsB);
+        using var remA = new RemoteDesktopService(settingsA, airA, () => new MockRemoteInputInjector(), () => new List<RemoteDisplayInfo> { disp }, d => new SyntheticTestCapturer(d.Width, d.Height));
+        using var remB = new RemoteDesktopService(settingsB, airB, () => new MockRemoteInputInjector(), () => new List<RemoteDisplayInfo> { disp }, d => new SyntheticTestCapturer(d.Width, d.Height));
+
+        airA.Activate();
+        airB.Activate();
+
+        remA.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+        remB.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+
+        var peerA = new AirDropPeerNode { InstanceId = "ia", DeviceId = airA.DeviceId, DeviceName = "PC-A", BestIp = "127.0.0.1", TcpPort = airA.ListeningPort };
+        var peerB = new AirDropPeerNode { InstanceId = "ib", DeviceId = airB.DeviceId, DeviceName = "PC-B", BestIp = "127.0.0.1", TcpPort = airB.ListeningPort };
+
+        // Self-connect rejected
+        var selfRes = await remA.ConnectToPeerAsync(peerA, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.False(selfRes.Success);
+        Assert.Equal("SelfConnect", selfRes.ErrorCode);
+
+        // A -> B succeeds
+        var abRes = await remA.ConnectToPeerAsync(peerB, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.True(abRes.Success, abRes.ErrorCode + " " + abRes.ErrorMessage);
+
+        // Duplicate A -> B rejected
+        var dupRes = await remA.ConnectToPeerAsync(peerB, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.False(dupRes.Success);
+        Assert.Equal("AlreadyConnected", dupRes.ErrorCode);
+
+        // Reverse B -> A MUST be blocked with MutualLoop!
+        var baRes = await remB.ConnectToPeerAsync(peerA, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.False(baRes.Success);
+        Assert.Equal("MutualLoop", baRes.ErrorCode);
+
+        abRes.Session!.Dispose();
+    }
+
+    [Fact]
+    public async Task ControlSendQueue_PreservesStrictFifoOrder_ForCtrlCChord()
+    {
+        using var repoH = new SqliteClipRepository(Path.Combine(_tempDir, "fh.db"));
+        using var repoV = new SqliteClipRepository(Path.Combine(_tempDir, "fv.db"));
+        repoH.Initialize();
+        repoV.Initialize();
+
+        var sH = new AppSettingsStore(repoH);
+        var sV = new AppSettingsStore(repoV);
+        sH.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+        sV.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+
+        var mockInj = new MockRemoteInputInjector();
+        var disp = new RemoteDisplayInfo { Index = 0, DeviceName = "TEST1", Left = 0, Top = 0, Width = 128, Height = 128, IsPrimary = true };
+
+        using var airH = new AirDropService(sH);
+        using var airV = new AirDropService(sV);
+        using var remH = new RemoteDesktopService(sH, airH, () => mockInj, () => new List<RemoteDisplayInfo> { disp }, d => new SyntheticTestCapturer(d.Width, d.Height));
+        using var remV = new RemoteDesktopService(sV, airV);
+
+        airH.Activate();
+        airV.Activate();
+        remH.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+
+        var peerH = new AirDropPeerNode { InstanceId = "ih", DeviceId = airH.DeviceId, DeviceName = "H", BestIp = "127.0.0.1", TcpPort = airH.ListeningPort };
+        var res = await remV.ConnectToPeerAsync(peerH, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.True(res.Success);
+
+        // Send Ctrl+C chord rapidly and also interleave mouse moves
+        res.Session!.EnqueueMouseMove(100, 100, 0);
+        res.Session.EnqueueMouseMove(200, 200, 0);
+        res.Session.SendKeyEvent(0xA2, 0x1D, RemoteKeyFlags.None);     // Ctrl down
+        res.Session.SendKeyEvent(0x43, 0x2E, RemoteKeyFlags.None);     // C down
+        res.Session.SendKeyEvent(0x43, 0x2E, RemoteKeyFlags.KeyUp);    // C up
+        res.Session.SendKeyEvent(0xA2, 0x1D, RemoteKeyFlags.KeyUp);    // Ctrl up
+
+        await WaitUntilAsync(() => mockInj.KeyEventsCount == 4, 2000);
+        Assert.Equal(new[] { "A2:D", "43:D", "43:U", "A2:U" }, mockInj.GetKeyTrace());
+
+        res.Session.Dispose();
+    }
+
+    [Fact]
+    public void Win32RemoteCursorHelper_CreatesAndDestroysValidHcursor()
+    {
+        const int w = 32, h = 32;
+        var bgra = new byte[w * h * 4];
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            bgra[i] = 255; bgra[i + 1] = 255; bgra[i + 2] = 255; bgra[i + 3] = 255;
+        }
+        IntPtr hCur = Win32RemoteCursorHelper.CreateCursorFromBgra(bgra, w, h, 2, 2);
+        Assert.NotEqual(IntPtr.Zero, hCur);
+        Win32RemoteCursorHelper.DestroyCursorSafe(hCur);
+    }
+
+    [Fact]
+    public async Task ClientSession_RapidDisposeDuringTraffic_DoesNotThrow()
+    {
+        using var repoH = new SqliteClipRepository(Path.Combine(_tempDir, "dh.db"));
+        using var repoV = new SqliteClipRepository(Path.Combine(_tempDir, "dv.db"));
+        repoH.Initialize();
+        repoV.Initialize();
+
+        var sH = new AppSettingsStore(repoH);
+        var sV = new AppSettingsStore(repoV);
+        sH.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+        sV.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+
+        var disp = new RemoteDisplayInfo { Index = 0, DeviceName = "TEST1", Left = 0, Top = 0, Width = 256, Height = 128, IsPrimary = true };
+        using var airH = new AirDropService(sH);
+        using var airV = new AirDropService(sV);
+        using var remH = new RemoteDesktopService(sH, airH, () => new MockRemoteInputInjector(), () => new List<RemoteDisplayInfo> { disp }, d => new SyntheticTestCapturer(d.Width, d.Height));
+        using var remV = new RemoteDesktopService(sV, airV);
+
+        airH.Activate();
+        airV.Activate();
+        remH.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+
+        var peerH = new AirDropPeerNode { InstanceId = "id", DeviceId = airH.DeviceId, DeviceName = "H", BestIp = "127.0.0.1", TcpPort = airH.ListeningPort };
+        for (int i = 0; i < 3; i++)
+        {
+            var r = await remV.ConnectToPeerAsync(peerH, RemoteAccessPermission.Control, CancellationToken.None);
+            Assert.True(r.Success);
+            r.Session!.SendKeyEvent(0x41, 0x1E, RemoteKeyFlags.None);
+            r.Session.EnqueueMouseMove(500, 500, 0);
+            r.Session.Dispose();
+            await WaitUntilAsync(() => remH.ActiveHostSessionInfo is null, 2000);
+        }
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
@@ -526,14 +668,26 @@ public sealed class RemoteDesktopTests : IDisposable
 
     private sealed class MockRemoteInputInjector : IRemoteInputInjector
     {
+        private readonly object _traceLock = new();
+        private readonly List<string> _keyTrace = new();
         public int MouseMovesCount;
         public int KeyEventsCount;
         public int ReleaseAllCount;
 
+        public string[] GetKeyTrace()
+        {
+            lock (_traceLock) return _keyTrace.ToArray();
+        }
+
         public void InjectMouseMove(RemoteDisplayInfo display, ushort normX, ushort normY) => Interlocked.Increment(ref MouseMovesCount);
         public void InjectMouseButton(RemoteDisplayInfo display, ushort normX, ushort normY, RemoteMouseButtonKind button, bool isDown) { }
         public void InjectMouseWheel(RemoteDisplayInfo display, ushort normX, ushort normY, short deltaY, short deltaX) { }
-        public void InjectKey(ushort virtualKey, ushort scanCode, RemoteKeyFlags flags) => Interlocked.Increment(ref KeyEventsCount);
+        public void InjectKey(ushort virtualKey, ushort scanCode, RemoteKeyFlags flags)
+        {
+            Interlocked.Increment(ref KeyEventsCount);
+            lock (_traceLock)
+                _keyTrace.Add($"{virtualKey:X2}:{((flags & RemoteKeyFlags.KeyUp) != 0 ? "U" : "D")}");
+        }
         public void InjectSpecialShortcut(RemoteSpecialShortcut shortcut) { }
         public void ReleaseAllInputs() => Interlocked.Increment(ref ReleaseAllCount);
         public bool IsForegroundWindowElevated() => false;

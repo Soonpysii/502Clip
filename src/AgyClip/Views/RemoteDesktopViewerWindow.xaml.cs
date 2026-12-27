@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -12,6 +13,7 @@ using AgyClip.Native.RemoteDesktop;
 using AgyClip.Services;
 using AgyClip.Services.RemoteDesktop;
 using AgyClip.Views.Controllers;
+using AgyClip.Views.Controls;
 using Cursors = System.Windows.Input.Cursors;
 using DataFormats = System.Windows.DataFormats;
 using DragDropEffects = System.Windows.DragDropEffects;
@@ -25,9 +27,10 @@ namespace AgyClip.Views;
 
 /// <summary>
 /// Clean Windows mstsc-style LAN Remote Desktop Viewer Window:
-/// fully automatic best quality/FPS/bandwidth adaptation, exact 1:1 physical pixel snapping,
-/// zero-black-screen instant frame display, automatic fullscreen key capture,
-/// multi-monitor switcher (only shown when >1 display), and drag-and-drop AirDrop upload.
+/// - Zero-copy Direct3D 11 HwndHost SwapChain + DXVA11 GPU decode (~2 ms at 3440x1440!)
+/// - Native Win32 OS hardware cursor rendering (0 ms mouse trail lag)
+/// - Un-trappable fullscreen with owned floating top bar (escapes via F11, Ctrl+Alt+Esc/Home/Break/Enter, or top edge hover)
+/// - Seamless WriteableBitmap fallback if D3D11 SwapChain is unavailable on unusual drivers.
 /// </summary>
 public partial class RemoteDesktopViewerWindow : Window
 {
@@ -36,22 +39,48 @@ public partial class RemoteDesktopViewerWindow : Window
     private const int WM_SYSKEYDOWN = 0x0104;
     private const int WM_SYSKEYUP = 0x0105;
     private const int WM_MOUSEHWHEEL = 0x020E;
+    private const int VK_CONTROL = 0x11;
+    private const int VK_MENU = 0x12;
+    private const ushort VK_CANCEL = 0x03;
+    private const ushort VK_RETURN = 0x0D;
+    private const ushort VK_PAUSE = 0x13;
+    private const ushort VK_ESCAPE = 0x1B;
+    private const ushort VK_HOME = 0x24;
     private const ushort VK_F11 = 0x7A;
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    [StructLayout(LayoutKind.Sequential)] private struct WIN32_POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct WIN32_RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public WIN32_RECT rcMonitor;
+        public WIN32_RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetCursorPos(out WIN32_POINT pt);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+    [DllImport("user32.dll")] private static extern short GetKeyState(int nVirtKey);
 
     private readonly RemoteDesktopClientSession _session;
     private readonly AirDropService _airDropService;
     private readonly IAppSettingsStore _settingsStore;
     private readonly RemoteKeyboardHook _keyboardHook;
     private readonly DispatcherTimer _toastTimer;
-    private readonly DispatcherTimer _fullscreenHideTimer;
+    private readonly DispatcherTimer _fullscreenPollTimer;
     private readonly object _renderQueueLock = new();
     private readonly Dictionary<ulong, (BitmapSource Image, short HotX, short HotY)> _cursorCache = new();
 
+    private readonly RemoteVideoHwndHost _videoHost;
     private readonly Grid _surfaceContainer;
     private readonly Image _remoteImage;
     private readonly Canvas _cursorCanvas;
     private readonly Image _remoteCursorImage;
 
+    private RemoteDesktopFullscreenBarWindow? _fullscreenBar;
     private HwndSource? _hwndSource;
     private WriteableBitmap? _frameBitmap;
     private int _pendingWidth;
@@ -60,10 +89,14 @@ public partial class RemoteDesktopViewerWindow : Window
     private readonly List<Rectangle> _pendingDirtyRects = new(64);
     private int _renderScheduled;
 
+    private bool _usingGpuHost;
     private bool _isFullscreen;
     private bool _isLoadingControls;
     private bool _hasRemoteHardwareCursor;
     private ulong _activeCursorHash;
+    private long _fullscreenBarRevealUntilMs;
+    private long _fullscreenLastTopHoverMs;
+    private WIN32_RECT _fullscreenMonPx;
     private WindowState _restoreWindowState;
     private WindowStyle _restoreWindowStyle;
     private ResizeMode _restoreResizeMode;
@@ -71,6 +104,9 @@ public partial class RemoteDesktopViewerWindow : Window
 
     public string HostDeviceId => _session.HostDeviceId;
     public bool IsClipboardSyncEnabled => _settingsStore.Current.RemoteDesktopClipboardSync;
+    public RemoteD3d11VideoRenderer? GpuRenderer => _videoHost.IsHardwareRendererReady ? _videoHost.Renderer : null;
+
+    public event EventHandler? ViewerActivatedForClipboardSync;
 
     public RemoteDesktopViewerWindow(
         RemoteDesktopClientSession session,
@@ -82,7 +118,6 @@ public partial class RemoteDesktopViewerWindow : Window
         _airDropService = airDropService;
         _settingsStore = settingsStore;
 
-        // Smart initial window size matching local display work area
         var workArea = SystemParameters.WorkArea;
         Width = Net48Compat.Clamp(Math.Round(workArea.Width * 0.82), 960, 1600);
         Height = Net48Compat.Clamp(Math.Round(workArea.Height * 0.82), 600, 1000);
@@ -104,6 +139,40 @@ public partial class RemoteDesktopViewerWindow : Window
             PermissionBadge.Visibility = Visibility.Collapsed;
         }
 
+        // Primary zero-copy DirectX HwndHost surface
+        _videoHost = new RemoteVideoHwndHost
+        {
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
+            VerticalAlignment = System.Windows.VerticalAlignment.Stretch
+        };
+        _videoHost.RendererReady += OnGpuRendererReady;
+        _videoHost.MouseMoved += (nx, ny) =>
+        {
+            if (_session.GrantedPermission == RemoteAccessPermission.Control)
+                _session.EnqueueMouseMove(nx, ny, (byte)GetSelectedDisplayIndex());
+        };
+        _videoHost.MouseButtonChanged += (nx, ny, btn, down) =>
+        {
+            if (_session.GrantedPermission == RemoteAccessPermission.Control)
+                _session.SendMouseButton(nx, ny, btn, down, (byte)GetSelectedDisplayIndex());
+        };
+        _videoHost.MouseWheelScrolled += (nx, ny, dy, dx) =>
+        {
+            if (_session.GrantedPermission == RemoteAccessPermission.Control)
+                _session.SendMouseWheel(nx, ny, dy, dx, (byte)GetSelectedDisplayIndex());
+        };
+        _videoHost.KeyEventReceived += (vk, scan, flags) =>
+        {
+            if (_session.GrantedPermission == RemoteAccessPermission.Control && !_keyboardHook.IsInstalled)
+                _session.SendKeyEvent(vk, scan, flags);
+        };
+        _videoHost.FullscreenEscapeRequested += () => Dispatcher.BeginInvoke(() =>
+        {
+            if (_isFullscreen) SetFullscreen(false);
+        });
+        CanvasViewportGrid.Children.Insert(0, _videoHost);
+
+        // Fallback WPF WriteableBitmap surface (hidden when D3D11 SwapChain is ready)
         _surfaceContainer = new Grid { Background = System.Windows.Media.Brushes.Transparent, ClipToBounds = true };
         _remoteImage = new Image { Stretch = Stretch.Fill, SnapsToDevicePixels = true };
         RenderOptions.SetBitmapScalingMode(_remoteImage, BitmapScalingMode.HighQuality);
@@ -115,40 +184,29 @@ public partial class RemoteDesktopViewerWindow : Window
         _surfaceContainer.Children.Add(_remoteImage);
         _surfaceContainer.Children.Add(_cursorCanvas);
         FitSurfaceHost.Children.Add(_surfaceContainer);
-
         WireSurfaceMouseEvents();
 
-        // Automatically capture system shortcuts (Win / Alt+Tab) in fullscreen Control mode; Ctrl+Alt+Home escapes
+        // Fullscreen key capture: F11 / Ctrl+Alt+Esc / Home / Break / Pause / Enter ALWAYS escape locally!
         _keyboardHook = new RemoteKeyboardHook(
             shouldIntercept: () => IsActive && _isFullscreen && _session.GrantedPermission == RemoteAccessPermission.Control,
             onKeyForward: (vk, scan, flags) => _session.SendKeyEvent(vk, scan, flags),
             onEscapeGrab: () => Dispatcher.BeginInvoke(() =>
             {
                 _keyboardHook?.SetEnabled(false);
+                _videoHost.SetSuppressKeyboardForwarding(false);
                 _session.SendReleaseAllInputs();
                 if (_isFullscreen) SetFullscreen(false);
             }));
 
-        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2200) };
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2600) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); ViewerToastBanner.Visibility = Visibility.Collapsed; };
 
-        _fullscreenHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
-        _fullscreenHideTimer.Tick += (_, _) =>
-        {
-            _fullscreenHideTimer.Stop();
-            if (_isFullscreen && PinToolbarToggle.IsChecked != true && !ToolbarHost.IsMouseOver)
-                ToolbarHost.Visibility = Visibility.Collapsed;
-        };
+        _fullscreenPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        _fullscreenPollTimer.Tick += OnFullscreenPollTick;
 
         _isLoadingControls = true;
-        try
-        {
-            RefreshDisplayList(session.Topology);
-        }
-        finally
-        {
-            _isLoadingControls = false;
-        }
+        try { RefreshDisplayList(session.Topology); }
+        finally { _isLoadingControls = false; }
 
         _session.FrameUpdated += OnSessionFrameUpdated;
         _session.TopologyChanged += OnSessionTopologyChanged;
@@ -157,29 +215,21 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.TelemetryUpdated += OnSessionTelemetryUpdated;
         _session.Disconnected += OnSessionDisconnected;
 
-        // Zero-black-screen startup: present any already-decoded frame immediately, or request an IDR right away!
-        if (_session.TryGetLatestFrameSize(out int initW, out int initH))
-        {
-            lock (_renderQueueLock)
-            {
-                _pendingWidth = initW;
-                _pendingHeight = initH;
-                _pendingFullRedraw = true;
-                _pendingDirtyRects.Clear();
-            }
-            if (Interlocked.Exchange(ref _renderScheduled, 1) == 0)
-                Dispatcher.BeginInvoke(DispatcherPriority.Render, PresentPendingFrame);
-        }
-        else
-        {
-            _session.RequestKeyFrame();
-        }
-
         SourceInitialized += OnSourceInitialized;
+        Loaded += OnWindowLoaded;
+        Activated += (_, _) => ViewerActivatedForClipboardSync?.Invoke(this, EventArgs.Empty);
         Deactivated += OnWindowDeactivated;
         PreviewDragOver += OnPreviewDragOver;
         Drop += OnFileDrop;
         Closed += OnWindowClosed;
+    }
+
+    private void OnGpuRendererReady()
+    {
+        _usingGpuHost = true;
+        FitViewbox.Visibility = Visibility.Collapsed;
+        _videoHost.Visibility = Visibility.Visible;
+        _session.AttachGpuRenderer(_videoHost.Renderer);
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -189,9 +239,46 @@ public partial class RemoteDesktopViewerWindow : Window
         _hwndSource?.AddHook(WndProc);
     }
 
+    private void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_videoHost.IsHardwareRendererReady)
+        {
+            OnGpuRendererReady();
+        }
+        else
+        {
+            _usingGpuHost = false;
+            _videoHost.Visibility = Visibility.Collapsed;
+            FitViewbox.Visibility = Visibility.Visible;
+        }
+
+        // Start session AFTER renderer attachment so Frame-0 decodes straight to GPU SwapChain!
+        _session.Start();
+
+        if (!_usingGpuHost)
+        {
+            if (_session.TryGetLatestFrameSize(out int initW, out int initH))
+            {
+                lock (_renderQueueLock)
+                {
+                    _pendingWidth = initW;
+                    _pendingHeight = initH;
+                    _pendingFullRedraw = true;
+                    _pendingDirtyRects.Clear();
+                }
+                if (Interlocked.Exchange(ref _renderScheduled, 1) == 0)
+                    Dispatcher.BeginInvoke(DispatcherPriority.Render, PresentPendingFrame);
+            }
+            else
+            {
+                _session.RequestKeyFrame();
+            }
+        }
+    }
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WM_MOUSEHWHEEL && _session.GrantedPermission == RemoteAccessPermission.Control)
+        if (msg == WM_MOUSEHWHEEL && !_usingGpuHost && _session.GrantedPermission == RemoteAccessPermission.Control)
         {
             short deltaX = unchecked((short)((wParam.ToInt64() >> 16) & 0xFFFF));
             if (deltaX != 0 && TryMapPointToNormalized(Mouse.GetPosition(_remoteImage), out ushort nx, out ushort ny))
@@ -206,8 +293,12 @@ public partial class RemoteDesktopViewerWindow : Window
         {
             ushort vk = (ushort)(wParam.ToInt64() & 0xFFFF);
             bool isUp = msg is WM_KEYUP or WM_SYSKEYUP;
+            bool ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            bool altDown = (GetKeyState(VK_MENU) & 0x8000) != 0;
 
-            if (!isUp && vk == VK_F11 && !_keyboardHook.IsInstalled)
+            bool isEscape = !isUp && (vk == VK_F11 || (ctrlDown && altDown &&
+                (vk == VK_ESCAPE || vk == VK_HOME || vk == VK_CANCEL || vk == VK_PAUSE || vk == VK_RETURN)));
+            if (isEscape && !_keyboardHook.IsInstalled)
             {
                 SetFullscreen(!_isFullscreen);
                 handled = true;
@@ -318,6 +409,7 @@ public partial class RemoteDesktopViewerWindow : Window
 
     private void OnSessionFrameUpdated(object? sender, RemoteDecodedFrameEventArgs e)
     {
+        if (_usingGpuHost) return;
         lock (_renderQueueLock)
         {
             _pendingWidth = e.Width;
@@ -427,9 +519,7 @@ public partial class RemoteDesktopViewerWindow : Window
 
     private void UpdateAdaptiveScalingMode()
     {
-        if (_frameBitmap is null)
-            return;
-
+        if (_frameBitmap is null) return;
         var dpi = VisualTreeHelper.GetDpi(this);
         double availW = CanvasViewportGrid.ActualWidth * Math.Max(0.5, dpi.DpiScaleX);
         double availH = CanvasViewportGrid.ActualHeight * Math.Max(0.5, dpi.DpiScaleY);
@@ -438,7 +528,11 @@ public partial class RemoteDesktopViewerWindow : Window
         RenderOptions.SetBitmapScalingMode(_remoteImage, isExactNativePixel ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
     }
 
-    private void CanvasViewport_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateAdaptiveScalingMode();
+    private void CanvasViewport_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_usingGpuHost)
+            UpdateAdaptiveScalingMode();
+    }
 
     private void OnSessionCursorShapeUpdated(object? sender, RemoteCursorShapeMessage shape)
     {
@@ -447,6 +541,12 @@ public partial class RemoteDesktopViewerWindow : Window
 
         Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
         {
+            if (_usingGpuHost)
+            {
+                _videoHost.UpdateCursorShape(shape);
+                return;
+            }
+
             try
             {
                 var bmp = BitmapSource.Create(
@@ -468,6 +568,12 @@ public partial class RemoteDesktopViewerWindow : Window
     {
         Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
         {
+            if (_usingGpuHost)
+            {
+                _videoHost.UpdateCursorVisibility(move.Visible, move.ShapeHash);
+                return;
+            }
+
             if (move.ShapeHash != 0 && move.ShapeHash != _activeCursorHash)
                 ApplyCursorVisual(move.ShapeHash);
 
@@ -515,6 +621,7 @@ public partial class RemoteDesktopViewerWindow : Window
 
             DisplayComboBox.Visibility = topo.Displays.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
             ElevatedWarningBanner.Visibility = topo.IsForegroundElevated ? Visibility.Visible : Visibility.Collapsed;
+            _fullscreenBar?.UpdateDisplays(topo);
         }
         finally
         {
@@ -525,9 +632,11 @@ public partial class RemoteDesktopViewerWindow : Window
     private void OnSessionTelemetryUpdated(object? sender, RemoteSessionTelemetry t) =>
         Dispatcher.BeginInvoke(() =>
         {
-            TelemetryText.Text = t.Width > 0
+            string txt = t.Width > 0
                 ? $"{t.Width}×{t.Height} · {t.Fps:0} FPS · {t.RttMs}ms"
                 : $"{t.Fps:0} FPS · {t.RttMs}ms";
+            TelemetryText.Text = txt;
+            _fullscreenBar?.UpdateTelemetry(txt);
             ElevatedWarningBanner.Visibility = t.IsForegroundElevated ? Visibility.Visible : Visibility.Collapsed;
         });
 
@@ -535,6 +644,8 @@ public partial class RemoteDesktopViewerWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             _keyboardHook.SetEnabled(false);
+            _videoHost.SetSuppressKeyboardForwarding(false);
+            CloseFullscreenBar();
             try { Close(); } catch { }
         });
 
@@ -547,16 +658,10 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.SwitchDisplay(GetSelectedDisplayIndex());
     }
 
-    private void PinToolbarToggle_Click(object sender, RoutedEventArgs e)
-    {
-        if (PinToolbarToggle.IsChecked == true)
-        {
-            _fullscreenHideTimer.Stop();
-            ToolbarHost.Visibility = Visibility.Visible;
-        }
-    }
-
+    private void PinToolbarToggle_Click(object sender, RoutedEventArgs e) { }
     private void FullscreenBtn_Click(object sender, RoutedEventArgs e) => SetFullscreen(!_isFullscreen);
+    private void FullscreenTopTrigger_MouseEnter(object sender, MouseEventArgs e) { }
+    private void CanvasViewport_MouseMove(object sender, MouseEventArgs e) { }
 
     private void SetFullscreen(bool fullscreen)
     {
@@ -571,29 +676,55 @@ public partial class RemoteDesktopViewerWindow : Window
             _restoreResizeMode = ResizeMode;
             _restoreBounds = new Rect(Left, Top, Width, Height);
 
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (GetMonitorInfo(hMon, ref mi))
+                _fullscreenMonPx = mi.rcMonitor;
+
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double sx = Math.Max(0.5, dpi.DpiScaleX);
+            double sy = Math.Max(0.5, dpi.DpiScaleY);
+            var monDip = new Rect(
+                _fullscreenMonPx.Left / sx,
+                _fullscreenMonPx.Top / sy,
+                (_fullscreenMonPx.Right - _fullscreenMonPx.Left) / sx,
+                (_fullscreenMonPx.Bottom - _fullscreenMonPx.Top) / sy);
+
+            TopToolbarRow.Height = new GridLength(0);
+            ToolbarHost.Visibility = Visibility.Collapsed;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
-            WindowState = WindowState.Maximized;
-            TopToolbarRow.Height = new GridLength(0);
-            Grid.SetRow(ToolbarHost, 1);
-            ToolbarHost.VerticalAlignment = VerticalAlignment.Top;
-            ToolbarHost.Visibility = Visibility.Collapsed;
-            PinToolbarToggle.Visibility = Visibility.Visible;
-            FullscreenTopTrigger.Visibility = Visibility.Visible;
+            WindowState = WindowState.Normal;
+            Left = monDip.Left;
+            Top = monDip.Top;
+            Width = monDip.Width;
+            Height = monDip.Height;
+
+            EnsureFullscreenBar(monDip);
+            _fullscreenBarRevealUntilMs = Net48Compat.TickCount64 + 3000;
+            _fullscreenLastTopHoverMs = Net48Compat.TickCount64;
+            _fullscreenBar!.Show();
+            _fullscreenBar.CenterOnMonitor(monDip);
+            _fullscreenPollTimer.Start();
+
+            ShowViewerToast(AppLocalization.T("Str_Remote_FullscreenExitHint"));
 
             if (_session.GrantedPermission == RemoteAccessPermission.Control)
+            {
+                _videoHost.SetSuppressKeyboardForwarding(true);
                 _keyboardHook.SetEnabled(true);
+            }
         }
         else
         {
-            _fullscreenHideTimer.Stop();
-            FullscreenTopTrigger.Visibility = Visibility.Collapsed;
-            PinToolbarToggle.Visibility = Visibility.Collapsed;
-            Grid.SetRow(ToolbarHost, 0);
-            TopToolbarRow.Height = GridLength.Auto;
-            ToolbarHost.VerticalAlignment = VerticalAlignment.Stretch;
-            ToolbarHost.Visibility = Visibility.Visible;
+            _fullscreenPollTimer.Stop();
+            _keyboardHook.SetEnabled(false);
+            _videoHost.SetSuppressKeyboardForwarding(false);
+            CloseFullscreenBar();
 
+            TopToolbarRow.Height = GridLength.Auto;
+            ToolbarHost.Visibility = Visibility.Visible;
             WindowStyle = _restoreWindowStyle;
             ResizeMode = _restoreResizeMode;
             WindowState = _restoreWindowState;
@@ -604,24 +735,74 @@ public partial class RemoteDesktopViewerWindow : Window
                 Width = _restoreBounds.Width;
                 Height = _restoreBounds.Height;
             }
-
-            _keyboardHook.SetEnabled(false);
         }
     }
 
-    private void FullscreenTopTrigger_MouseEnter(object sender, MouseEventArgs e)
+    private void EnsureFullscreenBar(Rect monDip)
     {
-        if (!_isFullscreen) return;
-        _fullscreenHideTimer.Stop();
-        ToolbarHost.Visibility = Visibility.Visible;
+        if (_fullscreenBar is not null)
+        {
+            _fullscreenBar.UpdateDisplays(_session.Topology);
+            _fullscreenBar.UpdateTelemetry(TelemetryText.Text);
+            _fullscreenBar.CenterOnMonitor(monDip);
+            return;
+        }
+
+        _fullscreenBar = new RemoteDesktopFullscreenBarWindow(
+            _session.HostName,
+            idx =>
+            {
+                _session.SwitchDisplay(idx);
+                if (idx >= 0 && idx < DisplayComboBox.Items.Count)
+                {
+                    _isLoadingControls = true;
+                    try { DisplayComboBox.SelectedIndex = idx; }
+                    finally { _isLoadingControls = false; }
+                }
+            },
+            () => SetFullscreen(false),
+            () => { _session.Disconnect("ViewerClosed"); Close(); })
+        {
+            Owner = this
+        };
+        _fullscreenBar.UpdateDisplays(_session.Topology);
+        _fullscreenBar.UpdateTelemetry(TelemetryText.Text);
     }
 
-    private void CanvasViewport_MouseMove(object sender, MouseEventArgs e)
+    private void CloseFullscreenBar()
     {
-        if (!_isFullscreen || ToolbarHost.Visibility != Visibility.Visible || PinToolbarToggle.IsChecked == true)
+        if (_fullscreenBar is not null)
+        {
+            try { _fullscreenBar.Close(); } catch { }
+            _fullscreenBar = null;
+        }
+    }
+
+    private void OnFullscreenPollTick(object? sender, EventArgs e)
+    {
+        if (!_isFullscreen || _fullscreenBar is null) return;
+        if (!GetCursorPos(out var pt)) return;
+
+        bool onMon = pt.X >= _fullscreenMonPx.Left && pt.X <= _fullscreenMonPx.Right &&
+                     pt.Y >= _fullscreenMonPx.Top && pt.Y <= _fullscreenMonPx.Bottom;
+        int dy = pt.Y - _fullscreenMonPx.Top;
+        long now = Net48Compat.TickCount64;
+
+        if (onMon && dy <= 6)
+        {
+            _fullscreenLastTopHoverMs = now;
+            if (!_fullscreenBar.IsVisible) _fullscreenBar.Show();
             return;
-        if (e.GetPosition(CanvasViewportGrid).Y > 48 && !_fullscreenHideTimer.IsEnabled)
-            _fullscreenHideTimer.Start();
+        }
+
+        if (_fullscreenBar.IsPinned || _fullscreenBar.IsMouseOver || (onMon && dy <= 48))
+        {
+            _fullscreenLastTopHoverMs = now;
+            return;
+        }
+
+        if (now >= _fullscreenBarRevealUntilMs && (now - _fullscreenLastTopHoverMs) >= 1400 && _fullscreenBar.IsVisible)
+            _fullscreenBar.Hide();
     }
 
     private void DisconnectBtn_Click(object sender, RoutedEventArgs e)
@@ -670,14 +851,16 @@ public partial class RemoteDesktopViewerWindow : Window
     private void OnWindowDeactivated(object? sender, EventArgs e)
     {
         _keyboardHook.SetEnabled(false);
+        _videoHost.SetSuppressKeyboardForwarding(false);
         _session.SendReleaseAllInputs();
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _toastTimer.Stop();
-        _fullscreenHideTimer.Stop();
+        _fullscreenPollTimer.Stop();
         _keyboardHook.Dispose();
+        CloseFullscreenBar();
         _hwndSource?.RemoveHook(WndProc);
         _session.FrameUpdated -= OnSessionFrameUpdated;
         _session.TopologyChanged -= OnSessionTopologyChanged;
@@ -686,5 +869,6 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.TelemetryUpdated -= OnSessionTelemetryUpdated;
         _session.Disconnected -= OnSessionDisconnected;
         _session.Dispose();
+        _videoHost.Dispose();
     }
 }

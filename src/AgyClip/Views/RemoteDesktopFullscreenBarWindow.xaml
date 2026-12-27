@@ -1,0 +1,76 @@
+<Window x:Class="AgyClip.Views.RemoteDesktopFullscreenBarWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        Topmost="True"
+        ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight"
+        Focusable="False"
+        ShowActivated="False"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
+
+    <!-- Pure 2D owned floating top bar sitting above DirectX HwndHost (zero DropShadowEffect) -->
+    <Border Margin="8,0,8,8"
+            CornerRadius="0,0,12,12"
+            Background="{DynamicResource ShellSurfaceBrush}"
+            BorderBrush="{DynamicResource BorderStrongBrush}"
+            BorderThickness="1,0,1,1"
+            Padding="12,6">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Ellipse Width="7" Height="7" Fill="{DynamicResource SuccessBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+            <TextBlock x:Name="HostNameText"
+                       FontSize="12"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       VerticalAlignment="Center"
+                       MaxWidth="200"
+                       TextTrimming="CharacterEllipsis" />
+
+            <ComboBox x:Name="DisplayComboBox"
+                      Visibility="Collapsed"
+                      Height="24"
+                      MinWidth="128"
+                      MaxWidth="200"
+                      FontSize="11"
+                      Padding="8,0,22,0"
+                      Margin="10,0,0,0"
+                      Focusable="False"
+                      SelectionChanged="DisplayComboBox_SelectionChanged" />
+
+            <TextBlock x:Name="TelemetryText"
+                       FontFamily="Consolas"
+                       FontSize="11"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       VerticalAlignment="Center"
+                       Margin="14,0" />
+
+            <ToggleButton x:Name="PinToggle"
+                          Height="24"
+                          Width="26"
+                          FontSize="11"
+                          Margin="0,0,6,0"
+                          Focusable="False"
+                          Style="{StaticResource CompactTogglePillStyle}"
+                          ToolTip="{DynamicResource Str_Remote_PinToolbarTip}"
+                          Content="📌" />
+
+            <Button Content="{DynamicResource Str_Remote_BtnExitFullscreen}"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    MinHeight="24" Height="24" Padding="10,0" FontSize="11"
+                    Margin="0,0,6,0"
+                    Focusable="False"
+                    Click="ExitFullscreen_Click" />
+
+            <Button Content="{DynamicResource Str_Remote_BtnDisconnect}"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    MinHeight="24" Height="24" Padding="11,0" FontSize="11"
+                    Focusable="False"
+                    Click="Disconnect_Click" />
+        </StackPanel>
+    </Border>
+</Window>

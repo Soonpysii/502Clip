@@ -52,8 +52,13 @@ public interface IRemoteScreenCapturer : IDisposable
 public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
 {
     private const int D3D_DRIVER_TYPE_UNKNOWN = 0;
+    private const uint D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20;
+    private const uint D3D11_CREATE_DEVICE_VIDEO_SUPPORT = 0x800;
     private const uint D3D11_SDK_VERSION = 7;
+    private const uint D3D11_USAGE_DEFAULT = 0;
     private const uint D3D11_USAGE_STAGING = 3;
+    private const uint D3D11_BIND_SHADER_RESOURCE = 0x8;
+    private const uint D3D11_BIND_RENDER_TARGET = 0x20;
     private const uint D3D11_CPU_ACCESS_READ = 0x20000;
     private const uint D3D11_MAP_READ = 1;
 
@@ -85,6 +90,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
     private static readonly Guid IID_IDXGIOutput1 = new("00cddea8-939b-4b83-a340-a685226666cc");
     private static readonly Guid IID_IDXGIOutput5 = new("80A07424-AB52-42EB-833C-0C42FD282D98");
     private static readonly Guid IID_ID3D11Texture2D = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+    private static readonly Guid IID_ID3D10Multithread = new("9B7E4E00-342C-4106-A19F-4F2704F689F0");
 
     [DllImport("dxgi.dll", ExactSpelling = true)]
     private static extern int CreateDXGIFactory1(in Guid riid, out IntPtr ppFactory);
@@ -270,14 +276,21 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
     private delegate int ContextMapDelegate(IntPtr self, IntPtr pRes, uint subresource, uint mapType, uint mapFlags, out D3D11_MAPPED_SUBRESOURCE mapped);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate void ContextUnmapDelegate(IntPtr self, IntPtr pRes, uint subresource);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int SetMultithreadProtectedDelegate(IntPtr self, [MarshalAs(UnmanagedType.Bool)] bool bMTProtect);
 
     private IntPtr _device;
     private IntPtr _context;
     private IntPtr _duplication;
     private IntPtr _stagingTex;
+    private IntPtr _lastGpuBgraTex;
+    private int _lastGpuW;
+    private int _lastGpuH;
+    private bool _hasValidLastGpuFrame;
     private uint _stagingFormat;
     private int _stagingWidth;
     private int _stagingHeight;
+    private readonly RemoteDisplayInfo _targetDisplay;
     private readonly bool _hdrEnabled;
     private readonly double _sdrWhiteScale;
     private byte[]? _halfToSrgbLut;
@@ -295,6 +308,10 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
     public bool SupportsSeparateCursor => true;
     public bool IsHdrToneMappingActive => _hdrEnabled;
     public double SdrWhiteScale => _sdrWhiteScale;
+    public IntPtr D3D11Device => _device;
+    public IntPtr D3D11Context => _context;
+    public bool HasValidLastGpuFrame => _hasValidLastGpuFrame && _lastGpuBgraTex != IntPtr.Zero;
+    public RemoteDisplayInfo DisplayBounds => _targetDisplay;
 
     private DxgiDesktopDuplicator(
         IntPtr device,
@@ -303,7 +320,8 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
         int width,
         int height,
         bool hdrEnabled,
-        double sdrWhiteScale)
+        double sdrWhiteScale,
+        RemoteDisplayInfo targetDisplay)
     {
         _device = device;
         _context = context;
@@ -312,6 +330,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
         Height = height;
         _hdrEnabled = hdrEnabled;
         _sdrWhiteScale = sdrWhiteScale;
+        _targetDisplay = targetDisplay;
     }
 
     public static (bool HdrEnabled, double SdrWhiteScale) QueryDisplayHdrInfo(string? gdiDeviceName)
@@ -522,7 +541,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
                 matchedAdapter,
                 D3D_DRIVER_TYPE_UNKNOWN,
                 IntPtr.Zero,
-                0,
+                D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 IntPtr.Zero,
                 0,
                 D3D11_SDK_VERSION,
@@ -531,6 +550,13 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
                 out context);
             if (hrDev < 0 || device == IntPtr.Zero || context == IntPtr.Zero)
                 return null;
+
+            Guid mtGuid = IID_ID3D10Multithread;
+            if (Marshal.QueryInterface(device, ref mtGuid, out IntPtr mtPtr) >= 0 && mtPtr != IntPtr.Zero)
+            {
+                try { GetVtbl<SetMultithreadProtectedDelegate>(mtPtr, 5)(mtPtr, true); }
+                finally { SafeRelease(ref mtPtr); }
+            }
 
             var getOutDesc = GetVtbl<OutputGetDescDelegate>(matchedOutput, 7);
             getOutDesc(matchedOutput, out var finalDesc);
@@ -562,7 +588,18 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
                     return null;
             }
 
-            var result = new DxgiDesktopDuplicator(device, context, duplication, w, h, hdrEnabled, sdrWhiteScale);
+            var actualBounds = new RemoteDisplayInfo
+            {
+                Index = targetDisplay.Index,
+                DeviceName = finalDesc.DeviceName ?? targetDisplay.DeviceName,
+                Left = finalDesc.DesktopCoordinates.Left,
+                Top = finalDesc.DesktopCoordinates.Top,
+                Width = w,
+                Height = h,
+                IsPrimary = targetDisplay.IsPrimary
+            };
+
+            var result = new DxgiDesktopDuplicator(device, context, duplication, w, h, hdrEnabled, sdrWhiteScale, actualBounds);
             device = context = duplication = IntPtr.Zero;
             return result;
         }
@@ -587,14 +624,22 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
         int timeoutMs,
         byte[] destinationBgra,
         List<Rectangle> dirtyRectsOut,
-        out RemoteCapturedCursor? cursorUpdate)
+        out RemoteCapturedCursor? cursorUpdate) =>
+        TryCaptureFrame(timeoutMs, destinationBgra, dirtyRectsOut, out cursorUpdate, onGpuBgraTexture: null);
+
+    public CaptureFrameStatus TryCaptureFrame(
+        int timeoutMs,
+        byte[] destinationBgra,
+        List<Rectangle> dirtyRectsOut,
+        out RemoteCapturedCursor? cursorUpdate,
+        Func<IntPtr, uint, bool>? onGpuBgraTexture)
     {
         dirtyRectsOut.Clear();
         cursorUpdate = null;
 
         if (_disposed || _duplication == IntPtr.Zero)
             return CaptureFrameStatus.FatalError;
-        if (destinationBgra.Length < Stride * Height)
+        if (onGpuBgraTexture is null && destinationBgra.Length < Stride * Height)
             return CaptureFrameStatus.FatalError;
 
         var acquireFn = GetVtbl<AcquireNextFrameDelegate>(_duplication, 8);
@@ -631,6 +676,31 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
 
             Guid texGuid = IID_ID3D11Texture2D;
             if (Marshal.QueryInterface(resource, ref texGuid, out desktopTex) < 0 || desktopTex == IntPtr.Zero)
+                return CaptureFrameStatus.FatalError;
+
+            // Zero-copy GPU fast path: when SDR BGRA8 texture is acquired and caller accepts GPU texture directly,
+            // cache a GPU->GPU copy for static IDR resends and skip staging CopyResource + CPU Map completely!
+            if (onGpuBgraTexture is not null)
+            {
+                GetVtbl<Texture2DGetDescDelegate>(desktopTex, 10)(desktopTex, out var gpuDesc);
+                if (gpuDesc.Format is DXGI_FORMAT_B8G8R8A8_UNORM or DXGI_FORMAT_B8G8R8A8_UNORM_SRGB &&
+                    (int)gpuDesc.Width == Width && (int)gpuDesc.Height == Height)
+                {
+                    if (EnsureLastGpuBgraTexture((int)gpuDesc.Width, (int)gpuDesc.Height))
+                    {
+                        GetVtbl<CopyResourceDelegate>(_context, 47)(_context, _lastGpuBgraTex, desktopTex);
+                        _hasValidLastGpuFrame = true;
+                    }
+
+                    if (onGpuBgraTexture(desktopTex, gpuDesc.Format))
+                    {
+                        _hasCapturedFirstFrame = true;
+                        return CaptureFrameStatus.Updated;
+                    }
+                }
+            }
+
+            if (destinationBgra.Length < Stride * Height)
                 return CaptureFrameStatus.FatalError;
 
             EnsureStagingTexture(desktopTex);
@@ -676,6 +746,58 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
         }
     }
 
+    public bool TryReprocessLastGpuFrame(Func<IntPtr, uint, bool> onGpuBgraTexture)
+    {
+        if (_disposed || !_hasValidLastGpuFrame || _lastGpuBgraTex == IntPtr.Zero || onGpuBgraTexture is null)
+            return false;
+        return onGpuBgraTexture(_lastGpuBgraTex, DXGI_FORMAT_B8G8R8A8_UNORM);
+    }
+
+    public bool TryBootstrapInitialFrameGdi(byte[] destinationBgra)
+    {
+        if (_disposed || destinationBgra.Length < Stride * Height)
+            return false;
+        try
+        {
+            using var gdi = new GdiDirtyTileCapturer(_targetDisplay);
+            var rects = new List<Rectangle>(4);
+            var status = gdi.TryCaptureFrame(0, destinationBgra, rects, out _);
+            if (status == CaptureFrameStatus.Updated)
+            {
+                _hasCapturedFirstFrame = true;
+                return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private bool EnsureLastGpuBgraTexture(int width, int height)
+    {
+        if (_lastGpuBgraTex != IntPtr.Zero && _lastGpuW == width && _lastGpuH == height)
+            return true;
+
+        SafeRelease(ref _lastGpuBgraTex);
+        var desc = new D3D11_TEXTURE2D_DESC
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc = new DXGI_SAMPLE_DESC { Count = 1 },
+            Usage = D3D11_USAGE_DEFAULT,
+            BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET
+        };
+        if (GetVtbl<CreateTexture2DDelegate>(_device, 5)(_device, ref desc, IntPtr.Zero, out _lastGpuBgraTex) < 0 ||
+            _lastGpuBgraTex == IntPtr.Zero)
+            return false;
+
+        _lastGpuW = width;
+        _lastGpuH = height;
+        return true;
+    }
+
     private void CopyMappedSurfaceToBgra(
         byte* pSrcBase,
         int srcPitch,
@@ -692,6 +814,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
         {
             if (dxgiFormat is DXGI_FORMAT_B8G8R8A8_UNORM or DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
             {
+                if (srcPitch < copyW * 4) return;
                 int copyRowBytes = copyW * 4;
                 if (srcPitch == rowBytes && copyW == Width && copyH == Height)
                 {
@@ -707,6 +830,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
 
             if (dxgiFormat == DXGI_FORMAT_R16G16B16A16_FLOAT)
             {
+                if (srcPitch < copyW * 8) return;
                 _halfToSrgbLut ??= BuildHalfFloatToSrgbLut(_sdrWhiteScale);
                 var lut = _halfToSrgbLut;
                 IntPtr srcIntPtr = (IntPtr)pSrcBase;
@@ -739,6 +863,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
 
             if (dxgiFormat == DXGI_FORMAT_R10G10B10A2_UNORM)
             {
+                if (srcPitch < copyW * 4) return;
                 if (_hdrEnabled)
                 {
                     _pqToSrgbLut ??= BuildPq10BitToSrgbLut(_sdrWhiteScale);
@@ -797,6 +922,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
 
             if (dxgiFormat is DXGI_FORMAT_R8G8B8A8_UNORM or DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
             {
+                if (srcPitch < copyW * 4) return;
                 IntPtr srcIntPtr = (IntPtr)pSrcBase;
                 IntPtr dstIntPtr = (IntPtr)pDstBase;
                 RunRowBands(copyH, (yStart, yEnd) =>
@@ -1021,6 +1147,7 @@ public sealed unsafe class DxgiDesktopDuplicator : IRemoteScreenCapturer
     {
         if (_disposed) return;
         _disposed = true;
+        SafeRelease(ref _lastGpuBgraTex);
         SafeRelease(ref _stagingTex);
         SafeRelease(ref _duplication);
         SafeRelease(ref _context);

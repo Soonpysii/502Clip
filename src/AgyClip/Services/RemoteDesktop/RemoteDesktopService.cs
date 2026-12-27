@@ -35,6 +35,7 @@ public sealed class RemoteDesktopService : IDisposable
 
     private readonly object _hostLock = new();
     private readonly ConcurrentDictionary<string, RemoteDesktopClientSession> _viewerSessions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _connectingPeers = new(StringComparer.OrdinalIgnoreCase);
     private RemoteDesktopHostSession? _activeHostSession;
     private int _pendingAuthPrompts;
     private bool _disposed;
@@ -199,13 +200,33 @@ public sealed class RemoteDesktopService : IDisposable
     public async Task<RemoteConnectResult> ConnectToPeerAsync(
         AirDropPeerNode peer,
         RemoteAccessPermission requestedPermission,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool autoStart = true)
     {
         if (_disposed)
             return new RemoteConnectResult { Success = false, ErrorCode = "Disposed" };
 
         if (peer is null || string.IsNullOrWhiteSpace(peer.BestIp) || peer.TcpPort <= 0)
             return new RemoteConnectResult { Success = false, ErrorCode = "InvalidPeer" };
+
+        if (string.Equals(peer.DeviceId, _airDropService.DeviceId, StringComparison.OrdinalIgnoreCase))
+            return new RemoteConnectResult { Success = false, ErrorCode = "SelfConnect" };
+
+        // Strict A <-> B mutual exclusion: cannot control a peer who is currently controlling us!
+        lock (_hostLock)
+        {
+            if (_activeHostSession is not null &&
+                string.Equals(_activeHostSession.ViewerDeviceId, peer.DeviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                return new RemoteConnectResult { Success = false, ErrorCode = "MutualLoop" };
+            }
+        }
+
+        if (_viewerSessions.Values.Any(s => string.Equals(s.HostDeviceId, peer.DeviceId, StringComparison.OrdinalIgnoreCase)))
+            return new RemoteConnectResult { Success = false, ErrorCode = "AlreadyConnected" };
+
+        if (!_connectingPeers.TryAdd(peer.DeviceId, 0))
+            return new RemoteConnectResult { Success = false, ErrorCode = "AlreadyConnected" };
 
         if (_airDropService.IsEnabled && !_airDropService.IsActive)
             _airDropService.Activate();
@@ -328,7 +349,8 @@ public sealed class RemoteDesktopService : IDisposable
                 _viewerSessions.TryRemove(session.SessionId, out _);
                 NotifyActivityChanged();
             };
-            session.Start();
+            if (autoStart)
+                session.Start();
             NotifyActivityChanged();
 
             return new RemoteConnectResult { Success = true, Session = session };
@@ -344,6 +366,7 @@ public sealed class RemoteDesktopService : IDisposable
         }
         finally
         {
+            _connectingPeers.TryRemove(peer.DeviceId, out _);
             try { mediaCrypto?.Dispose(); } catch { }
             try { ctrlCrypto?.Dispose(); } catch { }
             try { mediaSocket?.Close(); } catch { }
@@ -366,6 +389,21 @@ public sealed class RemoteDesktopService : IDisposable
         if (isBusy)
         {
             await SendRejectSafeAsync(stream, req.SessionId, "Busy", ct).ConfigureAwait(false);
+            return;
+        }
+
+        // Strict A <-> B mutual exclusion: reject reverse control while we are already viewing that peer
+        if (_viewerSessions.Values.Any(s => string.Equals(s.HostDeviceId, req.ViewerDeviceId, StringComparison.OrdinalIgnoreCase)))
+        {
+            await SendRejectSafeAsync(stream, req.SessionId, "MutualLoop", ct).ConfigureAwait(false);
+            return;
+        }
+
+        // Simultaneous handshake tie-breaker: lower DeviceId wins outbound initiation
+        if (_connectingPeers.ContainsKey(req.ViewerDeviceId) &&
+            string.Compare(_airDropService.DeviceId, req.ViewerDeviceId, StringComparison.OrdinalIgnoreCase) <= 0)
+        {
+            await SendRejectSafeAsync(stream, req.SessionId, "MutualLoop", ct).ConfigureAwait(false);
             return;
         }
 
@@ -420,7 +458,13 @@ public sealed class RemoteDesktopService : IDisposable
             }
         }
 
-        // Double-check busy after async prompt
+        // Double-check busy & mutual loop after async prompt
+        if (_viewerSessions.Values.Any(s => string.Equals(s.HostDeviceId, req.ViewerDeviceId, StringComparison.OrdinalIgnoreCase)))
+        {
+            await SendRejectSafeAsync(stream, req.SessionId, "MutualLoop", ct).ConfigureAwait(false);
+            return;
+        }
+
         ConfigureControlSocket(socket);
 
         using var hostEcdh = new RemoteEcdhKeyPair();

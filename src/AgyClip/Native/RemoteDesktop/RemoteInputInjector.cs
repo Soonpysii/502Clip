@@ -10,6 +10,8 @@ public interface IRemoteInputInjector
     void InjectMouseButton(RemoteDisplayInfo display, ushort normX, ushort normY, RemoteMouseButtonKind button, bool isDown);
     void InjectMouseWheel(RemoteDisplayInfo display, ushort normX, ushort normY, short deltaY, short deltaX);
     void InjectAbsolutePixelMove(int screenX, int screenY);
+    void InjectRelativeMouseMove(int dx, int dy);
+    bool TryGetCursorPosition(out int screenX, out int screenY);
     void InjectCurrentMouseButton(RemoteMouseButtonKind button, bool isDown);
     void InjectCurrentMouseWheel(short deltaY, short deltaX);
     void WakeCursorVisibility();
@@ -95,6 +97,13 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool LockWorkStation();
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out POINT lpPoint);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct INPUT
@@ -242,6 +251,26 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
         int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
         var (dx, dy) = MapPixelToVirtualDesktop(screenX, screenY, vx, vy, vw, vh);
         SendMouseInput(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
+    }
+
+    public void InjectRelativeMouseMove(int dx, int dy)
+    {
+        if (dx == 0 && dy == 0) return;
+        // Omit MOUSEEVENTF_ABSOLUTE so win32k applies the Secondary PC's native pointer speed & EPP curve.
+        SendMouseInput(dx, dy, 0, MOUSEEVENTF_MOVE);
+    }
+
+    public bool TryGetCursorPosition(out int screenX, out int screenY)
+    {
+        if (GetCursorPos(out var pt))
+        {
+            screenX = pt.X;
+            screenY = pt.Y;
+            return true;
+        }
+        screenX = 0;
+        screenY = 0;
+        return false;
     }
 
     public void InjectCurrentMouseButton(RemoteMouseButtonKind button, bool isDown)

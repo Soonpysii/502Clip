@@ -2460,6 +2460,8 @@ public sealed class RemoteDesktopTests : IDisposable
         public void InjectMouseButton(RemoteDisplayInfo display, ushort normX, ushort normY, RemoteMouseButtonKind button, bool isDown) { }
         public void InjectMouseWheel(RemoteDisplayInfo display, ushort normX, ushort normY, short deltaY, short deltaX) { }
         public void InjectAbsolutePixelMove(int screenX, int screenY) => Interlocked.Increment(ref MouseMovesCount);
+        public void InjectRelativeMouseMove(int dx, int dy) => Interlocked.Increment(ref MouseMovesCount);
+        public bool TryGetCursorPosition(out int screenX, out int screenY) { screenX = 0; screenY = 0; return false; }
         public void InjectCurrentMouseButton(RemoteMouseButtonKind button, bool isDown) { }
         public void InjectCurrentMouseWheel(short deltaY, short deltaX) { }
         public void WakeCursorVisibility() { }

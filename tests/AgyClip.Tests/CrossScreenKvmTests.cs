@@ -476,9 +476,11 @@ public sealed class CrossScreenKvmTests : IDisposable
         kvmA.SendClipboardFiles(new[] { tempFile });
 
         // Immediately send mouse movement and then return edge push
-        int movesBefore = injB.Moves.Count;
+        int relMovesBefore = injB.RelativeMoves.Count;
+        int absMovesBefore = injB.Moves.Count;
         kvmA.SendMouseDeltaForTest(30, 10);
-        await WaitUntilAsync(() => injB.Moves.Count > movesBefore, 1500);
+        await WaitUntilAsync(() => injB.RelativeMoves.Count > relMovesBefore, 1500);
+        Assert.Equal(absMovesBefore, injB.Moves.Count);
 
         kvmA.SendMouseDeltaForTest(-80, 0);
         await WaitUntilAsync(() =>
@@ -487,6 +489,73 @@ public sealed class CrossScreenKvmTests : IDisposable
 
         // LowQueue clipboard payloads and file batch still arrive completely afterwards
         await WaitUntilAsync(() => Volatile.Read(ref receivedClips) == 6 && Volatile.Read(ref filesReceived) == 1, 5000);
+    }
+
+    [Fact]
+    public async Task Loopback_CrossScreenKvm_UsesNativeRelativeMove_AndLiveCursorPositionForReturn()
+    {
+        var displays = new List<RemoteDisplayInfo>
+        {
+            new() { Index = 0, Left = 0, Top = 0, Width = 1920, Height = 1080, IsPrimary = true }
+        };
+
+        using var repoA = new SqliteClipRepository(Path.Combine(_tempDir, "rel_a.db"));
+        using var repoB = new SqliteClipRepository(Path.Combine(_tempDir, "rel_b.db"));
+        repoA.Initialize();
+        repoB.Initialize();
+
+        var setA = new AppSettingsStore(repoA);
+        var setB = new AppSettingsStore(repoB);
+        setA.Update(s => { s.AirDropDeviceId = "dev-rel-a"; s.AirDropDeviceName = "PC-A"; });
+        setB.Update(s => { s.AirDropDeviceId = "dev-rel-b"; s.AirDropDeviceName = "PC-B"; });
+
+        var injA = new FakeKvmInjector();
+        var injB = new FakeKvmInjector();
+        using var airA = new AirDropService(setA);
+        using var airB = new AirDropService(setB);
+        using var remA = new RemoteDesktopService(setA, airA, () => injA, () => displays);
+        using var remB = new RemoteDesktopService(setB, airB, () => injB, () => displays);
+        using var kvmA = new CrossScreenKvmService(setA, airA, remA, () => injA, () => displays, enableInputHooks: false);
+        using var kvmB = new CrossScreenKvmService(setB, airB, remB, () => injB, () => displays, enableInputHooks: false);
+
+        airA.Activate();
+        airB.Activate();
+        kvmB.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+
+        var peerB = new AirDropPeerNode { InstanceId = "ib", DeviceId = "dev-rel-b", DeviceName = "PC-B", BestIp = "127.0.0.1", TcpPort = airB.ListeningPort };
+        Assert.True((await kvmA.ConnectToPeerAsync(peerB, KvmScreenEdge.Right, CancellationToken.None)).Success);
+        await WaitUntilAsync(() => kvmA.State == KvmConnectionState.ConnectedIdle && kvmB.State == KvmConnectionState.ConnectedIdle, 2500);
+
+        Assert.True(kvmA.TryTriggerEdgeCrossingForTest(0.5f));
+        await WaitUntilAsync(() => kvmB.State == KvmConnectionState.ControlledByPeer, 2000);
+        Assert.Single(injB.Moves);
+        Assert.Equal((KvmEdgeCrossingEngine.EntryInwardNudgePx, 540), injB.Moves[0]);
+
+        // Subsequent deltas must flow through native relative SendInput (never absolute positioning)
+        kvmA.SendMouseDeltaForTest(40, 20);
+        await WaitUntilAsync(() => injB.RelativeMoves.Count == 1, 1500);
+        Assert.Single(injB.Moves);
+        Assert.Equal((40, 20), injB.RelativeMoves[0]);
+
+        // Back-to-back small hardware deltas are preserved as distinct packets via the 4-slot ring
+        // so Windows EPP nonlinear acceleration is not distorted by premature coalescing.
+        kvmA.SendMouseDeltaForTest(6, 0);
+        kvmA.SendMouseDeltaForTest(6, 0);
+        kvmA.SendMouseDeltaForTest(6, 0);
+        await WaitUntilAsync(() => injB.RelativeMoves.Count >= 4, 1500);
+        var lastThree = injB.RelativeMoves.Skip(1).Take(3).ToList();
+        Assert.Equal(18, lastThree.Sum(m => m.Dx));
+        Assert.Equal(0, lastThree.Sum(m => m.Dy));
+        Assert.All(lastThree, m => Assert.Equal((6, 0), m));
+
+        // When Secondary's OS cursor (after EPP acceleration) is already at return edge (0, 540),
+        // even a small outward push (-20, 0) immediately returns to Master.
+        await Task.Delay(320); // past remote grace period
+        injB.LiveCursorPosition = (0, 540);
+        kvmA.SendMouseDeltaForTest(-20, 0);
+        await WaitUntilAsync(() =>
+            kvmA.State == KvmConnectionState.ConnectedIdle &&
+            kvmB.State == KvmConnectionState.ConnectedIdle, 1500);
     }
 
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs)
@@ -508,9 +577,11 @@ public sealed class CrossScreenKvmTests : IDisposable
     private sealed class FakeKvmInjector : IRemoteInputInjector
     {
         public readonly List<(int X, int Y)> Moves = new();
+        public readonly List<(int Dx, int Dy)> RelativeMoves = new();
         public readonly List<(RemoteMouseButtonKind Btn, bool Down)> Buttons = new();
         public readonly List<(short Dy, short Dx)> Wheels = new();
         public readonly List<(ushort Vk, RemoteKeyFlags Flags)> Keys = new();
+        public (int X, int Y)? LiveCursorPosition;
         public int WakeCount;
         public int ReleaseCount;
 
@@ -518,6 +589,19 @@ public sealed class CrossScreenKvmTests : IDisposable
         public void InjectMouseButton(RemoteDisplayInfo display, ushort normX, ushort normY, RemoteMouseButtonKind button, bool isDown) { }
         public void InjectMouseWheel(RemoteDisplayInfo display, ushort normX, ushort normY, short deltaY, short deltaX) { }
         public void InjectAbsolutePixelMove(int screenX, int screenY) { lock (Moves) Moves.Add((screenX, screenY)); }
+        public void InjectRelativeMouseMove(int dx, int dy) { lock (RelativeMoves) RelativeMoves.Add((dx, dy)); }
+        public bool TryGetCursorPosition(out int screenX, out int screenY)
+        {
+            if (LiveCursorPosition.HasValue)
+            {
+                screenX = LiveCursorPosition.Value.X;
+                screenY = LiveCursorPosition.Value.Y;
+                return true;
+            }
+            screenX = 0;
+            screenY = 0;
+            return false;
+        }
         public void InjectCurrentMouseButton(RemoteMouseButtonKind button, bool isDown) { lock (Buttons) Buttons.Add((button, isDown)); }
         public void InjectCurrentMouseWheel(short deltaY, short deltaX) { lock (Wheels) Wheels.Add((deltaY, deltaX)); }
         public void WakeCursorVisibility() => Interlocked.Increment(ref WakeCount);

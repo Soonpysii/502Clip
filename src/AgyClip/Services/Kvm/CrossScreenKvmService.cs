@@ -44,11 +44,19 @@ public sealed class CrossScreenKvmService : IDisposable
         public readonly ConcurrentQueue<(RemoteFrameType Type, byte[] Payload)> LowQueue = new();
         public readonly SemaphoreSlim SendSignal = new(0);
         public int SignalPending;
+        private const int DeltaRingCapacity = 4;
+
+        private struct PendingDeltaEntry
+        {
+            public int Dx;
+            public int Dy;
+            public uint Epoch;
+        }
+
         public readonly object DeltaLock = new();
-        public bool HasPendingDelta;
-        public int PendingDx;
-        public int PendingDy;
-        public uint PendingDeltaEpoch;
+        private readonly PendingDeltaEntry[] _deltaRing = new PendingDeltaEntry[DeltaRingCapacity];
+        private int _deltaHead;
+        private int _deltaCount;
         public readonly RemoteClipboardFileReceiver ClipFileReceiver = new();
         public CancellationTokenSource? ClipFileSendCts;
         public long LastActivityClockMs;
@@ -94,29 +102,56 @@ public sealed class CrossScreenKvmService : IDisposable
             if (Cts.IsCancellationRequested) return;
             lock (DeltaLock)
             {
-                if (!HasPendingDelta || PendingDeltaEpoch != epoch)
+                if (_deltaCount > 0 && _deltaRing[_deltaHead].Epoch != epoch)
                 {
-                    PendingDx = dx;
-                    PendingDy = dy;
-                    PendingDeltaEpoch = epoch;
-                    HasPendingDelta = true;
+                    _deltaHead = 0;
+                    _deltaCount = 0;
+                }
+
+                if (_deltaCount < DeltaRingCapacity)
+                {
+                    int tail = (_deltaHead + _deltaCount) % DeltaRingCapacity;
+                    _deltaRing[tail] = new PendingDeltaEntry { Dx = dx, Dy = dy, Epoch = epoch };
+                    _deltaCount++;
                 }
                 else
                 {
-                    PendingDx += dx;
-                    PendingDy += dy;
+                    int last = (_deltaHead + _deltaCount - 1) % DeltaRingCapacity;
+                    _deltaRing[last].Dx += dx;
+                    _deltaRing[last].Dy += dy;
                 }
             }
             SignalSend();
+        }
+
+        public bool TryDequeueDelta(out int dx, out int dy, out uint epoch)
+        {
+            lock (DeltaLock)
+            {
+                if (_deltaCount == 0)
+                {
+                    dx = 0;
+                    dy = 0;
+                    epoch = 0;
+                    return false;
+                }
+
+                var entry = _deltaRing[_deltaHead];
+                _deltaHead = (_deltaHead + 1) % DeltaRingCapacity;
+                _deltaCount--;
+                dx = entry.Dx;
+                dy = entry.Dy;
+                epoch = entry.Epoch;
+                return true;
+            }
         }
 
         public void ClearPendingDelta()
         {
             lock (DeltaLock)
             {
-                HasPendingDelta = false;
-                PendingDx = 0;
-                PendingDy = 0;
+                _deltaHead = 0;
+                _deltaCount = 0;
             }
         }
 
@@ -794,24 +829,7 @@ public sealed class CrossScreenKvmService : IDisposable
                         continue;
                     }
 
-                    bool hasDelta = false;
-                    int dx = 0, dy = 0;
-                    uint deltaEpoch = 0;
-                    lock (session.DeltaLock)
-                    {
-                        if (session.HasPendingDelta)
-                        {
-                            hasDelta = true;
-                            dx = session.PendingDx;
-                            dy = session.PendingDy;
-                            deltaEpoch = session.PendingDeltaEpoch;
-                            session.HasPendingDelta = false;
-                            session.PendingDx = 0;
-                            session.PendingDy = 0;
-                        }
-                    }
-
-                    if (hasDelta && (dx != 0 || dy != 0))
+                    if (session.TryDequeueDelta(out int dx, out int dy, out uint deltaEpoch) && (dx != 0 || dy != 0))
                     {
                         short sdx = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, dx));
                         short sdy = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, dy));
@@ -949,9 +967,17 @@ public sealed class CrossScreenKvmService : IDisposable
                     break;
 
                 var displays = RefreshDisplaysIfNeeded(force: false);
+                double curX = _remoteVirtualX;
+                double curY = _remoteVirtualY;
+                if (_activeInjector is not null && _activeInjector.TryGetCursorPosition(out int liveX, out int liveY))
+                {
+                    curX = liveX;
+                    curY = liveY;
+                }
+
                 _edgeEngine.EvaluateRemoteMoveAndReturn(
-                    _remoteVirtualX,
-                    _remoteVirtualY,
+                    curX,
+                    curY,
                     msg.Dx,
                     msg.Dy,
                     _remoteReturnEdge,
@@ -973,7 +999,7 @@ public sealed class CrossScreenKvmService : IDisposable
                 {
                     _remoteVirtualX = cx;
                     _remoteVirtualY = cy;
-                    _activeInjector?.InjectAbsolutePixelMove((int)Math.Round(cx), (int)Math.Round(cy));
+                    _activeInjector?.InjectRelativeMouseMove(msg.Dx, msg.Dy);
                 }
                 break;
             }

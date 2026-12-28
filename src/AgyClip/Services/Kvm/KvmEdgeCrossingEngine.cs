@@ -9,7 +9,8 @@ namespace AgyClip.Services.Kvm;
 /// </summary>
 public sealed class KvmEdgeCrossingEngine
 {
-    public const int CornerDeadzonePx = 24;
+    public const int CornerDeadzonePx = 16;
+    public const int EdgeTolerancePx = 4;
     public const int PushThroughOvershootPx = 18;
     public const int PushThroughDwellMs = 90;
     public const int PostReturnCooldownMs = 250;
@@ -258,12 +259,11 @@ public sealed class KvmEdgeCrossingEngine
                 return false;
             }
 
-            // Strictly require real outward physical movement — motionless cursor at edge NEVER crosses!
+            // Strictly require real outward physical movement — motionless cursor at edge NEVER crosses.
+            // Ignore pure tangential micro-jitter (outwardDelta == 0) so accumulated push survives.
             int outwardDelta = ComputeOutwardDelta(peerEdge, rawDx, rawDy);
             int edgeDistance = ComputeEdgeDistance(mon, peerEdge, cursorX, cursorY);
-            if (outwardDelta <= 0 ||
-                edgeDistance > 2 ||
-                HasAdjacentMonitorBeyond(mon, displays, peerEdge, cursorX, cursorY) ||
+            if (HasAdjacentMonitorBeyond(mon, displays, peerEdge, cursorX, cursorY) ||
                 !IsOutsideCornerDeadzone(mon, peerEdge, cursorX, cursorY))
             {
                 _localPushActive = false;
@@ -271,6 +271,29 @@ public sealed class KvmEdgeCrossingEngine
                 _localPushCount = 0;
                 return false;
             }
+
+            if (outwardDelta < 0 || (edgeDistance > EdgeTolerancePx && outwardDelta <= edgeDistance))
+            {
+                _localPushActive = false;
+                _localAccumulatedPush = 0;
+                _localPushCount = 0;
+                return false;
+            }
+
+            if (outwardDelta == 0)
+            {
+                if (_localPushActive && (nowMs - _localLastPushMs) > PushResetTimeoutMs)
+                {
+                    _localPushActive = false;
+                    _localAccumulatedPush = 0;
+                    _localPushCount = 0;
+                }
+                return false;
+            }
+
+            int effectiveOutward = edgeDistance <= EdgeTolerancePx ? outwardDelta : (outwardDelta - edgeDistance);
+            if (effectiveOutward <= 0)
+                return false;
 
             if (!_localPushActive || (nowMs - _localLastPushMs) > PushResetTimeoutMs)
             {
@@ -281,7 +304,7 @@ public sealed class KvmEdgeCrossingEngine
             }
 
             _localLastPushMs = nowMs;
-            _localAccumulatedPush += outwardDelta;
+            _localAccumulatedPush += effectiveOutward;
             _localPushCount++;
 
             bool triggered = _localAccumulatedPush >= PushThroughOvershootPx ||
@@ -370,45 +393,58 @@ public sealed class KvmEdgeCrossingEngine
 
         int outwardDelta = ComputeOutwardDelta(returnEdge, dx, dy);
         int overshoot = ComputeOutwardOvershoot(mon, returnEdge, candX, candY);
+        int curEdgeDist = ComputeEdgeDistance(mon, returnEdge, curX, curY);
         int checkX = (int)Math.Round(Net48Compat.Clamp(candX, mon.Left, mon.Left + Math.Max(0, mon.Width - 1)));
         int checkY = (int)Math.Round(Net48Compat.Clamp(candY, mon.Top, mon.Top + Math.Max(0, mon.Height - 1)));
 
-        bool canReturn = outwardDelta > 0 &&
-                         overshoot >= 0 &&
-                         !HasAdjacentMonitorBeyond(mon, displays, returnEdge, checkX, checkY) &&
-                         IsOutsideCornerDeadzone(mon, returnEdge, checkX, checkY);
+        bool atEdgeWithoutObstacle =
+            !HasAdjacentMonitorBeyond(mon, displays, returnEdge, checkX, checkY) &&
+            IsOutsideCornerDeadzone(mon, returnEdge, checkX, checkY);
 
         lock (_lock)
         {
-            if (canReturn && nowMs >= _remoteGraceUntilMs)
+            if (!atEdgeWithoutObstacle || outwardDelta < 0 || (curEdgeDist > EdgeTolerancePx && overshoot < 0))
             {
-                if (!_remotePushActive || (nowMs - _remoteLastPushMs) > PushResetTimeoutMs)
+                _remotePushActive = false;
+                _remoteAccumulatedPush = 0;
+                _remotePushCount = 0;
+            }
+            else if (outwardDelta == 0)
+            {
+                if (_remotePushActive && (nowMs - _remoteLastPushMs) > PushResetTimeoutMs)
                 {
-                    _remotePushActive = true;
-                    _remotePushStartMs = nowMs;
-                    _remoteAccumulatedPush = 0;
-                    _remotePushCount = 0;
-                }
-
-                _remoteLastPushMs = nowMs;
-                _remoteAccumulatedPush += outwardDelta;
-                _remotePushCount++;
-
-                if (_remoteAccumulatedPush >= PushThroughOvershootPx ||
-                    ((nowMs - _remotePushStartMs) >= PushThroughDwellMs && _remotePushCount >= 2 && _remoteAccumulatedPush >= 4))
-                {
-                    shouldReturn = true;
-                    exitRatio = ComputeEdgeRatio(mon, returnEdge, candX, candY);
                     _remotePushActive = false;
                     _remoteAccumulatedPush = 0;
                     _remotePushCount = 0;
                 }
             }
-            else if (!canReturn)
+            else if (nowMs >= _remoteGraceUntilMs && (curEdgeDist <= EdgeTolerancePx || overshoot >= 0))
             {
-                _remotePushActive = false;
-                _remoteAccumulatedPush = 0;
-                _remotePushCount = 0;
+                int effectiveOutward = curEdgeDist <= EdgeTolerancePx ? outwardDelta : Math.Max(0, overshoot);
+                if (effectiveOutward > 0)
+                {
+                    if (!_remotePushActive || (nowMs - _remoteLastPushMs) > PushResetTimeoutMs)
+                    {
+                        _remotePushActive = true;
+                        _remotePushStartMs = nowMs;
+                        _remoteAccumulatedPush = 0;
+                        _remotePushCount = 0;
+                    }
+
+                    _remoteLastPushMs = nowMs;
+                    _remoteAccumulatedPush += effectiveOutward;
+                    _remotePushCount++;
+
+                    if (_remoteAccumulatedPush >= PushThroughOvershootPx ||
+                        ((nowMs - _remotePushStartMs) >= PushThroughDwellMs && _remotePushCount >= 2 && _remoteAccumulatedPush >= 4))
+                    {
+                        shouldReturn = true;
+                        exitRatio = ComputeEdgeRatio(mon, returnEdge, candX, candY);
+                        _remotePushActive = false;
+                        _remoteAccumulatedPush = 0;
+                        _remotePushCount = 0;
+                    }
+                }
             }
         }
 

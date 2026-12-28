@@ -121,7 +121,7 @@ public sealed class KvmWindowController : IDisposable
         _dispatcher.BeginInvoke(() =>
         {
             if (_disposed) return;
-            if (snap.Role == KvmRole.Master && snap.State == KvmConnectionState.ControllingPeer)
+            if (_kvmService.Role == KvmRole.Master && _kvmService.State == KvmConnectionState.ControllingPeer)
             {
                 _cursorHider.Hide();
                 if (!_cursorEnsureTimer.IsEnabled)

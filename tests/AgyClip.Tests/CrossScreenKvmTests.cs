@@ -366,6 +366,129 @@ public sealed class CrossScreenKvmTests : IDisposable
         Assert.Equal(2, authPromptCountB);
     }
 
+    [Fact]
+    public void KvmEdgeCrossingEngine_TangentialJitterDoesNotResetPush_AndFastFlickCrossesCleanly()
+    {
+        var dual = new List<RemoteDisplayInfo>
+        {
+            new() { Index = 0, Left = -1536, Top = 0, Width = 1536, Height = 864, IsPrimary = false },
+            new() { Index = 1, Left = 0, Top = 0, Width = 1920, Height = 1080, IsPrimary = true }
+        };
+        var engine = new KvmEdgeCrossingEngine();
+
+        // Master push with interleaved vertical jitter (0, ±1) survives and crosses
+        Assert.False(engine.EvaluateLocalEdgePush(1919, 540, 8, 0, KvmScreenEdge.Right, dual, 1000, out _));
+        Assert.False(engine.EvaluateLocalEdgePush(1919, 541, 0, 1, KvmScreenEdge.Right, dual, 1010, out _));
+        Assert.False(engine.EvaluateLocalEdgePush(1919, 540, 0, -1, KvmScreenEdge.Right, dual, 1020, out _));
+        Assert.True(engine.EvaluateLocalEdgePush(1919, 540, 12, 0, KvmScreenEdge.Right, dual, 1030, out _));
+
+        // Motionless (0, 0) at edge never crosses even after many frames
+        for (int i = 0; i < 15; i++)
+            Assert.False(engine.EvaluateLocalEdgePush(1919, 540, 0, 0, KvmScreenEdge.Right, dual, 2000 + i * 20, out _));
+
+        // Inward pull immediately resets accumulated outward push
+        Assert.False(engine.EvaluateLocalEdgePush(1919, 540, 10, 0, KvmScreenEdge.Right, dual, 3000, out _));
+        Assert.False(engine.EvaluateLocalEdgePush(1919, 540, -1, 0, KvmScreenEdge.Right, dual, 3010, out _));
+        Assert.False(engine.EvaluateLocalEdgePush(1919, 540, 10, 0, KvmScreenEdge.Right, dual, 3020, out _));
+
+        // Fast flick from 9px inside outer edge (rawDx = +30 -> effective outward = 21 >= 18) crosses immediately
+        Assert.True(engine.EvaluateLocalEdgePush(1910, 540, 30, 0, KvmScreenEdge.Right, dual, 4000, out _));
+
+        // Fast flick from 9px inside an internal monitor seam (DISPLAY1 left=0 adjacent to DISPLAY2 right=0) MUST NOT cross
+        Assert.False(engine.EvaluateLocalEdgePush(9, 400, -30, 0, KvmScreenEdge.Left, dual, 4500, out _));
+
+        // Secondary return push with interleaved tangential jitter survives and returns
+        var single = new List<RemoteDisplayInfo>
+        {
+            new() { Index = 0, Left = 0, Top = 0, Width = 1920, Height = 1080, IsPrimary = true }
+        };
+        engine.ResetRemotePush(nowMs: 5000);
+        engine.EvaluateRemoteMoveAndReturn(0, 540, -8, 0, KvmScreenEdge.Left, single, 5300, out _, out _, out bool r1, out _);
+        Assert.False(r1);
+        engine.EvaluateRemoteMoveAndReturn(0, 540, 0, 1, KvmScreenEdge.Left, single, 5310, out _, out _, out bool r2, out _);
+        Assert.False(r2);
+        engine.EvaluateRemoteMoveAndReturn(0, 541, 0, -1, KvmScreenEdge.Left, single, 5320, out _, out _, out bool r3, out _);
+        Assert.False(r3);
+        engine.EvaluateRemoteMoveAndReturn(0, 540, -12, 0, KvmScreenEdge.Left, single, 5330, out _, out _, out bool r4, out _);
+        Assert.True(r4);
+
+        // Pulling inward resets remote return push
+        engine.ResetRemotePush(nowMs: 6000);
+        engine.EvaluateRemoteMoveAndReturn(0, 540, -10, 0, KvmScreenEdge.Left, single, 6300, out _, out _, out bool rr1, out _);
+        Assert.False(rr1);
+        engine.EvaluateRemoteMoveAndReturn(0, 540, 2, 0, KvmScreenEdge.Left, single, 6310, out _, out _, out bool rr2, out _);
+        Assert.False(rr2);
+        engine.EvaluateRemoteMoveAndReturn(0, 540, -10, 0, KvmScreenEdge.Left, single, 6320, out _, out _, out bool rr3, out _);
+        Assert.False(rr3);
+    }
+
+    [Fact]
+    public async Task Loopback_CrossScreenKvm_ClipboardDoesNotStarveMouseDeltaOrReturn()
+    {
+        var displays = new List<RemoteDisplayInfo>
+        {
+            new() { Index = 0, Left = 0, Top = 0, Width = 1920, Height = 1080, IsPrimary = true }
+        };
+
+        using var repoA = new SqliteClipRepository(Path.Combine(_tempDir, "starve_a.db"));
+        using var repoB = new SqliteClipRepository(Path.Combine(_tempDir, "starve_b.db"));
+        repoA.Initialize();
+        repoB.Initialize();
+
+        var setA = new AppSettingsStore(repoA);
+        var setB = new AppSettingsStore(repoB);
+        setA.Update(s => { s.AirDropDeviceId = "dev-st-a"; s.AirDropDeviceName = "PC-A"; });
+        setB.Update(s => { s.AirDropDeviceId = "dev-st-b"; s.AirDropDeviceName = "PC-B"; });
+
+        var injA = new FakeKvmInjector();
+        var injB = new FakeKvmInjector();
+        using var airA = new AirDropService(setA);
+        using var airB = new AirDropService(setB);
+        using var remA = new RemoteDesktopService(setA, airA, () => injA, () => displays);
+        using var remB = new RemoteDesktopService(setB, airB, () => injB, () => displays);
+        using var kvmA = new CrossScreenKvmService(setA, airA, remA, () => injA, () => displays, enableInputHooks: false);
+        using var kvmB = new CrossScreenKvmService(setB, airB, remB, () => injB, () => displays, enableInputHooks: false);
+
+        airA.Activate();
+        airB.Activate();
+        kvmB.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+
+        var peerB = new AirDropPeerNode { InstanceId = "ib", DeviceId = "dev-st-b", DeviceName = "PC-B", BestIp = "127.0.0.1", TcpPort = airB.ListeningPort };
+        Assert.True((await kvmA.ConnectToPeerAsync(peerB, KvmScreenEdge.Right, CancellationToken.None)).Success);
+        await WaitUntilAsync(() => kvmA.State == KvmConnectionState.ConnectedIdle && kvmB.State == KvmConnectionState.ConnectedIdle, 2500);
+
+        int receivedClips = 0;
+        kvmB.ClipboardReceived += (_, _) => Interlocked.Increment(ref receivedClips);
+
+        string tempFile = Path.Combine(_tempDir, "clip-payload.bin");
+        File.WriteAllBytes(tempFile, new byte[512 * 1024]);
+        int filesReceived = 0;
+        kvmB.ClipboardFilesReceived += (_, _) => Interlocked.Increment(ref filesReceived);
+
+        Assert.True(kvmA.TryTriggerEdgeCrossingForTest(0.5f));
+        await WaitUntilAsync(() => kvmB.State == KvmConnectionState.ControlledByPeer, 2000);
+        await Task.Delay(320); // past remote grace period
+
+        // Flood LowQueue with large clipboard text payloads + a 512 KB file batch
+        string bigText = new('X', 256 * 1024);
+        for (int i = 0; i < 6; i++)
+            kvmA.SendClipboard(new RemoteClipboardPayload { OriginNonce = $"n{i}", PlainText = bigText });
+        kvmA.SendClipboardFiles(new[] { tempFile });
+
+        // Immediately send mouse movement and then return edge push
+        int movesBefore = injB.Moves.Count;
+        kvmA.SendMouseDeltaForTest(30, 10);
+        await WaitUntilAsync(() => injB.Moves.Count > movesBefore, 1500);
+
+        kvmA.SendMouseDeltaForTest(-80, 0);
+        await WaitUntilAsync(() =>
+            kvmA.State == KvmConnectionState.ConnectedIdle &&
+            kvmB.State == KvmConnectionState.ConnectedIdle, 1500);
+
+        // LowQueue clipboard payloads and file batch still arrive completely afterwards
+        await WaitUntilAsync(() => Volatile.Read(ref receivedClips) == 6 && Volatile.Read(ref filesReceived) == 1, 5000);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);

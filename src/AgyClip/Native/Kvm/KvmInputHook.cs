@@ -21,8 +21,8 @@ public sealed class KvmInputHook : IDisposable
     private const uint WM_QUIT = 0x0012;
     private const uint WM_INPUT = 0x00FF;
     private const uint WM_APP = 0x8000;
-    private const uint WM_APP_PARK_CURSOR = WM_APP + 1;
-    private const uint WM_APP_WARP_RETURN = WM_APP + 2;
+    private const uint WM_APP_ENTER_CONTROL = WM_APP + 1;
+    private const uint WM_APP_EXIT_CONTROL = WM_APP + 2;
 
     private const int WM_KEYDOWN = 0x0100;
     private const int WM_KEYUP = 0x0101;
@@ -223,16 +223,23 @@ public sealed class KvmInputHook : IDisposable
     private static KvmInputHook? _activeInstance;
 
     private readonly object _lifecycleLock = new();
+    private readonly object _warpLock = new();
     private readonly LowLevelHookProc _keyboardProc;
     private readonly LowLevelHookProc _mouseProc;
     private Thread? _hookThread;
     private ManualResetEventSlim? _readyEvent;
     private uint _hookThreadId;
+    private IntPtr _hMod;
     private IntPtr _msgHwnd;
     private IntPtr _keyboardHook;
     private IntPtr _mouseHook;
     private IntPtr _rawBuf = IntPtr.Zero;
     private uint _rawBufSize;
+    private int _pendingParkX;
+    private int _pendingParkY;
+    private bool _hasPendingReturn;
+    private int _pendingReturnX;
+    private int _pendingReturnY;
 
     private bool _hasLastAbs;
     private int _lastAbsX;
@@ -374,14 +381,26 @@ public sealed class KvmInputHook : IDisposable
 
     public void EnterControllingPeer(int parkX, int parkY)
     {
+        lock (_warpLock)
+        {
+            _pendingParkX = parkX;
+            _pendingParkY = parkY;
+        }
         _physCtrlDown = false;
         _physAltDown = false;
         _hasLastAbs = false;
         Interlocked.Exchange(ref _escapeDispatched, 0);
         _isControllingPeer = true;
+
+        if (GetCurrentThreadId() == _hookThreadId)
+        {
+            ApplyEnterControlOnThread();
+            return;
+        }
+
         IntPtr hwnd = _msgHwnd;
         if (hwnd != IntPtr.Zero)
-            PostMessage(hwnd, WM_APP_PARK_CURSOR, new IntPtr(parkX), new IntPtr(parkY));
+            PostMessage(hwnd, WM_APP_ENTER_CONTROL, IntPtr.Zero, IntPtr.Zero);
         else
             try { SetCursorPos(parkX, parkY); } catch { }
     }
@@ -392,14 +411,81 @@ public sealed class KvmInputHook : IDisposable
         _physCtrlDown = false;
         _physAltDown = false;
         _hasLastAbs = false;
-        if (returnX.HasValue && returnY.HasValue)
+        lock (_warpLock)
         {
-            IntPtr hwnd = _msgHwnd;
-            if (hwnd != IntPtr.Zero)
-                PostMessage(hwnd, WM_APP_WARP_RETURN, new IntPtr(returnX.Value), new IntPtr(returnY.Value));
-            else
-                try { SetCursorPos(returnX.Value, returnY.Value); } catch { }
+            _hasPendingReturn = returnX.HasValue && returnY.HasValue;
+            if (_hasPendingReturn)
+            {
+                _pendingReturnX = returnX!.Value;
+                _pendingReturnY = returnY!.Value;
+            }
         }
+
+        if (GetCurrentThreadId() == _hookThreadId)
+        {
+            ApplyExitControlOnThread();
+            return;
+        }
+
+        IntPtr hwnd = _msgHwnd;
+        if (hwnd != IntPtr.Zero)
+            PostMessage(hwnd, WM_APP_EXIT_CONTROL, IntPtr.Zero, IntPtr.Zero);
+        else if (returnX.HasValue && returnY.HasValue)
+            try { SetCursorPos(returnX.Value, returnY.Value); } catch { }
+    }
+
+    private void InstallControlHooksOnThread()
+    {
+        if (_keyboardHook == IntPtr.Zero)
+            _keyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyboardProc, _hMod, 0);
+        if (_mouseHook == IntPtr.Zero)
+            _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, _hMod, 0);
+    }
+
+    private void UninstallControlHooksOnThread()
+    {
+        if (_keyboardHook != IntPtr.Zero)
+        {
+            try { UnhookWindowsHookEx(_keyboardHook); } catch { }
+            _keyboardHook = IntPtr.Zero;
+        }
+        if (_mouseHook != IntPtr.Zero)
+        {
+            try { UnhookWindowsHookEx(_mouseHook); } catch { }
+            _mouseHook = IntPtr.Zero;
+        }
+    }
+
+    private void ApplyEnterControlOnThread()
+    {
+        if (_disposed || !_isControllingPeer || _isPaused)
+            return;
+        InstallControlHooksOnThread();
+        int px, py;
+        lock (_warpLock)
+        {
+            px = _pendingParkX;
+            py = _pendingParkY;
+        }
+        try { SetCursorPos(px, py); } catch { }
+    }
+
+    private void ApplyExitControlOnThread()
+    {
+        if (_isControllingPeer)
+            return;
+        UninstallControlHooksOnThread();
+        bool hasReturn;
+        int rx = 0, ry = 0;
+        lock (_warpLock)
+        {
+            hasReturn = _hasPendingReturn;
+            rx = _pendingReturnX;
+            ry = _pendingReturnY;
+            _hasPendingReturn = false;
+        }
+        if (hasReturn)
+            try { SetCursorPos(rx, ry); } catch { }
     }
 
     public void SetPaused(bool paused)
@@ -414,8 +500,8 @@ public sealed class KvmInputHook : IDisposable
         _hookThreadId = GetCurrentThreadId();
         _activeInstance = this;
 
-        IntPtr hMod = EnsureMessageClassRegistered();
-        _msgHwnd = CreateWindowExW(0, MsgWindowClassName, string.Empty, 0, 0, 0, 0, 0, HWND_MESSAGE, IntPtr.Zero, hMod, IntPtr.Zero);
+        _hMod = EnsureMessageClassRegistered();
+        _msgHwnd = CreateWindowExW(0, MsgWindowClassName, string.Empty, 0, 0, 0, 0, 0, HWND_MESSAGE, IntPtr.Zero, _hMod, IntPtr.Zero);
 
         if (_msgHwnd != IntPtr.Zero)
         {
@@ -432,8 +518,8 @@ public sealed class KvmInputHook : IDisposable
             RegisterRawInputDevices(rid, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
         }
 
-        _keyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyboardProc, hMod, 0);
-        _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
+        // Low-level hooks are installed ON DEMAND only while ControllingPeer is active
+        // so Windows never silently drops them during idle browsing.
         try { _readyEvent?.Set(); } catch { }
 
         try
@@ -467,16 +553,7 @@ public sealed class KvmInputHook : IDisposable
                 _msgHwnd = IntPtr.Zero;
             }
 
-            if (_keyboardHook != IntPtr.Zero)
-            {
-                try { UnhookWindowsHookEx(_keyboardHook); } catch { }
-                _keyboardHook = IntPtr.Zero;
-            }
-            if (_mouseHook != IntPtr.Zero)
-            {
-                try { UnhookWindowsHookEx(_mouseHook); } catch { }
-                _mouseHook = IntPtr.Zero;
-            }
+            UninstallControlHooksOnThread();
 
             if (_rawBuf != IntPtr.Zero)
             {
@@ -500,9 +577,14 @@ public sealed class KvmInputHook : IDisposable
                 inst.HandleRawInput(lParam);
                 return IntPtr.Zero;
             }
-            if (msg is WM_APP_PARK_CURSOR or WM_APP_WARP_RETURN)
+            if (msg == WM_APP_ENTER_CONTROL)
             {
-                try { SetCursorPos(wParam.ToInt32(), lParam.ToInt32()); } catch { }
+                inst.ApplyEnterControlOnThread();
+                return IntPtr.Zero;
+            }
+            if (msg == WM_APP_EXIT_CONTROL)
+            {
+                inst.ApplyExitControlOnThread();
                 return IntPtr.Zero;
             }
         }

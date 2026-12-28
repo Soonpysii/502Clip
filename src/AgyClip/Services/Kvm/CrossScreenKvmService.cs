@@ -27,8 +27,9 @@ public sealed class KvmConnectResult
 public sealed class CrossScreenKvmService : IDisposable
 {
     private const int AuthPromptTimeoutMs = 45_000;
-    private const int PingIntervalMs = 2_000;
-    private const int HeartbeatTimeoutMs = 10_000;
+    private const int PingIntervalMs = 1_000;
+    private const int ActiveHeartbeatTimeoutMs = 4_500;
+    private const int IdleHeartbeatTimeoutMs = 6_500;
 
     private sealed class ActiveKvmSession : IDisposable
     {
@@ -42,6 +43,7 @@ public sealed class CrossScreenKvmService : IDisposable
         public readonly ConcurrentQueue<(RemoteFrameType Type, byte[] Payload)> HighQueue = new();
         public readonly ConcurrentQueue<(RemoteFrameType Type, byte[] Payload)> LowQueue = new();
         public readonly SemaphoreSlim SendSignal = new(0);
+        public int SignalPending;
         public readonly object DeltaLock = new();
         public bool HasPendingDelta;
         public int PendingDx;
@@ -49,12 +51,12 @@ public sealed class CrossScreenKvmService : IDisposable
         public uint PendingDeltaEpoch;
         public readonly RemoteClipboardFileReceiver ClipFileReceiver = new();
         public CancellationTokenSource? ClipFileSendCts;
-        public long LastActivityTickMs = Environment.TickCount;
+        public long LastActivityClockMs;
         public long LastPingSentMs;
         public int RttMs;
         public int ClosedFlag;
 
-        public ActiveKvmSession(string sessionId, KvmRole role, string peerDeviceId, string peerName, Socket socket, RemoteCryptoChannel channel)
+        public ActiveKvmSession(string sessionId, KvmRole role, string peerDeviceId, string peerName, Socket socket, RemoteCryptoChannel channel, long initialClockMs)
         {
             SessionId = sessionId;
             Role = role;
@@ -62,20 +64,29 @@ public sealed class CrossScreenKvmService : IDisposable
             PeerName = peerName;
             Socket = socket;
             Channel = channel;
+            LastActivityClockMs = initialClockMs;
+        }
+
+        private void SignalSend()
+        {
+            if (Interlocked.Exchange(ref SignalPending, 1) == 0)
+            {
+                try { SendSignal.Release(); } catch { }
+            }
         }
 
         public void EnqueueHigh(RemoteFrameType type, byte[] payload)
         {
             if (Cts.IsCancellationRequested) return;
             HighQueue.Enqueue((type, payload));
-            try { SendSignal.Release(); } catch { }
+            SignalSend();
         }
 
         public void EnqueueLow(RemoteFrameType type, byte[] payload)
         {
             if (Cts.IsCancellationRequested) return;
             LowQueue.Enqueue((type, payload));
-            try { SendSignal.Release(); } catch { }
+            SignalSend();
         }
 
         public void AccumulateDelta(short dx, short dy, uint epoch)
@@ -96,7 +107,7 @@ public sealed class CrossScreenKvmService : IDisposable
                     PendingDy += dy;
                 }
             }
-            try { SendSignal.Release(); } catch { }
+            SignalSend();
         }
 
         public void ClearPendingDelta()
@@ -142,6 +153,7 @@ public sealed class CrossScreenKvmService : IDisposable
     private System.Threading.Timer? _reconnectTimer;
     private List<RemoteDisplayInfo> _cachedDisplays = new();
     private long _lastDisplayRefreshMs = -10_000;
+    private int _displayRefreshInFlight;
 
     private volatile KvmRole _role = KvmRole.None;
     private volatile KvmConnectionState _state = KvmConnectionState.Disconnected;
@@ -266,7 +278,8 @@ public sealed class CrossScreenKvmService : IDisposable
         ActiveKvmSession? s;
         lock (_sessionLock) s = _session;
         if (s is null || !_settingsStore.Current.KvmClipboardSync) return;
-        s.EnqueueHigh(RemoteFrameType.ClipboardSync, RemoteWireProtocol.SerializeJson(payload));
+        // Always use LowQueue so clipboard text/images can NEVER starve mouse deltas or KvmLeave.
+        s.EnqueueLow(RemoteFrameType.ClipboardSync, RemoteWireProtocol.SerializeJson(payload));
     }
 
     public void SendClipboardFiles(IReadOnlyList<string> localPaths, Action<string>? onStatusHint = null)
@@ -291,10 +304,9 @@ public sealed class CrossScreenKvmService : IDisposable
                 if (plan.TotalBytes >= 5 * 1024 * 1024)
                     onStatusHint?.Invoke($"Syncing:{plan.RootEntryNames.Count}");
 
+                // Always stream clipboard file chunks on LowQueue so real-time mouse/key frames stay responsive.
                 Func<RemoteFrameType, byte[], CancellationToken, Task> sender =
-                    plan.TotalBytes <= RemoteClipboardFileTransfer.FastSyncFileBytesThreshold
-                        ? (t, p, _) => { s.EnqueueHigh(t, p); return Task.CompletedTask; }
-                        : (t, p, _) => { s.EnqueueLow(t, p); return Task.CompletedTask; };
+                    (t, p, _) => { s.EnqueueLow(t, p); return Task.CompletedTask; };
 
                 await RemoteClipboardFileTransfer.SendBatchAsync(sender, plan, linked.Token).ConfigureAwait(false);
             }
@@ -427,7 +439,8 @@ public sealed class CrossScreenKvmService : IDisposable
                 peer.DeviceId,
                 peerName,
                 socket,
-                crypto);
+                crypto,
+                _clock.ElapsedMilliseconds);
             socket = null;
             crypto = null;
 
@@ -713,7 +726,7 @@ public sealed class CrossScreenKvmService : IDisposable
         };
         await AirDropFraming.WriteJsonFrameAsync(stream, AirDropCommand.KvmConnectAccept, accept, ct).ConfigureAwait(false);
 
-        var session = new ActiveKvmSession(req.SessionId, KvmRole.Secondary, req.RequesterDeviceId, peerName, socket, crypto);
+        var session = new ActiveKvmSession(req.SessionId, KvmRole.Secondary, req.RequesterDeviceId, peerName, socket, crypto, _clock.ElapsedMilliseconds);
         StartSession(session);
 
         try
@@ -772,6 +785,7 @@ public sealed class CrossScreenKvmService : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 await session.SendSignal.WaitAsync(ct).ConfigureAwait(false);
+                Volatile.Write(ref session.SignalPending, 0);
                 while (!ct.IsCancellationRequested)
                 {
                     if (session.HighQueue.TryDequeue(out var hi))
@@ -837,7 +851,7 @@ public sealed class CrossScreenKvmService : IDisposable
                 var frame = await session.Channel.ReceiveAsync(ct).ConfigureAwait(false);
                 if (frame is null) break;
 
-                Interlocked.Exchange(ref session.LastActivityTickMs, Environment.TickCount);
+                Interlocked.Exchange(ref session.LastActivityClockMs, _clock.ElapsedMilliseconds);
                 HandleFrame(session, frame.Value);
             }
         }
@@ -865,8 +879,11 @@ public sealed class CrossScreenKvmService : IDisposable
                 Volatile.Write(ref session.LastPingSentMs, nowMs);
                 session.EnqueueHigh(RemoteFrameType.Ping, RemoteWireProtocol.EncodePingPong(nowMs));
 
-                long elapsed = unchecked((uint)(Environment.TickCount - (int)Interlocked.Read(ref session.LastActivityTickMs)));
-                if (elapsed > HeartbeatTimeoutMs)
+                long elapsed = nowMs - Interlocked.Read(ref session.LastActivityClockMs);
+                int timeoutMs = _state is KvmConnectionState.ControllingPeer or KvmConnectionState.ControlledByPeer
+                    ? ActiveHeartbeatTimeoutMs
+                    : IdleHeartbeatTimeoutMs;
+                if (elapsed > timeoutMs)
                 {
                     TearDownSessionIfActive(session, "HeartbeatTimeout");
                     return;
@@ -1108,12 +1125,17 @@ public sealed class CrossScreenKvmService : IDisposable
 
         uint epoch = ++_activeEpoch;
         _state = KvmConnectionState.ControllingPeer;
-        _hook?.EnterControllingPeer(parkX, parkY);
-
+        session.ClearPendingDelta();
         var entryEdge = KvmEdgeHelper.Opposite(_peerEdge);
         session.EnqueueHigh(RemoteFrameType.KvmEnter, KvmWireProtocol.EncodeEnter(new KvmEnterMessage(entryEdge, entryRatio, epoch)));
-        EdgeCrossedToPeer?.Invoke(this, session.PeerName);
-        RaiseStateChanged();
+        _hook?.EnterControllingPeer(parkX, parkY);
+
+        string peerName = session.PeerName;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try { EdgeCrossedToPeer?.Invoke(this, peerName); } catch { }
+            try { RaiseStateChanged(); } catch { }
+        });
     }
 
     private void ExitControllingToLocal(bool sendLeave, bool notifyReturn)
@@ -1233,7 +1255,7 @@ public sealed class CrossScreenKvmService : IDisposable
         if (wasMasterControlling)
             PeerDisconnectedWhileControlling?.Invoke(this, session.PeerName);
         RaiseStateChanged();
-        UpdateReconnectTimer();
+        UpdateReconnectTimer(immediateFirst: !disableAutoReconnect);
         _airDropService.NotifyExternalActivityChanged();
     }
 
@@ -1264,17 +1286,18 @@ public sealed class CrossScreenKvmService : IDisposable
 
     private void OnReconnectTimerTick(object? state) => _ = TryAutoReconnectAsync();
 
-    private void UpdateReconnectTimer()
+    private void UpdateReconnectTimer(bool immediateFirst = false)
     {
         if (_disposed) return;
         bool shouldPoll = _settingsStore.Current.KvmEnabled &&
                           !string.IsNullOrWhiteSpace(_settingsStore.Current.KvmPairedDeviceId) &&
                           _session is null;
+        int dueMs = immediateFirst ? 500 : 2_500;
         try
         {
             _reconnectTimer?.Change(
-                shouldPoll ? TimeSpan.FromSeconds(4) : Timeout.InfiniteTimeSpan,
-                shouldPoll ? TimeSpan.FromSeconds(4) : Timeout.InfiniteTimeSpan);
+                shouldPoll ? TimeSpan.FromMilliseconds(dueMs) : Timeout.InfiniteTimeSpan,
+                shouldPoll ? TimeSpan.FromMilliseconds(2_500) : Timeout.InfiniteTimeSpan);
         }
         catch { }
     }
@@ -1305,6 +1328,40 @@ public sealed class CrossScreenKvmService : IDisposable
     private List<RemoteDisplayInfo> RefreshDisplaysIfNeeded(bool force)
     {
         long nowMs = _clock.ElapsedMilliseconds;
+        List<RemoteDisplayInfo> cached;
+        bool stale;
+        lock (_displayCacheLock)
+        {
+            cached = _cachedDisplays;
+            stale = (nowMs - _lastDisplayRefreshMs) >= 3000;
+        }
+
+        if (!force && cached.Count > 0)
+        {
+            if (stale && Interlocked.CompareExchange(ref _displayRefreshInFlight, 1, 0) == 0)
+            {
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        var list = _displayEnumerator();
+                        lock (_displayCacheLock)
+                        {
+                            if (list is { Count: > 0 })
+                                _cachedDisplays = list;
+                            _lastDisplayRefreshMs = _clock.ElapsedMilliseconds;
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        Volatile.Write(ref _displayRefreshInFlight, 0);
+                    }
+                });
+            }
+            return cached;
+        }
+
         lock (_displayCacheLock)
         {
             if (force || _cachedDisplays.Count == 0 || (nowMs - _lastDisplayRefreshMs) >= 3000)
@@ -1316,7 +1373,7 @@ public sealed class CrossScreenKvmService : IDisposable
                         _cachedDisplays = list;
                 }
                 catch { }
-                _lastDisplayRefreshMs = nowMs;
+                _lastDisplayRefreshMs = _clock.ElapsedMilliseconds;
             }
             return _cachedDisplays;
         }
@@ -1329,6 +1386,16 @@ public sealed class CrossScreenKvmService : IDisposable
         try { socket.ReceiveBufferSize = 64 * 1024; } catch { }
         try { socket.SendTimeout = 10_000; } catch { }
         try { socket.ReceiveTimeout = 15_000; } catch { }
+        try
+        {
+            // Enable Win32 TCP KeepAlive: probe after 3s idle, retry every 1s.
+            var keepAlive = new byte[12];
+            BitConverter.GetBytes((uint)1).CopyTo(keepAlive, 0);
+            BitConverter.GetBytes((uint)3000).CopyTo(keepAlive, 4);
+            BitConverter.GetBytes((uint)1000).CopyTo(keepAlive, 8);
+            socket.IOControl(IOControlCode.KeepAliveValues, keepAlive, null);
+        }
+        catch { }
     }
 
     private static Task SendRejectSafeAsync(Stream stream, string sessionId, string reasonCode, CancellationToken ct)

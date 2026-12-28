@@ -471,8 +471,12 @@ public sealed class WindowLayoutController : IDisposable
                 ? new System.Windows.Point(savedX.Value + 40, savedY.Value + 20)
                 : new System.Windows.Point(100, 100);
             var wa = EdgeDockController.GetWorkAreaDipForPoint(probe, dpi.DpiScaleX, dpi.DpiScaleY);
-            double x = ClampVisible(savedX ?? (wa.Left + (wa.Width - _window.Width) / 2.0), wa.Left, wa.Right - _window.Width);
-            double y = ClampVisible(savedY ?? (wa.Top + 28), wa.Top, wa.Bottom - _window.Height);
+            double defaultX = _settingsStore.Current.DefaultDockEdge == DockEdge.Left
+                ? wa.Left + 24
+                : wa.Right - _window.Width - 24;
+            double defaultY = wa.Top + Math.Min(120, Math.Max(64, (wa.Height - _window.Height) * 0.16));
+            double x = ClampVisible(savedX ?? defaultX, wa.Left, wa.Right - _window.Width);
+            double y = ClampVisible(savedY ?? defaultY, wa.Top, wa.Bottom - _window.Height);
             return (x, y);
         }
         else

@@ -1,5 +1,6 @@
 using System.Windows;
 using AgyClip.Models;
+using AgyClip.Native;
 
 namespace AgyClip.Services;
 
@@ -9,17 +10,33 @@ public static class EdgeDockController
 
     public static DockEdge DetectSnapEdge(Rect windowBounds, Rect workArea, double snapThreshold = DefaultSnapThreshold)
     {
-        double distLeft = Math.Abs(windowBounds.Left - workArea.Left);
-        double distRight = Math.Abs(workArea.Right - windowBounds.Right);
-        double distTop = Math.Abs(windowBounds.Top - workArea.Top);
+        double overLeft = Math.Max(0, workArea.Left - windowBounds.Left);
+        double overRight = Math.Max(0, windowBounds.Right - workArea.Right);
+        double overTop = Math.Max(0, workArea.Top - windowBounds.Top);
 
-        if (windowBounds.Left <= workArea.Left + snapThreshold && distLeft <= distRight && distLeft <= distTop)
+        if (overLeft > 0 || overRight > 0)
+        {
+            if (overLeft >= overRight && overLeft > 0 && overLeft >= overTop)
+                return DockEdge.Left;
+            if (overRight > overLeft && overRight > 0 && overRight >= overTop)
+                return DockEdge.Right;
+            return DockEdge.Top;
+        }
+
+        double gapLeft = Math.Max(0, windowBounds.Left - workArea.Left);
+        double gapRight = Math.Max(0, workArea.Right - windowBounds.Right);
+        double gapTop = Math.Max(0, windowBounds.Top - workArea.Top);
+
+        bool nearLeft = gapLeft <= snapThreshold;
+        bool nearRight = gapRight <= snapThreshold;
+        bool nearTop = gapTop <= snapThreshold;
+
+        // Prefer Left/Right in top corners (even with slight upward overhang) so horizontal bars aren't hijacked to Top
+        if (nearLeft && (!nearRight || gapLeft <= gapRight))
             return DockEdge.Left;
-
-        if (windowBounds.Right >= workArea.Right - snapThreshold && distRight <= distLeft && distRight <= distTop)
+        if (nearRight)
             return DockEdge.Right;
-
-        if (windowBounds.Top <= workArea.Top + snapThreshold)
+        if (overTop > 0 || nearTop)
             return DockEdge.Top;
 
         return DockEdge.None;
@@ -27,7 +44,7 @@ public static class EdgeDockController
 
     /// <summary>
     /// Picks the closest screen edge (Left, Right, or Top) for one-click instant edge docking.
-    /// Prefers Right edge when centered horizontally.
+    /// Prefers Right edge when centered horizontally and only selects Top in the true top-center band.
     /// </summary>
     public static DockEdge DetectNearestEdge(Rect windowBounds, Rect workArea)
     {
@@ -35,7 +52,7 @@ public static class EdgeDockController
         double distRight = Math.Max(0, workArea.Right - windowBounds.Right);
         double distTop = Math.Max(0, windowBounds.Top - workArea.Top);
 
-        if (distTop <= 48 && distTop < distLeft && distTop < distRight)
+        if (distTop <= 32 && distLeft > 120 && distRight > 120 && distTop < distLeft && distTop < distRight)
             return DockEdge.Top;
         if (distLeft < distRight)
             return DockEdge.Left;
@@ -111,13 +128,29 @@ public static class EdgeDockController
     {
         int px = (int)Math.Round(dipPoint.X * dpiScaleX);
         int py = (int)Math.Round(dipPoint.Y * dpiScaleY);
-        var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(px, py));
+        return GetWorkAreaDipForPhysicalPoint(px, py, dpiScaleX, dpiScaleY);
+    }
+
+    public static Rect GetWorkAreaDipForPhysicalPoint(int screenPxX, int screenPxY, double dpiScaleX, double dpiScaleY)
+    {
+        double sx = Math.Max(0.5, dpiScaleX);
+        double sy = Math.Max(0.5, dpiScaleY);
+        if (Win32WindowStyles.TryGetMonitorWorkAreaPx(screenPxX, screenPxY, out var rc))
+        {
+            return new Rect(
+                rc.Left / sx,
+                rc.Top / sy,
+                (rc.Right - rc.Left) / sx,
+                (rc.Bottom - rc.Top) / sy);
+        }
+
+        var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(screenPxX, screenPxY));
         var wa = screen.WorkingArea;
         return new Rect(
-            wa.Left / dpiScaleX,
-            wa.Top / dpiScaleY,
-            wa.Width / dpiScaleX,
-            wa.Height / dpiScaleY);
+            wa.Left / sx,
+            wa.Top / sy,
+            wa.Width / sx,
+            wa.Height / sy);
     }
 
     private static double Clamp(double value, double min, double max)

@@ -1,11 +1,6 @@
-using System.Collections.Specialized;
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 using AgyClip.Infrastructure;
@@ -111,11 +106,6 @@ public sealed class RemoteClipboardPeerTracker
 /// </summary>
 public sealed class RemoteDesktopWindowController : IDisposable
 {
-    private const int MaxClipboardImageBytes = 10 * 1024 * 1024;
-    private const int JpegReencodeThresholdBytes = 4 * 1024 * 1024;
-    private const int ClipboardRetryAttempts = 15;
-    private const int ClipboardRetryDelayMs = 25;
-
     private readonly RemoteDesktopService _remoteService;
     private readonly AirDropService _airDropService;
     private readonly KeepAwakeService _keepAwakeService;
@@ -124,6 +114,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
     private readonly Func<string?, string?, (GripPetDefinition? BuiltInPet, System.Windows.Media.Imaging.BitmapSource? CustomAvatar)> _petResolver;
     private readonly Action<string> _showToast;
     private readonly Dispatcher _dispatcher;
+    private readonly Action<bool>? _onRemoteSessionStarted;
 
     private readonly Dictionary<string, RemoteDesktopViewerWindow> _viewerWindows = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, RemoteDesktopClientSession> _viewerSessions = new(StringComparer.OrdinalIgnoreCase);
@@ -132,10 +123,11 @@ public sealed class RemoteDesktopWindowController : IDisposable
     private readonly DispatcherTimer _clipboardPollTimer;
     private uint _lastObservedClipSeq;
     private uint _cachedClipSeq;
-    private ClipboardSnapshot? _cachedClipSnapshot;
+    private SharedClipboardSnapshot? _cachedClipSnapshot;
     private string? _cachedClipHash;
     private string? _activeHostSessionKey;
     private RemoteDesktopHostBannerWindow? _hostBanner;
+    private RemoteDesktopPrivacyOverlayManager? _privacyOverlay;
     private string? _lastReceivedStagingDir;
     private bool _disposed;
 
@@ -147,7 +139,8 @@ public sealed class RemoteDesktopWindowController : IDisposable
         IAppSettingsStore settingsStore,
         Func<string?, string?, (GripPetDefinition? BuiltInPet, System.Windows.Media.Imaging.BitmapSource? CustomAvatar)> petResolver,
         Action<string> showToast,
-        Dispatcher dispatcher)
+        Dispatcher dispatcher,
+        Action<bool>? onRemoteSessionStarted = null)
     {
         _remoteService = remoteService;
         _airDropService = airDropService;
@@ -157,6 +150,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _petResolver = petResolver;
         _showToast = showToast;
         _dispatcher = dispatcher;
+        _onRemoteSessionStarted = onRemoteSessionStarted;
 
         _clipboardDebounceTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher)
         {
@@ -196,6 +190,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _remoteService.HostSessionEnded += OnHostSessionEnded;
         _remoteService.HostClipboardCommitReceived += OnHostClipboardCommitReceived;
         _remoteService.HostClipboardFilesCommitReceived += OnHostClipboardFilesCommitReceived;
+        _remoteService.HostPrivacyScreenRequested += OnHostPrivacyScreenRequested;
         _remoteService.HostRemoteCopyShortcutInjected += OnHostRemoteCopyShortcutInjected;
         _remoteService.ActivityChanged += OnRemoteActivityChanged;
         _clipboardCoordinator.SystemClipboardChanged += OnSystemClipboardChanged;
@@ -260,6 +255,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
 
             viewer.ViewerActivatedForClipboardSync += (_, _) => FlushLocalClipboardIfChanged();
             viewer.BeforePasteShortcut += (_, _) => SyncLocalClipboardBeforePaste(session);
+            viewer.RecordingSaved += (_, msg) => _showToast(msg);
             viewer.Closed += (_, _) =>
             {
                 session.ClipboardReceived -= HandleViewerClip;
@@ -271,6 +267,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
             };
             viewer.Show();
             viewer.Activate();
+            try { _onRemoteSessionStarted?.Invoke(false); } catch { }
 
             // Record baseline WITHOUT blasting old clipboard to peer (prevents mutual wipeout on connect).
             // Warm the local cache so pre-existing content pushes synchronously on the user's first Ctrl+V.
@@ -299,6 +296,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
                 onDisconnect: () => _remoteService.DisconnectActiveHostSession("HostEnded"),
                 onRestartElevated: RestartElevated);
             _hostBanner.Show();
+            try { _onRemoteSessionStarted?.Invoke(true); } catch { }
 
             // Record baseline WITHOUT overwriting the viewer's clipboard on connect!
             _lastObservedClipSeq = Win32Clipboard.GetClipboardSequenceNumber();
@@ -312,12 +310,41 @@ public sealed class RemoteDesktopWindowController : IDisposable
     private void OnHostSessionEnded(object? sender, string reason) =>
         _dispatcher.BeginInvoke(() =>
         {
+            _privacyOverlay?.Disable();
             _peerTracker.RemoveSession(_activeHostSessionKey);
             _activeHostSessionKey = null;
             CloseHostBanner();
             UpdateClipboardPollTimer();
             if (!string.Equals(reason, "Disposed", StringComparison.OrdinalIgnoreCase))
                 _showToast(AppLocalization.T("Str_Remote_ToastDisconnected"));
+        });
+
+    private void OnHostPrivacyScreenRequested(object? sender, RemotePrivacyScreenRequestEventArgs e) =>
+        _dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed ||
+                _remoteService.ActiveHostSessionInfo is not { } info ||
+                !string.Equals(info.SessionId, e.SessionId, StringComparison.OrdinalIgnoreCase))
+            {
+                _privacyOverlay?.Disable();
+                e.Complete(false, "Disconnected");
+                return;
+            }
+
+            if (_privacyOverlay is null)
+            {
+                _privacyOverlay = new RemoteDesktopPrivacyOverlayManager(_dispatcher);
+                _privacyOverlay.LocalEscapeTriggered += (_, _) =>
+                    _remoteService.NotifyHostPrivacyScreenState(false, "LocalEscape");
+            }
+
+            var (active, reason) = _privacyOverlay.SetEnabled(e.Enable);
+            if (active && _hostBanner is not null)
+            {
+                _hostBanner.Opacity = 0;
+                _hostBanner.Hide();
+            }
+            e.Complete(active, reason);
         });
 
     private void OnSettingsChanged(object? sender, AppSettings settings) =>
@@ -376,11 +403,11 @@ public sealed class RemoteDesktopWindowController : IDisposable
         }
 
         _clipboardDebounceTimer.Stop();
-        var (snapshot, privacyExcluded) = TryReadClipboardSnapshotSync(maxAttempts: 3, retryDelayMs: 6);
+        var (snapshot, privacyExcluded) = RemoteClipboardSyncHelper.TryReadSnapshotSync(maxAttempts: 3, retryDelayMs: 6);
         if (privacyExcluded || snapshot is null) return;
 
         uint readSeq = Win32Clipboard.GetClipboardSequenceNumber();
-        string hash = ComputeSnapshotHash(snapshot.Value);
+        string hash = RemoteClipboardSyncHelper.ComputeSnapshotHash(snapshot.Value);
         if (string.IsNullOrEmpty(hash)) return;
 
         _lastObservedClipSeq = readSeq;
@@ -450,11 +477,11 @@ public sealed class RemoteDesktopWindowController : IDisposable
     private async Task WarmLocalClipboardCacheAsync()
     {
         if (_disposed || !_settingsStore.Current.RemoteDesktopClipboardSync) return;
-        var (snapshot, privacyExcluded) = await TryReadClipboardSnapshotAsync();
+        var (snapshot, privacyExcluded) = await RemoteClipboardSyncHelper.TryReadSnapshotAsync(_dispatcher);
         if (privacyExcluded || snapshot is null || _disposed) return;
 
         uint seq = Win32Clipboard.GetClipboardSequenceNumber();
-        string hash = ComputeSnapshotHash(snapshot.Value);
+        string hash = RemoteClipboardSyncHelper.ComputeSnapshotHash(snapshot.Value);
         if (string.IsNullOrEmpty(hash)) return;
 
         _cachedClipSeq = seq;
@@ -468,11 +495,11 @@ public sealed class RemoteDesktopWindowController : IDisposable
         if (_disposed || !_settingsStore.Current.RemoteDesktopClipboardSync) return;
         if (_remoteService.ActiveHostSessionInfo is null && _viewerSessions.Count == 0) return;
 
-        var (snapshot, privacyExcluded) = await TryReadClipboardSnapshotAsync();
+        var (snapshot, privacyExcluded) = await RemoteClipboardSyncHelper.TryReadSnapshotAsync(_dispatcher);
         if (privacyExcluded || snapshot is null || _disposed) return;
 
         uint seq = Win32Clipboard.GetClipboardSequenceNumber();
-        string hash = ComputeSnapshotHash(snapshot.Value);
+        string hash = RemoteClipboardSyncHelper.ComputeSnapshotHash(snapshot.Value);
         if (string.IsNullOrEmpty(hash)) return;
 
         _lastObservedClipSeq = seq;
@@ -538,7 +565,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
         }
     }
 
-    private void SendSnapshotToViewerSession(RemoteDesktopClientSession session, ClipboardSnapshot snapshot, bool prioritizeForPaste)
+    private void SendSnapshotToViewerSession(RemoteDesktopClientSession session, SharedClipboardSnapshot snapshot, bool prioritizeForPaste)
     {
         if (snapshot.FilePaths is { Count: > 0 } paths)
         {
@@ -570,208 +597,13 @@ public sealed class RemoteDesktopWindowController : IDisposable
         });
     }
 
-    private bool IsReceivedStagingEcho(ClipboardSnapshot snapshot, uint seq)
+    private bool IsReceivedStagingEcho(SharedClipboardSnapshot snapshot, uint seq)
     {
         if (snapshot.FilePaths is not { Count: > 0 } paths) return false;
         if (string.IsNullOrEmpty(_lastReceivedStagingDir)) return false;
         if (!_peerTracker.IsLastAppliedRemoteSequence(seq)) return false;
         return paths.Any(p => p.StartsWith(_lastReceivedStagingDir!, StringComparison.OrdinalIgnoreCase));
     }
-
-    private readonly struct ClipboardSnapshot
-    {
-        public readonly List<string>? FilePaths;
-        public readonly string? Text;
-        public readonly string? ImageB64;
-
-        public ClipboardSnapshot(List<string>? files, string? text, string? imageB64)
-        {
-            FilePaths = files;
-            Text = text;
-            ImageB64 = imageB64;
-        }
-    }
-
-    private (ClipboardSnapshot? Snapshot, bool PrivacyExcluded) TryReadClipboardSnapshotSync(int maxAttempts, int retryDelayMs)
-    {
-        for (int attempt = 0; attempt < maxAttempts; attempt++)
-        {
-            var (snapshot, privacyExcluded, shouldRetry) = TryReadClipboardSnapshotOnUiThread();
-            if (privacyExcluded) return (null, true);
-            if (snapshot is not null) return (snapshot, false);
-            if (!shouldRetry || attempt + 1 >= maxAttempts) return (null, false);
-            Thread.Sleep(retryDelayMs);
-        }
-        return (null, false);
-    }
-
-    private async Task<(ClipboardSnapshot? Snapshot, bool PrivacyExcluded)> TryReadClipboardSnapshotAsync()
-    {
-        for (int attempt = 0; attempt < ClipboardRetryAttempts; attempt++)
-        {
-            ClipboardSnapshot? result = null;
-            bool privacyExcluded = false;
-            bool retry = false;
-
-            await _dispatcher.InvokeAsync(() =>
-            {
-                (result, privacyExcluded, retry) = TryReadClipboardSnapshotOnUiThread();
-            });
-
-            if (privacyExcluded) return (null, true);
-            if (result is not null) return (result, false);
-            if (!retry && attempt >= 2) return (null, false);
-            await Task.Delay(ClipboardRetryDelayMs).ConfigureAwait(false);
-        }
-        return (null, false);
-    }
-
-    private static (ClipboardSnapshot? Snapshot, bool PrivacyExcluded, bool Retry) TryReadClipboardSnapshotOnUiThread()
-    {
-        try
-        {
-            if (System.Windows.Forms.Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing") ||
-                System.Windows.Forms.Clipboard.ContainsData("Clipboard Viewer Ignore"))
-            {
-                return (null, true, false);
-            }
-
-            if (System.Windows.Forms.Clipboard.ContainsFileDropList())
-            {
-                var dropList = System.Windows.Forms.Clipboard.GetFileDropList();
-                var paths = new List<string>();
-                if (dropList is not null)
-                {
-                    foreach (string? p in dropList)
-                    {
-                        if (!string.IsNullOrWhiteSpace(p) && (File.Exists(p) || Directory.Exists(p)))
-                            paths.Add(p!);
-                    }
-                }
-                if (paths.Count > 0)
-                    return (new ClipboardSnapshot(paths, null, null), false, false);
-            }
-
-            if (System.Windows.Forms.Clipboard.ContainsText(System.Windows.Forms.TextDataFormat.UnicodeText))
-            {
-                string text = System.Windows.Forms.Clipboard.GetText(System.Windows.Forms.TextDataFormat.UnicodeText);
-                if (!string.IsNullOrEmpty(text))
-                    return (new ClipboardSnapshot(null, text, null), false, false);
-            }
-            else if (System.Windows.Forms.Clipboard.ContainsText())
-            {
-                string text = System.Windows.Forms.Clipboard.GetText();
-                if (!string.IsNullOrEmpty(text))
-                    return (new ClipboardSnapshot(null, text, null), false, false);
-            }
-
-            string? win32Text = Win32Clipboard.TryReadUnicodeText(IntPtr.Zero);
-            if (!string.IsNullOrEmpty(win32Text))
-                return (new ClipboardSnapshot(null, win32Text, null), false, false);
-
-            byte[]? imageBytes = TryReadClipboardImageBytes();
-            if (imageBytes is { Length: > 0 } && imageBytes.Length <= MaxClipboardImageBytes)
-                return (new ClipboardSnapshot(null, null, Convert.ToBase64String(imageBytes)), false, false);
-
-            return (null, false, false);
-        }
-        catch (COMException)
-        {
-            return (null, false, true);
-        }
-        catch (ExternalException)
-        {
-            return (null, false, true);
-        }
-        catch
-        {
-            return (null, false, false);
-        }
-    }
-
-    private static byte[]? TryReadClipboardImageBytes()
-    {
-        byte[]? pngBytes = TryGetRawPngBytes();
-        if (pngBytes is { Length: > 0 })
-        {
-            if (pngBytes.Length <= JpegReencodeThresholdBytes)
-                return pngBytes;
-
-            using var ms = new MemoryStream(pngBytes);
-            using var img = Image.FromStream(ms);
-            byte[]? jpeg = TryEncodeJpeg(img, 90L);
-            return jpeg is { Length: > 0 } && jpeg.Length < pngBytes.Length ? jpeg : pngBytes;
-        }
-
-        if (!System.Windows.Forms.Clipboard.ContainsImage())
-            return null;
-
-        using var clipImg = System.Windows.Forms.Clipboard.GetImage();
-        if (clipImg is null) return null;
-
-        using var pngStream = new MemoryStream();
-        clipImg.Save(pngStream, ImageFormat.Png);
-        byte[] encodedPng = pngStream.ToArray();
-        if (encodedPng.Length <= JpegReencodeThresholdBytes)
-            return encodedPng;
-
-        byte[]? encodedJpeg = TryEncodeJpeg(clipImg, 90L);
-        return encodedJpeg is { Length: > 0 } && encodedJpeg.Length < encodedPng.Length ? encodedJpeg : encodedPng;
-    }
-
-    private static byte[]? TryGetRawPngBytes()
-    {
-        try
-        {
-            var dataObj = System.Windows.Forms.Clipboard.GetDataObject();
-            if (dataObj is null || !dataObj.GetDataPresent("PNG", autoConvert: false))
-                return null;
-
-            object? raw = dataObj.GetData("PNG", autoConvert: false);
-            if (raw is byte[] bytes && bytes.Length > 0)
-                return bytes;
-
-            if (raw is MemoryStream ms)
-            {
-                if (ms.CanSeek) ms.Position = 0;
-                return ms.ToArray();
-            }
-
-            if (raw is Stream stream)
-            {
-                if (stream.CanSeek) stream.Position = 0;
-                using var copy = new MemoryStream();
-                stream.CopyTo(copy);
-                return copy.ToArray();
-            }
-        }
-        catch { }
-        return null;
-    }
-
-    private static byte[]? TryEncodeJpeg(Image image, long quality)
-    {
-        try
-        {
-            var codec = ImageCodecInfo.GetImageEncoders()
-                .FirstOrDefault(c => c.FormatID == ImageFormat.Jpeg.Guid);
-            if (codec is null) return null;
-
-            using var encParams = new EncoderParameters(1);
-            encParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
-            using var ms = new MemoryStream();
-            image.Save(ms, codec, encParams);
-            return ms.ToArray();
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static bool IsPngBytes(byte[] bytes) =>
-        bytes.Length >= 8 &&
-        bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
 
     private void OnHostClipboardCommitReceived(object? sender, RemoteClipboardReceivedEventArgs e)
     {
@@ -792,59 +624,12 @@ public sealed class RemoteDesktopWindowController : IDisposable
             return;
         }
 
-        string hash = ComputeClipHash(payload.PlainText, payload.ImagePngBase64);
-        var snapshot = new ClipboardSnapshot(null, payload.PlainText, payload.ImagePngBase64);
+        string hash = RemoteClipboardSyncHelper.ComputeClipHash(payload.PlainText, payload.ImagePngBase64);
+        var snapshot = new SharedClipboardSnapshot(null, payload.PlainText, payload.ImagePngBase64);
 
-        _ = TryWriteClipboardWithRetryAsync(() =>
+        _ = RemoteClipboardSyncHelper.TryWriteWithRetryAsync(_dispatcher, _clipboardCoordinator, () =>
         {
-            if (!string.IsNullOrEmpty(payload.PlainText))
-            {
-                try
-                {
-                    System.Windows.Forms.Clipboard.SetText(payload.PlainText!, System.Windows.Forms.TextDataFormat.UnicodeText);
-                }
-                catch
-                {
-                    if (!Win32Clipboard.WriteUnicodeText(IntPtr.Zero, payload.PlainText!))
-                        throw;
-                }
-            }
-            else if (!string.IsNullOrEmpty(payload.ImagePngBase64))
-            {
-                byte[] bytes = Convert.FromBase64String(payload.ImagePngBase64!);
-                if (IsPngBytes(bytes))
-                {
-                    bool wroteWin32 = Win32Clipboard.WriteFormatsToClipboard(IntPtr.Zero, new[]
-                    {
-                        new ClipFormatData
-                        {
-                            FormatName = "PNG",
-                            IsCustom = true,
-                            RawData = bytes
-                        }
-                    });
-
-                    if (!wroteWin32)
-                    {
-                        using var imgStream = new MemoryStream(bytes);
-                        using var img = Image.FromStream(imgStream);
-                        using var bmp = new Bitmap(img);
-                        using var pngStream = new MemoryStream(bytes);
-                        var dataObj = new System.Windows.Forms.DataObject();
-                        dataObj.SetImage(bmp);
-                        dataObj.SetData("PNG", false, pngStream);
-                        System.Windows.Forms.Clipboard.SetDataObject(dataObj, true);
-                    }
-                }
-                else
-                {
-                    using var ms = new MemoryStream(bytes);
-                    using var img = Image.FromStream(ms);
-                    using var bmp = new Bitmap(img);
-                    System.Windows.Forms.Clipboard.SetImage(bmp);
-                }
-            }
-
+            RemoteClipboardSyncHelper.WritePayloadOnUiThread(payload);
             _clipboardCoordinator.MarkRemoteWriteSequence();
             _clipboardCoordinator.MarkSelfWriteSequence();
             uint newSeq = Win32Clipboard.GetClipboardSequenceNumber();
@@ -853,7 +638,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
             _cachedClipSnapshot = snapshot;
             _cachedClipHash = hash;
             _peerTracker.MarkAppliedFromPeer(sourceSessionKey, hash, newSeq);
-        }, "ApplyClipboard", onCompleted);
+        }, "RemoteDesktopWindowController.ApplyClipboard", onCompleted);
     }
 
     private void ApplyRemoteClipboardFiles(RemoteClipboardFilesReadyEventArgs args, string? sourceSessionKey, Action? onCompleted)
@@ -864,7 +649,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
             return;
         }
 
-        string hash = ComputeFileListHash(args.LocalPaths);
+        string hash = RemoteClipboardSyncHelper.ComputeFileListHash(args.LocalPaths);
         _lastReceivedStagingDir = args.StagingDirectory;
         var existingPaths = args.LocalPaths
             .Where(p => File.Exists(p) || Directory.Exists(p))
@@ -874,15 +659,11 @@ public sealed class RemoteDesktopWindowController : IDisposable
             onCompleted?.Invoke();
             return;
         }
-        var snapshot = new ClipboardSnapshot(existingPaths, null, null);
+        var snapshot = new SharedClipboardSnapshot(existingPaths, null, null);
 
-        _ = TryWriteClipboardWithRetryAsync(() =>
+        _ = RemoteClipboardSyncHelper.TryWriteWithRetryAsync(_dispatcher, _clipboardCoordinator, () =>
         {
-            var sc = new StringCollection();
-            foreach (var p in existingPaths)
-                sc.Add(p);
-
-            System.Windows.Forms.Clipboard.SetFileDropList(sc);
+            int count = RemoteClipboardSyncHelper.WriteFilesOnUiThread(existingPaths);
             _clipboardCoordinator.MarkRemoteWriteSequence();
             _clipboardCoordinator.MarkSelfWriteSequence();
             uint newSeq = Win32Clipboard.GetClipboardSequenceNumber();
@@ -891,7 +672,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
             _cachedClipSnapshot = snapshot;
             _cachedClipHash = hash;
             _peerTracker.MarkAppliedFromPeer(sourceSessionKey, hash, newSeq);
-            string toastMsg = AppLocalization.F("Str_Remote_ToastFilesSyncedFmt", sc.Count);
+            string toastMsg = AppLocalization.F("Str_Remote_ToastFilesSyncedFmt", count);
             _showToast(toastMsg);
             if (!string.IsNullOrEmpty(sourceSessionKey))
             {
@@ -901,93 +682,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
                 if (!string.IsNullOrEmpty(viewerKey) && _viewerWindows.TryGetValue(viewerKey, out var viewerWin))
                     viewerWin.ShowViewerToast(toastMsg);
             }
-        }, "ApplyClipboardFiles", onCompleted);
-    }
-
-    private async Task TryWriteClipboardWithRetryAsync(Action writeAction, string contextTag, Action? onCompleted = null)
-    {
-        Exception? lastEx = null;
-        try
-        {
-            for (int attempt = 0; attempt < ClipboardRetryAttempts; attempt++)
-            {
-                bool ok = false;
-                bool retry = false;
-
-                await _dispatcher.InvokeAsync(() =>
-                {
-                    using var _ = _clipboardCoordinator.SuspendAutoCapture();
-                    try
-                    {
-                        writeAction();
-                        ok = true;
-                    }
-                    catch (COMException ex)
-                    {
-                        lastEx = ex;
-                        retry = true;
-                    }
-                    catch (ExternalException ex)
-                    {
-                        lastEx = ex;
-                        retry = true;
-                    }
-                    catch (Exception ex)
-                    {
-                        lastEx = ex;
-                        AppLogger.LogError("RemoteDesktopWindowController." + contextTag, ex);
-                    }
-                });
-
-                if (ok) return;
-                if (!retry) return;
-                await Task.Delay(ClipboardRetryDelayMs).ConfigureAwait(false);
-            }
-            if (lastEx is not null)
-                AppLogger.LogError("RemoteDesktopWindowController." + contextTag, lastEx);
-        }
-        finally
-        {
-            onCompleted?.Invoke();
-        }
-    }
-
-    private static string ComputeSnapshotHash(ClipboardSnapshot snapshot)
-    {
-        if (snapshot.FilePaths is { Count: > 0 } paths)
-            return ComputeFileListHash(paths);
-        if (string.IsNullOrEmpty(snapshot.Text) && string.IsNullOrEmpty(snapshot.ImageB64))
-            return string.Empty;
-        return ComputeClipHash(snapshot.Text, snapshot.ImageB64);
-    }
-
-    private static string ComputeClipHash(string? text, string? imageB64)
-    {
-        string raw = (text ?? string.Empty) + "|" + (imageB64 ?? string.Empty);
-        return XxHash64.Compute(Encoding.UTF8.GetBytes(raw)).ToString("x16");
-    }
-
-    private static string ComputeFileListHash(IReadOnlyList<string> paths)
-    {
-        var sb = new StringBuilder();
-        foreach (var p in paths.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
-        {
-            try
-            {
-                if (File.Exists(p))
-                {
-                    var fi = new FileInfo(p);
-                    sb.Append(fi.Name).Append('|').Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks).Append(';');
-                }
-                else if (Directory.Exists(p))
-                {
-                    var di = new DirectoryInfo(p);
-                    sb.Append("D:").Append(di.Name).Append('|').Append(di.LastWriteTimeUtc.Ticks).Append(';');
-                }
-            }
-            catch { }
-        }
-        return "F:" + XxHash64.Compute(Encoding.UTF8.GetBytes(sb.ToString())).ToString("x16");
+        }, "RemoteDesktopWindowController.ApplyClipboardFiles", onCompleted);
     }
 
     private void RestartElevated()
@@ -1030,12 +725,15 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _remoteService.HostSessionEnded -= OnHostSessionEnded;
         _remoteService.HostClipboardCommitReceived -= OnHostClipboardCommitReceived;
         _remoteService.HostClipboardFilesCommitReceived -= OnHostClipboardFilesCommitReceived;
+        _remoteService.HostPrivacyScreenRequested -= OnHostPrivacyScreenRequested;
         _remoteService.HostRemoteCopyShortcutInjected -= OnHostRemoteCopyShortcutInjected;
         _remoteService.ActivityChanged -= OnRemoteActivityChanged;
         _clipboardCoordinator.SystemClipboardChanged -= OnSystemClipboardChanged;
         _settingsStore.SettingsChanged -= OnSettingsChanged;
         _peerTracker.Clear();
 
+        _privacyOverlay?.Dispose();
+        _privacyOverlay = null;
         CloseHostBanner();
         foreach (var w in _viewerWindows.Values.ToList())
         {

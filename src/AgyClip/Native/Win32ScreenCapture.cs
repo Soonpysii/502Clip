@@ -85,6 +85,10 @@ public static class Win32ScreenCapture
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowDisplayAffinity(IntPtr hWnd, out uint dwAffinity);
+
     [StructLayout(LayoutKind.Sequential)]
     private struct CURSORINFO
     {
@@ -130,6 +134,52 @@ public static class Win32ScreenCapture
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmFlush();
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct OSVERSIONINFOEXW
+    {
+        public uint dwOSVersionInfoSize;
+        public uint dwMajorVersion;
+        public uint dwMinorVersion;
+        public uint dwBuildNumber;
+        public uint dwPlatformId;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string szCSDVersion;
+        public ushort wServicePackMajor;
+        public ushort wServicePackMinor;
+        public ushort wSuiteMask;
+        public byte wProductType;
+        public byte wReserved;
+    }
+
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int RtlGetVersion(ref OSVERSIONINFOEXW versionInfo);
+
+    private static readonly Lazy<(bool Supported, int Build)> CaptureExclusionOsInfo = new(QueryCaptureExclusionOsInfo);
+
+    private static (bool Supported, int Build) QueryCaptureExclusionOsInfo()
+    {
+        try
+        {
+            var info = new OSVERSIONINFOEXW { dwOSVersionInfoSize = (uint)Marshal.SizeOf<OSVERSIONINFOEXW>() };
+            if (RtlGetVersion(ref info) != 0)
+                return (false, 0);
+            int build = unchecked((int)info.dwBuildNumber);
+            bool supported = info.dwMajorVersion > 10 || (info.dwMajorVersion == 10 && info.dwBuildNumber >= 19041);
+            return (supported, build);
+        }
+        catch
+        {
+            return (false, 0);
+        }
+    }
+
+    public static int GetOsBuildNumber() => CaptureExclusionOsInfo.Value.Build;
+
+    /// <summary>
+    /// True on Windows 10 2004 (Build 19041)+ / Windows 11 where WDA_EXCLUDEFROMCAPTURE is natively supported.
+    /// </summary>
+    public static bool IsCaptureExclusionOsSupported() => CaptureExclusionOsInfo.Value.Supported;
 
     /// <summary>
     /// Reusable zero-churn GDI DIBSection capturer for high-FPS region screen recording and
@@ -247,7 +297,18 @@ public static class Win32ScreenCapture
         if (hwnd == IntPtr.Zero) return false;
         try
         {
-            return SetWindowDisplayAffinity(hwnd, exclude ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+            if (exclude && !IsCaptureExclusionOsSupported())
+                return false;
+
+            uint desired = exclude ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
+            if (!SetWindowDisplayAffinity(hwnd, desired))
+                return false;
+
+            if (!exclude)
+                return true;
+
+            // Kernel-verify affinity so older Win10 (<2004) / unsupported drivers never leak a banner into capture
+            return GetWindowDisplayAffinity(hwnd, out uint actual) && actual == WDA_EXCLUDEFROMCAPTURE;
         }
         catch
         {

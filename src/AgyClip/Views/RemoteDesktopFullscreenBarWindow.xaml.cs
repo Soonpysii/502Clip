@@ -1,7 +1,11 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using AgyClip.Models;
+using AgyClip.Native;
 using AgyClip.Services;
+using Color = System.Windows.Media.Color;
 
 namespace AgyClip.Views;
 
@@ -12,23 +16,112 @@ namespace AgyClip.Views;
 public partial class RemoteDesktopFullscreenBarWindow : Window
 {
     private readonly Action<int> _onSelectDisplay;
+    private readonly Action _onTogglePrivacyScreen;
+    private readonly Action<ScreenRecordAudioMode> _onStartRecording;
+    private readonly Action _onTogglePauseRecording;
+    private readonly Action _onStopRecording;
     private readonly Action _onExitFullscreen;
     private readonly Action _onDisconnect;
+    private System.Windows.Controls.ContextMenu? _recordMenu;
     private bool _isLoading;
+    private bool _isRecording;
+    private bool _isFinalizing;
+    private Rect _lastMonitorDipBounds;
 
     public bool IsPinned => PinToggle.IsChecked == true;
+    public bool IsRecordMenuOpen => _recordMenu?.IsOpen == true;
 
     public RemoteDesktopFullscreenBarWindow(
         string hostName,
         Action<int> onSelectDisplay,
+        Action onTogglePrivacyScreen,
+        Action<ScreenRecordAudioMode> onStartRecording,
+        Action onTogglePauseRecording,
+        Action onStopRecording,
         Action onExitFullscreen,
         Action onDisconnect)
     {
         InitializeComponent();
         HostNameText.Text = hostName;
         _onSelectDisplay = onSelectDisplay;
+        _onTogglePrivacyScreen = onTogglePrivacyScreen;
+        _onStartRecording = onStartRecording;
+        _onTogglePauseRecording = onTogglePauseRecording;
+        _onStopRecording = onStopRecording;
         _onExitFullscreen = onExitFullscreen;
         _onDisconnect = onDisconnect;
+    }
+
+    public void SetPrivacyButtonVisible(bool visible)
+    {
+        PrivacyScreenBtn.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        RecenterIfPositioned();
+    }
+
+    public void UpdatePrivacyScreenState(bool isActive, bool isPending)
+    {
+        PrivacyScreenBtn.IsEnabled = !isPending;
+        PrivacyDot.Visibility = isActive ? Visibility.Visible : Visibility.Collapsed;
+        PrivacyBtnText.Text = AppLocalization.T(isActive ? "Str_Remote_BtnPrivacyScreenOn" : "Str_Remote_BtnPrivacyScreen");
+        if (isActive)
+        {
+            PrivacyScreenBtn.SetResourceReference(BackgroundProperty, "BrandOrangeSoftBrush");
+            PrivacyScreenBtn.SetResourceReference(BorderBrushProperty, "BrandOrangeBrush");
+            PrivacyScreenBtn.SetResourceReference(ForegroundProperty, "BrandOrangeBrush");
+            PrivacyBtnText.FontWeight = FontWeights.SemiBold;
+        }
+        else
+        {
+            PrivacyScreenBtn.ClearValue(BackgroundProperty);
+            PrivacyScreenBtn.ClearValue(BorderBrushProperty);
+            PrivacyScreenBtn.ClearValue(ForegroundProperty);
+            PrivacyBtnText.FontWeight = FontWeights.Normal;
+        }
+        RecenterIfPositioned();
+    }
+
+    public void UpdateRecordingState(bool isRecording, TimeSpan elapsed, bool isFinalizing, bool dotVisible = true, bool isPaused = false)
+    {
+        _isRecording = isRecording;
+        _isFinalizing = isFinalizing;
+        RecordBtn.IsEnabled = !isFinalizing;
+        RecordPauseBtn.Visibility = (isRecording && !isFinalizing) ? Visibility.Visible : Visibility.Collapsed;
+        if (isRecording && !isFinalizing)
+            RecordPauseBtn.Content = AppLocalization.T(isPaused ? "Str_RecResumeBtn" : "Str_RecPauseBtn");
+
+        if (isFinalizing)
+        {
+            RecordDot.Opacity = 0.4;
+            RecordBtnText.Text = AppLocalization.T("Str_Remote_BtnRecordSaving");
+            RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordStopTip");
+            RecordBtn.ClearValue(BackgroundProperty);
+            RecordBtn.ClearValue(BorderBrushProperty);
+            RecordBtn.ClearValue(ForegroundProperty);
+            RecordBtnText.FontWeight = FontWeights.Normal;
+        }
+        else if (isRecording)
+        {
+            RecordDot.Opacity = isPaused ? 0.35 : (dotVisible ? 1.0 : 0.35);
+            RecordBtnText.Text = isPaused
+                ? $"⏸ {(int)elapsed.TotalMinutes:D2}:{elapsed.Seconds:D2}"
+                : $"{(int)elapsed.TotalMinutes:D2}:{elapsed.Seconds:D2}";
+            RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordStopTip");
+            RecordBtn.Background = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0x3B, 0x30));
+            RecordBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x3B, 0x30));
+            RecordBtn.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x5E, 0x57));
+            RecordBtnText.FontWeight = FontWeights.SemiBold;
+        }
+        else
+        {
+            RecordDot.Opacity = 1.0;
+            RecordBtnText.Text = AppLocalization.T("Str_Remote_BtnRecord");
+            RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordTip");
+            RecordBtn.ClearValue(BackgroundProperty);
+            RecordBtn.ClearValue(BorderBrushProperty);
+            RecordBtn.ClearValue(ForegroundProperty);
+            RecordBtnText.FontWeight = FontWeights.Normal;
+        }
+        RecenterIfPositioned();
     }
 
     public void UpdateDisplays(RemoteDisplayTopologyPayload topo)
@@ -61,10 +154,17 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
 
     public void CenterOnMonitor(Rect monitorDipBounds)
     {
+        _lastMonitorDipBounds = monitorDipBounds;
         UpdateLayout();
-        double w = ActualWidth > 0 ? ActualWidth : 420;
+        double w = ActualWidth > 0 ? ActualWidth : 480;
         Left = monitorDipBounds.Left + Math.Max(0, (monitorDipBounds.Width - w) / 2.0);
         Top = monitorDipBounds.Top;
+    }
+
+    private void RecenterIfPositioned()
+    {
+        if (!_lastMonitorDipBounds.IsEmpty)
+            CenterOnMonitor(_lastMonitorDipBounds);
     }
 
     private void DisplayComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -72,6 +172,24 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
         if (_isLoading) return;
         if (DisplayComboBox.SelectedItem is ComboBoxItem { Tag: int idx })
             _onSelectDisplay(idx);
+    }
+
+    private void PrivacyScreen_Click(object sender, RoutedEventArgs e) => _onTogglePrivacyScreen();
+    private void RecordPause_Click(object sender, RoutedEventArgs e) => _onTogglePauseRecording();
+
+    private void Record_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isFinalizing) return;
+        if (_isRecording)
+        {
+            _onStopRecording();
+            return;
+        }
+
+        _recordMenu = RemoteDesktopViewerWindow.BuildRecordAudioMenu(mode => _onStartRecording(mode));
+        _recordMenu.PlacementTarget = RecordBtn;
+        _recordMenu.Placement = PlacementMode.Bottom;
+        _recordMenu.IsOpen = true;
     }
 
     private void ExitFullscreen_Click(object sender, RoutedEventArgs e) => _onExitFullscreen();

@@ -4,35 +4,64 @@ using System.IO;
 using AgyClip.Models;
 using AgyClip.Services;
 using Forms = System.Windows.Forms;
+using WpfContextMenu = System.Windows.Controls.ContextMenu;
 
 namespace AgyClip.Infrastructure;
 
+public sealed class TrayMenuSnapshot
+{
+    public string? ActiveRemoteViewerName { get; set; }
+    public string? ActiveKvmPeerName { get; set; }
+    public string TranslateHotkey { get; set; } = string.Empty;
+    public bool AutoCapture { get; set; }
+    public bool AutoPaste { get; set; }
+    public bool AirDropEnabled { get; set; }
+    public bool KeepAwake { get; set; }
+    public WindowDisplayMode DisplayMode { get; set; } = WindowDisplayMode.Standard;
+    public int OnlineAirDropPeers { get; set; }
+}
+
+public sealed class TrayMenuCallbacks
+{
+    public Action OnToggleShow { get; set; } = static () => { };
+    public Action OnQuickSave { get; set; } = static () => { };
+    public Action OnScreenshot { get; set; } = static () => { };
+    public Action OnTranslate { get; set; } = static () => { };
+    public Action OnOpenAirDrop { get; set; } = static () => { };
+    public Action<bool> OnToggleAirDrop { get; set; } = static _ => { };
+    public Action OnUnpinAllWindows { get; set; } = static () => { };
+    public Action<bool> OnToggleKeepAwake { get; set; } = static _ => { };
+    public Action<WindowDisplayMode> OnSwitchDisplayMode { get; set; } = static _ => { };
+    public Action<bool> OnToggleAutoCapture { get; set; } = static _ => { };
+    public Action<bool> OnToggleAutoPaste { get; set; } = static _ => { };
+    public Action OnOpenSettings { get; set; } = static () => { };
+    public Action OnOpenDataFolder { get; set; } = static () => { };
+    public Action OnExit { get; set; } = static () => { };
+    public Action? OnDisconnectRemote { get; set; }
+    public Action? OnDisconnectKvm { get; set; }
+}
+
 /// <summary>
-/// Manages the 502Clip Windows system tray icon and live-localized context menu lifecycle.
+/// Manages the 502Clip Windows system tray icon and delegates themed WPF context menu construction.
 /// </summary>
 public sealed class TrayIconController : IDisposable
 {
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly Icon _defaultTrayIcon;
     private Icon? _customTrayIcon;
+    private readonly Func<WindowDisplayMode>? _getCurrentDisplayMode;
+    private readonly Func<int>? _getOnlineAirDropPeers;
+    private readonly Func<TrayMenuSnapshot, TrayMenuCallbacks, WpfContextMenu>? _buildContextMenu;
+    private readonly TrayMenuCallbacks _callbacks;
+    private WpfContextMenu? _activeContextMenu;
 
-    private readonly Forms.ToolStripMenuItem _toggleItem;
-    private readonly Forms.ToolStripMenuItem _saveNowItem;
-    private readonly Forms.ToolStripMenuItem _shotItem;
-    private readonly Forms.ToolStripMenuItem _translateItem;
-    private readonly Forms.ToolStripMenuItem _airDropOpenItem;
-    private readonly Forms.ToolStripMenuItem _airDropToggleItem;
-    private readonly Forms.ToolStripMenuItem _unpinAllItem;
-    private readonly Forms.ToolStripMenuItem _keepAwakeItem;
-    private readonly Forms.ToolStripMenuItem _modeMenu;
-    private readonly Forms.ToolStripMenuItem _stdMode;
-    private readonly Forms.ToolStripMenuItem _hMode;
-    private readonly Forms.ToolStripMenuItem _vMode;
-    private readonly Forms.ToolStripMenuItem _autoPasteItem;
-    private readonly Forms.ToolStripMenuItem _autoCaptureItem;
-    private readonly Forms.ToolStripMenuItem _settingsItem;
-    private readonly Forms.ToolStripMenuItem _openFolderItem;
-    private readonly Forms.ToolStripMenuItem _exitItem;
+    private string? _activeRemoteViewerName;
+    private string? _activeKvmPeerName;
+    private string _translateHotkey;
+    private bool _autoCapture;
+    private bool _autoPaste;
+    private bool _airDropEnabled;
+    private bool _keepAwake;
 
     public TrayIconController(
         bool initialAutoCapture,
@@ -54,136 +83,118 @@ public sealed class TrayIconController : IDisposable
         Action<bool> onToggleAutoCapture,
         Action<bool> onToggleAutoPaste,
         Action onOpenSettings,
-        Action onExit)
+        Action onExit,
+        Action? onDisconnectRemote = null,
+        Action? onDisconnectKvm = null,
+        Func<WindowDisplayMode>? getCurrentDisplayMode = null,
+        Func<int>? getOnlineAirDropPeers = null,
+        Func<TrayMenuSnapshot, TrayMenuCallbacks, WpfContextMenu>? buildContextMenu = null)
     {
         _defaultTrayIcon = LoadAppIcon();
-        var menu = new Forms.ContextMenuStrip();
+        _autoCapture = initialAutoCapture;
+        _autoPaste = initialAutoPaste;
+        _airDropEnabled = initialAirDropEnabled;
+        _keepAwake = initialKeepAwake;
+        _translateHotkey = initialTranslateHotkey;
+        _getCurrentDisplayMode = getCurrentDisplayMode;
+        _getOnlineAirDropPeers = getOnlineAirDropPeers;
+        _buildContextMenu = buildContextMenu;
 
-        _toggleItem = new Forms.ToolStripMenuItem { ShortcutKeyDisplayString = "Alt+V" };
-        _toggleItem.Click += (_, _) => onToggleShow();
-        menu.Items.Add(_toggleItem);
-
-        _saveNowItem = new Forms.ToolStripMenuItem { ShortcutKeyDisplayString = "Alt+S" };
-        _saveNowItem.Click += (_, _) => onQuickSave();
-        menu.Items.Add(_saveNowItem);
-
-        _shotItem = new Forms.ToolStripMenuItem { ShortcutKeyDisplayString = "Alt+A" };
-        _shotItem.Click += (_, _) => onScreenshot();
-        menu.Items.Add(_shotItem);
-
-        _translateItem = new Forms.ToolStripMenuItem { ShortcutKeyDisplayString = initialTranslateHotkey };
-        _translateItem.Click += (_, _) => onTranslate();
-        menu.Items.Add(_translateItem);
-
-        _airDropOpenItem = new Forms.ToolStripMenuItem();
-        _airDropOpenItem.Click += (_, _) => onOpenAirDrop();
-        menu.Items.Add(_airDropOpenItem);
-
-        _airDropToggleItem = new Forms.ToolStripMenuItem { CheckOnClick = true, Checked = initialAirDropEnabled };
-        _airDropToggleItem.Click += (_, _) => onToggleAirDrop(_airDropToggleItem.Checked);
-        menu.Items.Add(_airDropToggleItem);
-
-        _unpinAllItem = new Forms.ToolStripMenuItem();
-        _unpinAllItem.Click += (_, _) => onUnpinAllWindows();
-        menu.Items.Add(_unpinAllItem);
-
-        _keepAwakeItem = new Forms.ToolStripMenuItem { CheckOnClick = true, Checked = initialKeepAwake };
-        _keepAwakeItem.Click += (_, _) => onToggleKeepAwake(_keepAwakeItem.Checked);
-        menu.Items.Add(_keepAwakeItem);
-
-        _modeMenu = new Forms.ToolStripMenuItem();
-        _stdMode = new Forms.ToolStripMenuItem();
-        _stdMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.Standard);
-        _hMode = new Forms.ToolStripMenuItem();
-        _hMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.CompactHorizontal);
-        _vMode = new Forms.ToolStripMenuItem();
-        _vMode.Click += (_, _) => onSwitchDisplayMode(WindowDisplayMode.CompactVertical);
-        _modeMenu.DropDownItems.Add(_stdMode);
-        _modeMenu.DropDownItems.Add(_hMode);
-        _modeMenu.DropDownItems.Add(_vMode);
-        menu.Items.Add(_modeMenu);
-
-        _autoPasteItem = new Forms.ToolStripMenuItem { CheckOnClick = true, Checked = initialAutoPaste };
-        _autoPasteItem.Click += (_, _) => onToggleAutoPaste(_autoPasteItem.Checked);
-        menu.Items.Add(_autoPasteItem);
-
-        _autoCaptureItem = new Forms.ToolStripMenuItem { CheckOnClick = true, Checked = initialAutoCapture };
-        _autoCaptureItem.Click += (_, _) => onToggleAutoCapture(_autoCaptureItem.Checked);
-        menu.Items.Add(_autoCaptureItem);
-
-        menu.Items.Add(new Forms.ToolStripSeparator());
-
-        _settingsItem = new Forms.ToolStripMenuItem();
-        _settingsItem.Click += (_, _) => onOpenSettings();
-        menu.Items.Add(_settingsItem);
-
-        _openFolderItem = new Forms.ToolStripMenuItem();
-        _openFolderItem.Click += (_, _) =>
+        _callbacks = new TrayMenuCallbacks
         {
-            var dbPath = getDatabasePath();
-            if (!string.IsNullOrEmpty(dbPath) && File.Exists(dbPath))
+            OnToggleShow = onToggleShow,
+            OnQuickSave = onQuickSave,
+            OnScreenshot = onScreenshot,
+            OnTranslate = onTranslate,
+            OnOpenAirDrop = onOpenAirDrop,
+            OnToggleAirDrop = onToggleAirDrop,
+            OnUnpinAllWindows = onUnpinAllWindows,
+            OnToggleKeepAwake = onToggleKeepAwake,
+            OnSwitchDisplayMode = onSwitchDisplayMode,
+            OnToggleAutoCapture = onToggleAutoCapture,
+            OnToggleAutoPaste = onToggleAutoPaste,
+            OnOpenSettings = onOpenSettings,
+            OnOpenDataFolder = () =>
             {
-                Process.Start(new ProcessStartInfo
+                var dbPath = getDatabasePath();
+                if (!string.IsNullOrEmpty(dbPath) && File.Exists(dbPath))
                 {
-                    FileName = "explorer.exe",
-                    Arguments = $"/select,\"{dbPath}\"",
-                    UseShellExecute = true
-                });
-            }
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "explorer.exe",
+                        Arguments = $"/select,\"{dbPath}\"",
+                        UseShellExecute = true
+                    });
+                }
+            },
+            OnExit = onExit,
+            OnDisconnectRemote = onDisconnectRemote,
+            OnDisconnectKvm = onDisconnectKvm
         };
-        menu.Items.Add(_openFolderItem);
-
-        menu.Items.Add(new Forms.ToolStripSeparator());
-
-        _exitItem = new Forms.ToolStripMenuItem();
-        _exitItem.Click += (_, _) => onExit();
-        menu.Items.Add(_exitItem);
-
-        ApplyLocalizedLabels();
-        AppLocalization.LanguageChanged += OnLanguageChanged;
 
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = _defaultTrayIcon,
             Text = "502Clip",
-            Visible = true,
-            ContextMenuStrip = menu
+            Visible = true
         };
         _notifyIcon.MouseClick += (_, args) =>
         {
             if (args.Button == Forms.MouseButtons.Left)
                 onShowOrExpand();
         };
+        _notifyIcon.MouseUp += (_, args) =>
+        {
+            if (args.Button == Forms.MouseButtons.Right)
+                System.Windows.Application.Current?.Dispatcher.BeginInvoke((Action)OpenContextMenu);
+        };
     }
 
-    private void OnLanguageChanged(object? sender, string lang) => ApplyLocalizedLabels();
-
-    private void ApplyLocalizedLabels()
+    private void OpenContextMenu()
     {
-        _toggleItem.Text = AppLocalization.T("Str_TrayShowHide");
-        _saveNowItem.Text = AppLocalization.T("Str_TraySaveClip");
-        _shotItem.Text = AppLocalization.T("Str_TrayScreenshot");
-        _translateItem.Text = AppLocalization.T("Str_TrayTranslate");
-        _airDropOpenItem.Text = AppLocalization.T("Str_AirDrop_MenuOpen");
-        _airDropToggleItem.Text = AppLocalization.T("Str_AirDrop_MenuDisabled");
-        _unpinAllItem.Text = AppLocalization.T("Str_TrayUnpinAll");
-        _keepAwakeItem.Text = AppLocalization.T("Str_PetMenuKeepAwake");
-        _modeMenu.Text = AppLocalization.T("Str_TrayDisplayMode");
-        _stdMode.Text = AppLocalization.T("Str_ModeStandard");
-        _hMode.Text = AppLocalization.T("Str_ModeHorizontal");
-        _vMode.Text = AppLocalization.T("Str_ModeVertical");
-        _autoPasteItem.Text = AppLocalization.T("Str_AutoPaste");
-        _autoCaptureItem.Text = AppLocalization.T("Str_TrayAutoCapture");
-        _settingsItem.Text = AppLocalization.T("Str_TraySettings");
-        _openFolderItem.Text = AppLocalization.T("Str_TrayOpenDataDir");
-        _exitItem.Text = AppLocalization.T("Str_TrayExit");
+        if (_buildContextMenu is null)
+            return;
+
+        if (_activeContextMenu is { IsOpen: true } prev)
+            prev.IsOpen = false;
+
+        var snapshot = new TrayMenuSnapshot
+        {
+            ActiveRemoteViewerName = _activeRemoteViewerName,
+            ActiveKvmPeerName = _activeKvmPeerName,
+            TranslateHotkey = _translateHotkey,
+            AutoCapture = _autoCapture,
+            AutoPaste = _autoPaste,
+            AirDropEnabled = _airDropEnabled,
+            KeepAwake = _keepAwake,
+            DisplayMode = _getCurrentDisplayMode?.Invoke() ?? WindowDisplayMode.Standard,
+            OnlineAirDropPeers = _getOnlineAirDropPeers?.Invoke() ?? 0
+        };
+
+        var menu = _buildContextMenu(snapshot, _callbacks);
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeContextMenu, menu))
+                _activeContextMenu = null;
+        };
+        _activeContextMenu = menu;
+        menu.IsOpen = true;
     }
 
-    public void SyncAutoCaptureChecked(bool enabled) => _autoCaptureItem.Checked = enabled;
-    public void SyncAutoPasteChecked(bool enabled) => _autoPasteItem.Checked = enabled;
-    public void SyncAirDropEnabledChecked(bool enabled) => _airDropToggleItem.Checked = enabled;
-    public void SyncKeepAwakeChecked(bool enabled) => _keepAwakeItem.Checked = enabled;
-    public void SyncTranslateHotkey(string hotkeyText) => _translateItem.ShortcutKeyDisplayString = hotkeyText;
+    public void SyncAutoCaptureChecked(bool enabled) => _autoCapture = enabled;
+    public void SyncAutoPasteChecked(bool enabled) => _autoPaste = enabled;
+    public void SyncAirDropEnabledChecked(bool enabled) => _airDropEnabled = enabled;
+    public void SyncKeepAwakeChecked(bool enabled) => _keepAwake = enabled;
+    public void SyncTranslateHotkey(string hotkeyText) => _translateHotkey = hotkeyText;
+
+    public void SyncRemoteHostSession(RemoteHostSessionInfo? info) =>
+        _activeRemoteViewerName = info?.ViewerName;
+
+    public void SyncKvmStatus(KvmStatusSnapshot? status)
+    {
+        bool active = status is not null && status.State != KvmConnectionState.Disconnected;
+        _activeKvmPeerName = active ? (status?.PeerName ?? "PC") : null;
+    }
 
     public void SetCustomIcon(Icon? customIcon, string? tooltipSuffix = null)
     {
@@ -231,7 +242,9 @@ public sealed class TrayIconController : IDisposable
 
     public void Dispose()
     {
-        AppLocalization.LanguageChanged -= OnLanguageChanged;
+        if (_activeContextMenu is { IsOpen: true } openMenu)
+            openMenu.IsOpen = false;
+        _activeContextMenu = null;
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _customTrayIcon?.Dispose();

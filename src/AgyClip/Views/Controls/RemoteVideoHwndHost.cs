@@ -47,6 +47,8 @@ public sealed class RemoteVideoHwndHost : HwndHost
     private const int WM_XBUTTONDOWN = 0x020B;
     private const int WM_XBUTTONUP = 0x020C;
     private const int WM_MOUSEHWHEEL = 0x020E;
+    private const int WM_MOUSELEAVE = 0x02A3;
+    private const uint TME_LEAVE = 0x00000002;
 
     private const int HTCLIENT = 1;
     private const int MA_ACTIVATE = 1;
@@ -70,6 +72,14 @@ public sealed class RemoteVideoHwndHost : HwndHost
 
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TRACKMOUSEEVENT
+    {
+        public int cbSize;
+        public uint dwFlags;
+        public IntPtr hwndTrack;
+        public uint dwHoverTime;
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct WNDCLASSEX
@@ -143,6 +153,17 @@ public sealed class RemoteVideoHwndHost : HwndHost
     private static extern bool ScreenToClient(IntPtr hwnd, ref POINT lpPoint);
 
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT pt);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT lpEventTrack);
+
+    [DllImport("user32.dll")]
     private static extern IntPtr SetCursor(IntPtr hCursor);
 
     [DllImport("user32.dll")]
@@ -167,6 +188,8 @@ public sealed class RemoteVideoHwndHost : HwndHost
     }
 
     private readonly Dictionary<ulong, IntPtr> _cursorHandles = new();
+    private readonly Dictionary<ulong, (byte[] Bgra, int Width, int Height, int HotX, int HotY)> _cursorBitmaps = new();
+    private readonly RemoteCursorOverlayTracker _cursorTracker = new();
     private readonly IntPtr _defaultArrowCursor = LoadCursor(IntPtr.Zero, new IntPtr(IDC_ARROW));
     private IntPtr _hwnd;
     private IntPtr _activeCursor;
@@ -174,10 +197,28 @@ public sealed class RemoteVideoHwndHost : HwndHost
     private ulong _activeCursorHash;
     private int _heldButtonsMask;
     private bool _ignoreKeyboardInHost;
+    private bool _isTrackingMouseLeave;
+    private bool _isLocalMouseHovered;
+    private int _lastMouseClientX = int.MinValue;
+    private int _lastMouseClientY = int.MinValue;
+    private int _lastRemoteX;
+    private int _lastRemoteY;
 
     public RemoteD3d11VideoRenderer? Renderer { get; private set; }
     public bool IsHardwareRendererReady => Renderer?.IsReady == true;
     public IntPtr HostHwnd => _hwnd;
+
+    public bool IsControlMode
+    {
+        get => _cursorTracker.IsControlMode;
+        set
+        {
+            _cursorTracker.IsControlMode = value;
+            SyncCursorOverlayToRenderer();
+        }
+    }
+
+    public bool ForceVisibleCursor { get; set; }
 
     public event Action<ushort, ushort>? MouseMoved;
     public event Action<ushort, ushort, RemoteMouseButtonKind, bool>? MouseButtonChanged;
@@ -199,6 +240,11 @@ public sealed class RemoteVideoHwndHost : HwndHost
     {
         if (shape.Width == 0 || shape.Height == 0 || shape.BgraPixels.Length < shape.Width * shape.Height * 4)
             return;
+
+        if (_cursorBitmaps.Count >= 64 && !_cursorBitmaps.ContainsKey(shape.ShapeHash))
+            _cursorBitmaps.Clear();
+        _cursorBitmaps[shape.ShapeHash] = (shape.BgraPixels, shape.Width, shape.Height, shape.HotX, shape.HotY);
+        Renderer?.SetRemoteCursorShape(shape.ShapeHash, shape.BgraPixels, shape.Width, shape.Height, shape.HotX, shape.HotY);
 
         if (_cursorHandles.ContainsKey(shape.ShapeHash))
         {
@@ -225,24 +271,77 @@ public sealed class RemoteVideoHwndHost : HwndHost
         ApplyCurrentCursorIfHovered();
     }
 
-    public void UpdateCursorVisibility(bool visible, ulong shapeHash)
+    public void PushActiveCursorShapeToRenderer()
     {
-        _cursorVisible = visible;
-        if (shapeHash != 0 && shapeHash != _activeCursorHash && _cursorHandles.TryGetValue(shapeHash, out IntPtr hCur))
+        if (Renderer is null || _activeCursorHash == 0) return;
+        if (_cursorBitmaps.TryGetValue(_activeCursorHash, out var bmp))
+            Renderer.SetRemoteCursorShape(_activeCursorHash, bmp.Bgra, bmp.Width, bmp.Height, bmp.HotX, bmp.HotY);
+        SyncCursorOverlayToRenderer();
+    }
+
+    public void UpdateRemoteCursorPosition(RemoteCursorMoveMessage move)
+    {
+        _cursorVisible = move.Visible;
+        _lastRemoteX = move.X;
+        _lastRemoteY = move.Y;
+
+        if (move.ShapeHash != 0 && move.ShapeHash != _activeCursorHash)
         {
-            _activeCursorHash = shapeHash;
-            _activeCursor = hCur;
+            _activeCursorHash = move.ShapeHash;
+            if (_cursorHandles.TryGetValue(move.ShapeHash, out IntPtr hCur))
+                _activeCursor = hCur;
+            if (_cursorBitmaps.TryGetValue(move.ShapeHash, out var bmp))
+                Renderer?.SetRemoteCursorShape(move.ShapeHash, bmp.Bgra, bmp.Width, bmp.Height, bmp.HotX, bmp.HotY);
         }
+
+        bool effectiveVisible = move.Visible || ForceVisibleCursor;
+        bool showOverlay = _cursorTracker.OnRemoteCursorMoved(move.X, move.Y, effectiveVisible, Net48Compat.TickCount64);
+        Renderer?.UpdateRemoteCursorOverlay(showOverlay, move.X, move.Y);
         ApplyCurrentCursorIfHovered();
+    }
+
+    public void NotifyLocalMouseLeft()
+    {
+        _isLocalMouseHovered = false;
+        _isTrackingMouseLeave = false;
+        _lastMouseClientX = int.MinValue;
+        _lastMouseClientY = int.MinValue;
+        bool showOverlay = _cursorTracker.OnLocalMouseLeft();
+        Renderer?.UpdateRemoteCursorOverlay(showOverlay, _lastRemoteX, _lastRemoteY);
+    }
+
+    public void SyncCursorOverlayToRenderer()
+    {
+        Renderer?.UpdateRemoteCursorOverlay(_cursorTracker.ShouldShowRemoteOverlay, _lastRemoteX, _lastRemoteY);
+        ApplyCurrentCursorIfHovered();
+    }
+
+    private IntPtr GetDesiredLocalCursor()
+    {
+        if (!IsControlMode || _cursorTracker.ShouldShowRemoteOverlay)
+            return _defaultArrowCursor;
+        if (!_cursorVisible && !ForceVisibleCursor)
+            return IntPtr.Zero;
+        return _activeCursor != IntPtr.Zero ? _activeCursor : _defaultArrowCursor;
     }
 
     private void ApplyCurrentCursorIfHovered()
     {
-        if (_hwnd == IntPtr.Zero) return;
-        if (!_cursorVisible)
-            SetCursor(IntPtr.Zero);
-        else if (_activeCursor != IntPtr.Zero)
-            SetCursor(_activeCursor);
+        if (_hwnd == IntPtr.Zero || !_isLocalMouseHovered) return;
+        if (!GetCursorPos(out var pt) || WindowFromPoint(pt) != _hwnd) return;
+        SetCursor(GetDesiredLocalCursor());
+    }
+
+    private bool MapNormalizedToRemotePixel(ushort nx, ushort ny, out int rx, out int ry)
+    {
+        rx = 0;
+        ry = 0;
+        if (Renderer is null) return false;
+        var (srcW, srcH) = Renderer.SourceVideoSize;
+        if (srcW <= 0 || srcH <= 0) return false;
+        rx = (int)Math.Round((nx / 65535.0) * Math.Max(0, srcW - 1));
+        ry = (int)Math.Round((ny / 65535.0) * Math.Max(0, srcH - 1));
+        return true;
     }
 
     private static IntPtr EnsureWindowClassRegistered()
@@ -331,6 +430,7 @@ public sealed class RemoteVideoHwndHost : HwndHost
         foreach (var kv in _cursorHandles)
             Win32RemoteCursorHelper.DestroyCursorSafe(kv.Value);
         _cursorHandles.Clear();
+        _cursorBitmaps.Clear();
         _activeCursor = IntPtr.Zero;
 
         if (hwnd.Handle != IntPtr.Zero)
@@ -453,10 +553,7 @@ public sealed class RemoteVideoHwndHost : HwndHost
                     int hit = unchecked((int)(lParam.ToInt64() & 0xFFFF));
                     if (hit == HTCLIENT)
                     {
-                        if (!_cursorVisible)
-                            SetCursor(IntPtr.Zero);
-                        else
-                            SetCursor(_activeCursor != IntPtr.Zero ? _activeCursor : _defaultArrowCursor);
+                        SetCursor(GetDesiredLocalCursor());
                         handled = true;
                         return new IntPtr(1);
                     }
@@ -465,11 +562,52 @@ public sealed class RemoteVideoHwndHost : HwndHost
 
                 case WM_MOUSEMOVE:
                 {
+                    int clientX = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                    int clientY = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+                    if (!_isTrackingMouseLeave)
+                    {
+                        var tme = new TRACKMOUSEEVENT
+                        {
+                            cbSize = Marshal.SizeOf<TRACKMOUSEEVENT>(),
+                            dwFlags = TME_LEAVE,
+                            hwndTrack = hwnd
+                        };
+                        _isTrackingMouseLeave = TrackMouseEvent(ref tme);
+                    }
+
+                    // Filter synthetic duplicate WM_MOUSEMOVE emitted on focus/cursor updates
+                    if (_isLocalMouseHovered && clientX == _lastMouseClientX && clientY == _lastMouseClientY)
+                    {
+                        handled = true;
+                        return IntPtr.Zero;
+                    }
+
+                    _isLocalMouseHovered = true;
+                    _lastMouseClientX = clientX;
+                    _lastMouseClientY = clientY;
+
                     if (TryMapLParam(lParam, out ushort nx, out ushort ny))
+                    {
+                        if (MapNormalizedToRemotePixel(nx, ny, out int rx, out int ry))
+                        {
+                            bool prevOverlay = _cursorTracker.ShouldShowRemoteOverlay;
+                            bool nextOverlay = _cursorTracker.OnLocalMouseMoved(rx, ry, Net48Compat.TickCount64);
+                            if (prevOverlay != nextOverlay)
+                            {
+                                Renderer?.UpdateRemoteCursorOverlay(nextOverlay, _lastRemoteX, _lastRemoteY);
+                                ApplyCurrentCursorIfHovered();
+                            }
+                        }
                         MouseMoved?.Invoke(nx, ny);
+                    }
                     handled = true;
                     return IntPtr.Zero;
                 }
+
+                case WM_MOUSELEAVE:
+                    NotifyLocalMouseLeft();
+                    handled = true;
+                    return IntPtr.Zero;
 
                 case WM_LBUTTONDOWN:
                     HandleButton(lParam, RemoteMouseButtonKind.Left, isDown: true, bit: 1);
@@ -522,6 +660,17 @@ public sealed class RemoteVideoHwndHost : HwndHost
                     ScreenToClient(hwnd, ref pt);
                     if (Renderer is not null && Renderer.TryMapClientPointToNormalized(pt.X, pt.Y, out ushort nx, out ushort ny))
                     {
+                        _isLocalMouseHovered = true;
+                        if (MapNormalizedToRemotePixel(nx, ny, out int rx, out int ry))
+                        {
+                            bool prevOverlay = _cursorTracker.ShouldShowRemoteOverlay;
+                            bool nextOverlay = _cursorTracker.OnLocalMouseButtonOrWheel(rx, ry, Net48Compat.TickCount64);
+                            if (prevOverlay != nextOverlay)
+                            {
+                                Renderer.UpdateRemoteCursorOverlay(nextOverlay, _lastRemoteX, _lastRemoteY);
+                                ApplyCurrentCursorIfHovered();
+                            }
+                        }
                         if (msg == WM_MOUSEWHEEL)
                             MouseWheelScrolled?.Invoke(nx, ny, delta, 0);
                         else
@@ -568,7 +717,20 @@ public sealed class RemoteVideoHwndHost : HwndHost
         }
 
         if (TryMapLParam(lParam, out ushort nx, out ushort ny))
+        {
+            _isLocalMouseHovered = true;
+            if (MapNormalizedToRemotePixel(nx, ny, out int rx, out int ry))
+            {
+                bool prevOverlay = _cursorTracker.ShouldShowRemoteOverlay;
+                bool nextOverlay = _cursorTracker.OnLocalMouseButtonOrWheel(rx, ry, Net48Compat.TickCount64);
+                if (prevOverlay != nextOverlay)
+                {
+                    Renderer?.UpdateRemoteCursorOverlay(nextOverlay, _lastRemoteX, _lastRemoteY);
+                    ApplyCurrentCursorIfHovered();
+                }
+            }
             MouseButtonChanged?.Invoke(nx, ny, button, isDown);
+        }
     }
 
     private bool TryMapLParam(IntPtr lParam, out ushort nx, out ushort ny)

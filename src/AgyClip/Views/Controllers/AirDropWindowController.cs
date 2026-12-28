@@ -37,6 +37,7 @@ public sealed class AirDropWindowController : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly Dictionary<string, AirDropIncomingWindow> _incomingPopups = new(StringComparer.OrdinalIgnoreCase);
     private readonly RemoteDesktopWindowController? _remoteDesktopController;
+    private readonly KvmWindowController? _kvmController;
     private readonly object _idLock = new();
 
     private string _cachedPetId = string.Empty;
@@ -56,7 +57,8 @@ public sealed class AirDropWindowController : IDisposable
         AirDropPanelView panelView,
         Action<string> showToast,
         Action openAirDropTab,
-        Action<bool>? onModalDialogStateChanged = null)
+        Action<bool>? onModalDialogStateChanged = null,
+        Action<bool>? onRemoteSessionStarted = null)
     {
         _hostWindow = hostWindow;
         _airDropService = airDropService;
@@ -89,10 +91,28 @@ public sealed class AirDropWindowController : IDisposable
                 _settingsStore,
                 ResolvePeerPetVisual,
                 _showToast,
-                _dispatcher);
+                _dispatcher,
+                onRemoteSessionStarted);
             _panelView.IsRemoteAuthorizedProvider = _remoteDesktopController.IsDeviceAuthorized;
             _panelView.RemoteControlRequested += OnRemoteControlRequested;
             _panelView.RemoteRevokeAuthRequested += OnRemoteRevokeAuthRequested;
+        }
+        if (_airDropService.Kvm is not null)
+        {
+            _kvmController = new KvmWindowController(
+                _airDropService.Kvm,
+                _keepAwakeService,
+                _clipboardCoordinator,
+                _settingsStore,
+                ResolvePeerPetVisual,
+                _showToast,
+                snap => _panelView.UpdateKvmStatus(snap),
+                _dispatcher);
+            _panelView.IsKvmAuthorizedProvider = _kvmController.IsDeviceAuthorized;
+            _panelView.KvmConnectRequested += OnKvmConnectRequested;
+            _panelView.KvmDisconnectRequested += OnKvmDisconnectRequested;
+            _panelView.KvmEdgeChangedRequested += OnKvmEdgeChangedRequested;
+            _panelView.KvmRevokeAuthRequested += OnKvmRevokeAuthRequested;
         }
 
         _airDropService.EnabledChanged += OnEnabledChanged;
@@ -284,6 +304,17 @@ public sealed class AirDropWindowController : IDisposable
 
     private void OnRemoteRevokeAuthRequested(object? sender, AirDropPeerNode peer) =>
         _remoteDesktopController?.RevokeDevice(peer);
+
+    private void OnKvmConnectRequested(object? sender, (AirDropPeerNode Peer, KvmScreenEdge Edge) args)
+    {
+        if (_kvmController is not null)
+            _ = _kvmController.ConnectToPeerAsync(args.Peer, args.Edge);
+    }
+
+    private void OnKvmDisconnectRequested(object? sender, EventArgs e) => _kvmController?.Disconnect();
+    private void OnKvmEdgeChangedRequested(object? sender, KvmScreenEdge edge) => _kvmController?.SetPeerEdge(edge);
+    private void OnKvmRevokeAuthRequested(object? sender, (string DeviceId, string DeviceName) args) =>
+        _kvmController?.RevokeDevice(args.DeviceId, args.DeviceName);
 
     private void OnEnabledChanged(object? sender, bool enabled) =>
         _dispatcher.BeginInvoke(() =>
@@ -616,7 +647,13 @@ public sealed class AirDropWindowController : IDisposable
         _panelView.SendCurrentClipboardRequested -= OnSendCurrentClipboardRequested;
         _panelView.RemoteControlRequested -= OnRemoteControlRequested;
         _panelView.RemoteRevokeAuthRequested -= OnRemoteRevokeAuthRequested;
+        _panelView.KvmConnectRequested -= OnKvmConnectRequested;
+        _panelView.KvmDisconnectRequested -= OnKvmDisconnectRequested;
+        _panelView.KvmEdgeChangedRequested -= OnKvmEdgeChangedRequested;
+        _panelView.KvmRevokeAuthRequested -= OnKvmRevokeAuthRequested;
         _panelView.IsRemoteAuthorizedProvider = null;
+        _panelView.IsKvmAuthorizedProvider = null;
+        _kvmController?.Dispose();
         _remoteDesktopController?.Dispose();
         _petCatalog.CatalogChanged -= OnPetCatalogChanged;
         _hostWindow.PreviewDragOver -= OnHostPreviewDragOver;

@@ -22,7 +22,10 @@ public enum AirDropCommand : byte
     RemoteControlAccept = 0x21,
     RemoteControlReject = 0x22,
     RemoteMediaOpen = 0x23,
-    RemoteEncryptedFrame = 0x24
+    RemoteEncryptedFrame = 0x24,
+    KvmConnectRequest = 0x28,
+    KvmConnectAccept = 0x29,
+    KvmConnectReject = 0x2A
 }
 
 public enum AirDropTransferState

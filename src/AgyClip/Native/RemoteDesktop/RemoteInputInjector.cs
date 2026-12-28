@@ -9,6 +9,10 @@ public interface IRemoteInputInjector
     void InjectMouseMove(RemoteDisplayInfo display, ushort normX, ushort normY);
     void InjectMouseButton(RemoteDisplayInfo display, ushort normX, ushort normY, RemoteMouseButtonKind button, bool isDown);
     void InjectMouseWheel(RemoteDisplayInfo display, ushort normX, ushort normY, short deltaY, short deltaX);
+    void InjectAbsolutePixelMove(int screenX, int screenY);
+    void InjectCurrentMouseButton(RemoteMouseButtonKind button, bool isDown);
+    void InjectCurrentMouseWheel(short deltaY, short deltaX);
+    void WakeCursorVisibility();
     void InjectKey(ushort virtualKey, ushort scanCode, RemoteKeyFlags flags);
     void InjectSpecialShortcut(RemoteSpecialShortcut shortcut);
     void ReleaseAllInputs();
@@ -213,6 +217,83 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
             SendMouseInput(dx, dy, unchecked((uint)(int)deltaY), MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_WHEEL);
         if (deltaX != 0)
             SendMouseInput(dx, dy, unchecked((uint)(int)deltaX), MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_HWHEEL);
+    }
+
+    public static (int AbsDx, int AbsDy) MapPixelToVirtualDesktop(
+        int screenX,
+        int screenY,
+        int virtualLeft,
+        int virtualTop,
+        int virtualWidth,
+        int virtualHeight)
+    {
+        int vSpanX = Math.Max(1, virtualWidth - 1);
+        int vSpanY = Math.Max(1, virtualHeight - 1);
+        int dx = (int)Math.Round(((screenX - virtualLeft) / (double)vSpanX) * 65535.0);
+        int dy = (int)Math.Round(((screenY - virtualTop) / (double)vSpanY) * 65535.0);
+        return (Net48Compat.Clamp(dx, 0, 65535), Net48Compat.Clamp(dy, 0, 65535));
+    }
+
+    public void InjectAbsolutePixelMove(int screenX, int screenY)
+    {
+        int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        var (dx, dy) = MapPixelToVirtualDesktop(screenX, screenY, vx, vy, vw, vh);
+        SendMouseInput(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
+    }
+
+    public void InjectCurrentMouseButton(RemoteMouseButtonKind button, bool isDown)
+    {
+        uint mouseData = 0;
+        uint btnFlag = button switch
+        {
+            RemoteMouseButtonKind.Left => isDown ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP,
+            RemoteMouseButtonKind.Right => isDown ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP,
+            RemoteMouseButtonKind.Middle => isDown ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP,
+            RemoteMouseButtonKind.XButton1 => isDown ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP,
+            RemoteMouseButtonKind.XButton2 => isDown ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP,
+            _ => 0
+        };
+        if (btnFlag == 0) return;
+        if (button == RemoteMouseButtonKind.XButton1) mouseData = XBUTTON1;
+        else if (button == RemoteMouseButtonKind.XButton2) mouseData = XBUTTON2;
+
+        lock (_stateLock)
+        {
+            if (isDown) _heldMouseButtons.Add(button);
+            else _heldMouseButtons.Remove(button);
+        }
+
+        SendMouseInput(0, 0, mouseData, btnFlag);
+    }
+
+    public void InjectCurrentMouseWheel(short deltaY, short deltaX)
+    {
+        if (deltaY != 0)
+            SendMouseInput(0, 0, unchecked((uint)(int)deltaY), MOUSEEVENTF_WHEEL);
+        if (deltaX != 0)
+            SendMouseInput(0, 0, unchecked((uint)(int)deltaX), MOUSEEVENTF_HWHEEL);
+    }
+
+    public void WakeCursorVisibility()
+    {
+        // Relative (+1,0) then (-1,0) clears Windows 10/11 suppressed cursor state on laptops without USB mice.
+        var inputs = new[]
+        {
+            new INPUT
+            {
+                type = INPUT_MOUSE,
+                u = new InputUnion { mi = new MOUSEINPUT { dx = 1, dy = 0, dwFlags = MOUSEEVENTF_MOVE } }
+            },
+            new INPUT
+            {
+                type = INPUT_MOUSE,
+                u = new InputUnion { mi = new MOUSEINPUT { dx = -1, dy = 0, dwFlags = MOUSEEVENTF_MOVE } }
+            }
+        };
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
     }
 
     public static (ushort EffectiveVk, ushort EffectiveScan, uint DwFlags) BuildKeyboardInputParams(

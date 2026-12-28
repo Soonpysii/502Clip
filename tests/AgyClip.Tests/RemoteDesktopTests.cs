@@ -1543,6 +1543,854 @@ public sealed class RemoteDesktopTests : IDisposable
         }
     }
 
+    [Fact]
+    public void RemoteDesktopHostBannerWindow_RequiresVerifiedCaptureExclusion_AndPositionsBottomRight()
+    {
+        Assert.False(AgyClip.Views.RemoteDesktopHostBannerWindow.ShouldDisplayBanner(false));
+        Assert.True(AgyClip.Views.RemoteDesktopHostBannerWindow.ShouldDisplayBanner(true));
+
+        Exception? failure = null;
+        bool excludeVerified = false;
+        double actualLeft = 0;
+        double actualTop = 0;
+        var wa = SystemParameters.WorkArea;
+
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var app = System.Windows.Application.Current ?? new System.Windows.Application
+                {
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown
+                };
+                if (!app.Resources.Contains("SecondaryButtonStyle"))
+                    app.Resources["SecondaryButtonStyle"] = new Style(typeof(System.Windows.Controls.Button));
+                if (!app.Resources.Contains("PrimaryButtonStyle"))
+                    app.Resources["PrimaryButtonStyle"] = new Style(typeof(System.Windows.Controls.Button));
+
+                var banner = new AgyClip.Views.RemoteDesktopHostBannerWindow(
+                    new RemoteHostSessionInfo
+                    {
+                        SessionId = "banner-test",
+                        ViewerName = "TestViewer",
+                        Permission = RemoteAccessPermission.Control
+                    },
+                    onDisconnect: () => { },
+                    onRestartElevated: () => { });
+
+                banner.Loaded += (_, _) =>
+                {
+                    try
+                    {
+                        var hwnd = new System.Windows.Interop.WindowInteropHelper(banner).Handle;
+                        excludeVerified = AgyClip.Native.Win32ScreenCapture.TrySetExcludeFromCapture(hwnd, true);
+                        actualLeft = banner.Left;
+                        actualTop = banner.Top;
+                    }
+                    catch (Exception ex)
+                    {
+                        failure = ex;
+                    }
+                    finally
+                    {
+                        banner.Close();
+                    }
+                };
+
+                banner.ShowDialog();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(10_000), "STA host banner test timed out.");
+        if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+
+        Assert.True(excludeVerified, "Expected WDA_EXCLUDEFROMCAPTURE to be kernel-verified on this OS.");
+        Assert.True(actualLeft > wa.Left + wa.Width / 2.0, $"Expected banner Left ({actualLeft}) in right half of work area ({wa}).");
+        Assert.True(actualTop > wa.Top + wa.Height / 2.0, $"Expected banner Top ({actualTop}) in bottom half of work area ({wa}).");
+    }
+
+    [Fact]
+    public void WireProtocol_PrivacyScreenControl_AndState_RoundTrip()
+    {
+        var onBytes = RemoteWireProtocol.EncodePrivacyScreenControl(true);
+        var offBytes = RemoteWireProtocol.EncodePrivacyScreenControl(false);
+        Assert.True(RemoteWireProtocol.DecodePrivacyScreenControl(onBytes, onBytes.Length));
+        Assert.False(RemoteWireProtocol.DecodePrivacyScreenControl(offBytes, offBytes.Length));
+        Assert.False(RemoteWireProtocol.DecodePrivacyScreenControl(Array.Empty<byte>(), 0));
+
+        var payload = new RemotePrivacyScreenStatePayload { IsActive = true, ReasonCode = "Enabled" };
+        var raw = RemoteWireProtocol.SerializeJson(payload);
+        var decoded = RemoteWireProtocol.DeserializeJson<RemotePrivacyScreenStatePayload>(raw, raw.Length);
+        Assert.NotNull(decoded);
+        Assert.True(decoded!.IsActive);
+        Assert.Equal("Enabled", decoded.ReasonCode);
+    }
+
+    [Fact]
+    public void RemotePrivacyInputGuard_AllowsInjectedInput_BlocksLocalInput_AndEscapesOnCtrlAltEndEvenWhenModifiersBlocked()
+    {
+        bool physCtrl = false;
+        bool physAlt = false;
+
+        // Viewer SendInput events MUST pass through untouched
+        Assert.Equal(PrivacyKeyboardDecision.PassThrough,
+            RemotePrivacyInputGuard.EvaluateKeyboardInput(0x41, 0x10, false, ref physCtrl, ref physAlt));
+        Assert.Equal(PrivacyKeyboardDecision.PassThrough,
+            RemotePrivacyInputGuard.EvaluateKeyboardInput(0x41, 0x02, false, ref physCtrl, ref physAlt));
+        Assert.False(RemotePrivacyInputGuard.ShouldBlockMouseInput(0x01));
+        Assert.False(RemotePrivacyInputGuard.ShouldBlockMouseInput(0x02));
+        Assert.True(RemotePrivacyInputGuard.ShouldBlockMouseInput(0x00));
+
+        // Physical typing is blocked
+        Assert.Equal(PrivacyKeyboardDecision.Block,
+            RemotePrivacyInputGuard.EvaluateKeyboardInput(0x41, 0x00, false, ref physCtrl, ref physAlt));
+
+        // Tracked physical Ctrl+Alt+End escapes even when async key state is false (swallowed modifiers!)
+        Assert.Equal(PrivacyKeyboardDecision.Block,
+            RemotePrivacyInputGuard.EvaluateKeyboardInput(0xA2, 0x00, false, ref physCtrl, ref physAlt, asyncCtrlDown: false, asyncAltDown: false));
+        Assert.Equal(PrivacyKeyboardDecision.Block,
+            RemotePrivacyInputGuard.EvaluateKeyboardInput(0xA4, 0x00, false, ref physCtrl, ref physAlt, asyncCtrlDown: false, asyncAltDown: false));
+        Assert.Equal(PrivacyKeyboardDecision.LocalEscape,
+            RemotePrivacyInputGuard.EvaluateKeyboardInput(0x23, 0x00, false, ref physCtrl, ref physAlt, asyncCtrlDown: false, asyncAltDown: false));
+
+        // Releasing Alt stops Ctrl+Alt+Esc from escaping
+        Assert.Equal(PrivacyKeyboardDecision.Block,
+            RemotePrivacyInputGuard.EvaluateKeyboardInput(0xA4, 0x00, true, ref physCtrl, ref physAlt));
+        Assert.Equal(PrivacyKeyboardDecision.Block,
+            RemotePrivacyInputGuard.EvaluateKeyboardInput(0x1B, 0x00, false, ref physCtrl, ref physAlt));
+
+        // Ctrl+Alt+Esc also escapes when async modifiers report down
+        Assert.Equal(PrivacyKeyboardDecision.LocalEscape,
+            RemotePrivacyInputGuard.EvaluateKeyboardInput(0x1B, 0x00, false, ref physCtrl, ref physAlt, asyncCtrlDown: true, asyncAltDown: true));
+    }
+
+    [Fact]
+    public async Task Loopback_PrivacyScreenControl_RoundTrip_ControlAllowed_AndViewOnlyDenied()
+    {
+        using var repoH = new SqliteClipRepository(Path.Combine(_tempDir, "privh.db"));
+        using var repoV = new SqliteClipRepository(Path.Combine(_tempDir, "privv.db"));
+        repoH.Initialize();
+        repoV.Initialize();
+
+        var sH = new AppSettingsStore(repoH);
+        var sV = new AppSettingsStore(repoV);
+        sH.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+        sV.Update(s => { s.AirDropEnabled = true; s.RemoteDesktopQualityPreset = RemoteQualityPreset.CrispRgb; });
+
+        var disp = new RemoteDisplayInfo { Index = 0, DeviceName = "TEST1", Left = 0, Top = 0, Width = 128, Height = 128, IsPrimary = true };
+        using var airH = new AirDropService(sH);
+        using var airV = new AirDropService(sV);
+        using var remH = new RemoteDesktopService(sH, airH, () => new MockRemoteInputInjector(), () => new List<RemoteDisplayInfo> { disp }, d => new SyntheticTestCapturer(d.Width, d.Height));
+        using var remV = new RemoteDesktopService(sV, airV);
+
+        airH.Activate();
+        airV.Activate();
+
+        // 1. Control session succeeds
+        remH.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+        remH.HostPrivacyScreenRequested += (_, e) => e.Complete(e.Enable, e.Enable ? "Enabled" : "Disabled");
+
+        var peerH = new AirDropPeerNode { InstanceId = "ipriv", DeviceId = airH.DeviceId, DeviceName = "H", BestIp = "127.0.0.1", TcpPort = airH.ListeningPort };
+        var res = await remV.ConnectToPeerAsync(peerH, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.True(res.Success);
+
+        var states = new List<RemotePrivacyScreenStatePayload>();
+        res.Session!.PrivacyScreenStateChanged += (_, st) => { lock (states) states.Add(st); };
+
+        res.Session.SetPrivacyScreen(true);
+        await WaitUntilAsync(() => { lock (states) return states.Count >= 1; }, 3000);
+        Assert.True(res.Session.IsPrivacyScreenActive);
+        Assert.Equal("Enabled", states[0].ReasonCode);
+
+        res.Session.SetPrivacyScreen(false);
+        await WaitUntilAsync(() => { lock (states) return states.Count >= 2; }, 3000);
+        Assert.False(res.Session.IsPrivacyScreenActive);
+        Assert.Equal("Disabled", states[1].ReasonCode);
+        res.Session.Dispose();
+        await WaitUntilAsync(() => remH.ActiveHostSessionInfo is null, 3000);
+
+        // 2. ViewOnly session is denied directly on Host if forged control frame arrives
+        var resView = await remV.ConnectToPeerAsync(peerH, RemoteAccessPermission.ViewOnly, CancellationToken.None);
+        Assert.True(resView.Success);
+        RemotePrivacyScreenStatePayload? deniedState = null;
+        resView.Session!.PrivacyScreenStateChanged += (_, st) => deniedState = st;
+
+        // Send raw frame via private helper check on session? Instead verify SetPrivacyScreen is a no-op for ViewOnly
+        resView.Session.SetPrivacyScreen(true);
+        await Task.Delay(250);
+        Assert.Null(deniedState);
+        Assert.False(resView.Session.IsPrivacyScreenActive);
+        resView.Session.Dispose();
+    }
+
+    [Fact]
+    public void RemoteDesktopPrivacyOverlayManager_FailsSafelyWhenExclusionUnsupported()
+    {
+        Exception? failure = null;
+        (bool IsActive, string ReasonCode) osUnsupportedResult = default;
+        (bool IsActive, string ReasonCode) exclFailedResult = default;
+        bool activeAfter = true;
+
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                using var manager = new AgyClip.Views.RemoteDesktopPrivacyOverlayManager(dispatcher);
+                osUnsupportedResult = manager.SetEnabled(true, osSupportCheck: () => false, exclusionApplier: _ => true);
+                exclFailedResult = manager.SetEnabled(true, osSupportCheck: () => true, exclusionApplier: _ => false);
+                activeAfter = manager.IsActive;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(10_000), "STA privacy overlay test timed out.");
+        if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+
+        Assert.False(osUnsupportedResult.IsActive);
+        Assert.Equal("UnsupportedOs", osUnsupportedResult.ReasonCode);
+        Assert.False(exclFailedResult.IsActive);
+        Assert.Equal("UnsupportedOs", exclFailedResult.ReasonCode);
+        Assert.False(activeAfter);
+    }
+
+    [Fact]
+    public void RemoteDesktopPrivacyOverlayManager_HidesAndRestoresPhysicalCursor()
+    {
+        if (!AgyClip.Native.Win32ScreenCapture.IsCaptureExclusionOsSupported())
+            return;
+
+        Exception? failure = null;
+        var fakeHider = new FakeCursorHider();
+
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                using var manager = new AgyClip.Views.RemoteDesktopPrivacyOverlayManager(dispatcher, fakeHider);
+                var failRes = manager.SetEnabled(true, osSupportCheck: () => false, exclusionApplier: _ => true);
+                Assert.False(failRes.IsActive);
+                Assert.Equal(0, fakeHider.HideCount);
+
+                var okRes = manager.SetEnabled(true, osSupportCheck: () => true, exclusionApplier: _ => true);
+                Assert.True(okRes.IsActive);
+                Assert.Equal(1, fakeHider.HideCount);
+                Assert.True(fakeHider.IsHidden);
+
+                manager.Disable();
+                Assert.Equal(1, fakeHider.RestoreCount);
+                Assert.False(fakeHider.IsHidden);
+
+                var okRes2 = manager.SetEnabled(true, osSupportCheck: () => true, exclusionApplier: _ => true);
+                Assert.True(okRes2.IsActive);
+                Assert.Equal(2, fakeHider.HideCount);
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(10_000), "STA cursor hider test timed out.");
+        if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+
+        Assert.Equal(2, fakeHider.RestoreCount);
+        Assert.False(fakeHider.IsHidden);
+    }
+
+    [Fact]
+    public async Task Loopback_PrivacyScreenActive_KeepsViewerCursorVisibleEvenWhenHostCursorHidden()
+    {
+        using var repoH = new SqliteClipRepository(Path.Combine(_tempDir, "privcurh.db"));
+        using var repoV = new SqliteClipRepository(Path.Combine(_tempDir, "privcurv.db"));
+        repoH.Initialize();
+        repoV.Initialize();
+
+        var setH = new AppSettingsStore(repoH);
+        var setV = new AppSettingsStore(repoV);
+        setH.Update(s => { s.AirDropDeviceId = "dev-pch"; s.AirDropDeviceName = "H"; });
+        setV.Update(s => { s.AirDropDeviceId = "dev-pcv"; s.AirDropDeviceName = "V"; });
+
+        var displays = new List<RemoteDisplayInfo> { new() { Index = 0, Width = 640, Height = 360, IsPrimary = true } };
+        using var airH = new AirDropService(setH);
+        using var airV = new AirDropService(setV);
+        airH.Activate();
+        airV.Activate();
+
+        var capturer = new HiddenCursorTestCapturer(640, 360);
+        using var remH = new RemoteDesktopService(setH, airH, () => new MockRemoteInputInjector(), () => displays, _ => capturer);
+        using var remV = new RemoteDesktopService(setV, airV, () => new MockRemoteInputInjector(), () => displays);
+
+        remH.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+        remH.HostPrivacyScreenRequested += (_, e) => e.Complete(e.Enable, e.Enable ? "Enabled" : "Disabled");
+
+        var peerH = new AirDropPeerNode { InstanceId = "ipch", DeviceId = airH.DeviceId, DeviceName = "H", BestIp = "127.0.0.1", TcpPort = airH.ListeningPort };
+        var res = await remV.ConnectToPeerAsync(peerH, RemoteAccessPermission.Control, CancellationToken.None);
+        Assert.True(res.Success);
+
+        var moves = new List<RemoteCursorMoveMessage>();
+        res.Session!.CursorMoved += (_, m) => { lock (moves) moves.Add(m); };
+
+        res.Session.SetPrivacyScreen(true);
+        await WaitUntilAsync(() => res.Session.IsPrivacyScreenActive, 3000);
+        Assert.True(res.Session.IsPrivacyScreenActive);
+
+        capturer.EmitHiddenCursorOnce();
+        await WaitUntilAsync(() => { lock (moves) return moves.Count >= 1; }, 3000);
+        RemoteCursorMoveMessage lastMove;
+        lock (moves) lastMove = moves[moves.Count - 1];
+        Assert.True(lastMove.Visible, "Viewer cursor visibility must remain true while Host privacy blackout is active.");
+
+        res.Session.Dispose();
+    }
+
+    [Fact]
+    public void RemoteDesktopSessionRecorder_ComputesEvenSize_BlendsCursor_AndProducesValidMp4()
+    {
+        Assert.Equal((1920, 1080), RemoteDesktopSessionRecorder.ComputeRecordingSize(1920, 1080));
+        Assert.Equal((1920, 804), RemoteDesktopSessionRecorder.ComputeRecordingSize(3440, 1440));
+        Assert.Equal((1920, 1080), RemoteDesktopSessionRecorder.ComputeRecordingSize(2560, 1440));
+        Assert.Equal((320, 240), RemoteDesktopSessionRecorder.ComputeRecordingSize(321, 241));
+
+        // Verify bottom-up cursor blending (white opaque pixel at top-left (10,10) maps to row (dstH - 1 - 10))
+        const int w = 64, h = 64;
+        var buf = new byte[w * h * 4];
+        var cursorPixels = new byte[4 * 4 * 4];
+        for (int i = 0; i < cursorPixels.Length; i += 4)
+        {
+            cursorPixels[i] = 255;
+            cursorPixels[i + 1] = 255;
+            cursorPixels[i + 2] = 255;
+            cursorPixels[i + 3] = 255;
+        }
+        var cur = new RemoteCursorSnapshot(10, 10, true, 0, 0, 4, 4, cursorPixels);
+        RemoteDesktopSessionRecorder.BlendCursorOntoBottomUpBgra(buf, w, h, new Rectangle(0, 0, w, h), w, h, cur);
+        int bottomUpIdx = ((h - 1 - 10) * w + 10) * 4;
+        Assert.Equal(255, buf[bottomUpIdx]);
+        Assert.Equal(255, buf[bottomUpIdx + 1]);
+        Assert.Equal(255, buf[bottomUpIdx + 2]);
+
+        // Record real synthetic MP4 via Media Foundation
+        string outPath = RemoteDesktopSessionRecorder.BuildOutputFilePath("Test Host:1", _tempDir, new DateTime(2026, 12, 28, 10, 30, 0));
+        Assert.EndsWith(".mp4", outPath, StringComparison.OrdinalIgnoreCase);
+
+        bool cleanupCalled = false;
+        int tick = 0;
+        var recorder = new RemoteDesktopSessionRecorder(
+            frameGrabber: (dst, dstW, dstH) =>
+            {
+                int t = Interlocked.Increment(ref tick);
+                byte val = (byte)((t * 17) & 0xFF);
+                for (int i = 0; i < dst.Length; i += 4)
+                {
+                    dst[i] = val;
+                    dst[i + 1] = (byte)(255 - val);
+                    dst[i + 2] = 64;
+                    dst[i + 3] = 255;
+                }
+                return (true, new Rectangle(0, 0, dstW, dstH), dstW, dstH);
+            },
+            cursorProvider: () => (true, cur),
+            onStoppedCleanup: () => cleanupCalled = true,
+            outputPath: outPath,
+            initialSrcWidth: 320,
+            initialSrcHeight: 180,
+            fps: 30);
+
+        recorder.Start();
+        Thread.Sleep(260);
+        recorder.TogglePause();
+        Assert.True(recorder.IsPaused);
+        Thread.Sleep(80);
+        var pausedElapsed = recorder.Elapsed;
+        Thread.Sleep(180);
+        Assert.Equal(pausedElapsed, recorder.Elapsed);
+        recorder.TogglePause();
+        Assert.False(recorder.IsPaused);
+        Thread.Sleep(260);
+        var result = recorder.Stop();
+        recorder.Dispose();
+
+        Assert.True(cleanupCalled);
+        Assert.NotNull(result);
+        Assert.True(File.Exists(outPath));
+        Assert.True(result!.Value.FileSizeBytes > 1024, $"Expected MP4 > 1024 bytes, got {result.Value.FileSizeBytes}");
+        var head = new byte[16];
+        using (var fs = File.OpenRead(outPath))
+        {
+            Assert.True(fs.Read(head, 0, head.Length) >= 12);
+        }
+        string boxType = System.Text.Encoding.ASCII.GetString(head, 4, 4);
+        Assert.Equal("ftyp", boxType);
+    }
+
+    [Fact]
+    public void RemoteDesktopPrivacyOverlayManager_EnablesWithVerifiedExclusion_AndCleansUp()
+    {
+        if (!AgyClip.Native.Win32ScreenCapture.IsCaptureExclusionOsSupported())
+            return;
+
+        Exception? failure = null;
+        (bool IsActive, string ReasonCode) enableRes = default;
+        bool activeDuring = false;
+        bool activeAfter = true;
+        int overlayCountDuring = 0;
+        int overlayCountAfter = -1;
+        bool allHaveLayeredAndTransparent = false;
+        bool clickThroughVerified = false;
+
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                using var manager = new AgyClip.Views.RemoteDesktopPrivacyOverlayManager(dispatcher);
+                enableRes = manager.SetEnabled(true);
+                activeDuring = manager.IsActive;
+                var handles = manager.ActiveOverlayHandles.ToArray();
+                overlayCountDuring = handles.Length;
+
+                const long WS_EX_LAYERED = 0x00080000;
+                const long WS_EX_TRANSPARENT = 0x00000020;
+                allHaveLayeredAndTransparent = handles.Length > 0 && handles.All(h =>
+                {
+                    long ex = AgyClip.Native.Win32WindowStyles.GetWindowLongPtr(h, AgyClip.Native.Win32WindowStyles.GWL_EXSTYLE).ToInt64();
+                    return (ex & WS_EX_LAYERED) != 0 && (ex & WS_EX_TRANSPARENT) != 0;
+                });
+
+                var primary = AgyClip.Native.RemoteDesktop.RemoteDisplayEnumerator.EnumerateDisplays().First();
+                var centerPt = new POINT_PROBE
+                {
+                    X = primary.Left + primary.Width / 2,
+                    Y = primary.Top + primary.Height / 2
+                };
+                IntPtr hitHwnd = WindowFromPoint(centerPt);
+                clickThroughVerified = !handles.Contains(hitHwnd);
+
+                manager.Disable();
+                activeAfter = manager.IsActive;
+                overlayCountAfter = manager.ActiveOverlayHandles.Count;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(10_000), "STA live privacy overlay test timed out.");
+        if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+
+        Assert.True(enableRes.IsActive, $"Expected privacy overlay to activate on Build {AgyClip.Native.Win32ScreenCapture.GetOsBuildNumber()}, got {enableRes.ReasonCode}.");
+        Assert.Equal("Enabled", enableRes.ReasonCode);
+        Assert.True(activeDuring);
+        Assert.True(overlayCountDuring > 0);
+        Assert.True(allHaveLayeredAndTransparent, "Expected every privacy overlay HWND to keep WS_EX_LAYERED | WS_EX_TRANSPARENT.");
+        Assert.True(clickThroughVerified, "Expected WindowFromPoint at primary monitor center to pass through privacy overlay.");
+        Assert.False(activeAfter);
+        Assert.Equal(0, overlayCountAfter);
+    }
+
+    [Fact]
+    public void ScreenRecordingPreviewWindow_SavedFileMode_ShowsSavedPathAndOpenFolderButton()
+    {
+        Exception? failure = null;
+        string fakeSavedPath = Path.Combine(_tempDir, "502Clip_Remote_TestHost_20261228.mp4");
+        string? savedNoticeText = null;
+        Visibility savedOpenBtnVis = Visibility.Collapsed;
+        Visibility tempOpenBtnVis = Visibility.Visible;
+
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var app = System.Windows.Application.Current ?? new System.Windows.Application
+                {
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown
+                };
+                if (!app.Resources.Contains("SecondaryButtonStyle"))
+                    app.Resources["SecondaryButtonStyle"] = new Style(typeof(System.Windows.Controls.Button));
+                if (!app.Resources.Contains("PrimaryButtonStyle"))
+                    app.Resources["PrimaryButtonStyle"] = new Style(typeof(System.Windows.Controls.Button));
+
+                var rec = new AgyClip.Native.ScreenRecordingResult(fakeSavedPath, 1920, 1080, TimeSpan.FromSeconds(5), 4096, HasAudio: true);
+
+                var savedWin = new AgyClip.Views.ScreenRecordingPreviewWindow(rec, isSavedFile: true);
+                savedNoticeText = (savedWin.FindName("NoticeText") as System.Windows.Controls.TextBlock)?.Text;
+                savedOpenBtnVis = (savedWin.FindName("OpenFolderBtn") as System.Windows.Controls.Button)?.Visibility ?? Visibility.Collapsed;
+                savedWin.Close();
+
+                var tempWin = new AgyClip.Views.ScreenRecordingPreviewWindow(rec, isSavedFile: false);
+                tempOpenBtnVis = (tempWin.FindName("OpenFolderBtn") as System.Windows.Controls.Button)?.Visibility ?? Visibility.Visible;
+                tempWin.Close();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(10_000), "STA preview window test timed out.");
+        if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+
+        Assert.NotNull(savedNoticeText);
+        Assert.Contains(fakeSavedPath, savedNoticeText!, StringComparison.Ordinal);
+        Assert.Equal(Visibility.Visible, savedOpenBtnVis);
+        Assert.Equal(Visibility.Collapsed, tempOpenBtnVis);
+    }
+
+    [Fact]
+    public void PixelColorConverter_BgraToNv12_CancelsClearTypeYellowBlueFringe_WhilePreservingSolidColors()
+    {
+        const int w = 64, h = 64;
+        int stride = w * 4;
+        var bgra = BuildClearTypeAndSolidColorTestFrame(w, h);
+        var nv12 = new byte[PixelColorConverter.GetNv12BufferSize(w, h)];
+        var roundTrip = new byte[bgra.Length];
+
+        PixelColorConverter.BgraToNv12(bgra, w, h, stride, nv12);
+        PixelColorConverter.Nv12ToBgra(nv12, w, h, w, w * h, roundTrip, stride);
+
+        // White ClearType stroke at x=21 (between blue(55,110,195) at x=20 and orange(220,155,55) at x=22)
+        int whiteIdx = (16 * stride) + (21 * 4);
+        int wB = roundTrip[whiteIdx], wR = roundTrip[whiteIdx + 2];
+        Assert.True(Math.Abs(wR - wB) <= 10, $"Expected neutral white stroke without yellow halo, got R={wR}, B={wB}.");
+
+        // Solid red block at (10, 44) preserves rich saturation
+        int redIdx = (44 * stride) + (10 * 4);
+        int rB = roundTrip[redIdx], rR = roundTrip[redIdx + 2];
+        Assert.True(rR - rB > 160, $"Expected saturated red preserved, got R={rR}, B={rB}.");
+
+        // Solid orange block at (34, 44) preserves rich saturation
+        int orgIdx = (44 * stride) + (34 * 4);
+        int oB = roundTrip[orgIdx], oR = roundTrip[orgIdx + 2];
+        Assert.True(oR - oB > 160, $"Expected saturated orange preserved, got R={oR}, B={oB}.");
+    }
+
+    [Fact]
+    public void D3d11ClearTypeNv12Shader_ConvertsGpuBgraToNv12_AndCancelsClearTypeFringe()
+    {
+        const int w = 64, h = 64;
+        int stride = w * 4;
+        var bgra = BuildClearTypeAndSolidColorTestFrame(w, h);
+        var convType = typeof(RemoteD3d11VideoRenderer).Assembly.GetType("AgyClip.Native.RemoteDesktop.D3d11BgraToNv12Converter");
+        Assert.NotNull(convType);
+
+        IntPtr dev = IntPtr.Zero, ctx = IntPtr.Zero, stagingNv12 = IntPtr.Zero;
+        IDisposable? converter = null;
+        try
+        {
+            int hrDev = D3D11CreateDeviceProbe(IntPtr.Zero, 1, IntPtr.Zero, 0x20 | 0x800, IntPtr.Zero, 0, 7, out dev, out _, out ctx);
+            if (hrDev < 0 || dev == IntPtr.Zero || ctx == IntPtr.Zero)
+                return;
+
+            converter = (IDisposable?)convType!.GetMethod("TryCreate")!.Invoke(null, new object[] { dev, ctx, w, h });
+            Assert.NotNull(converter);
+
+            bool usesShader = (bool)convType.GetProperty("UsesClearTypeShader")!.GetValue(converter)!;
+            Assert.True(usesShader, "Expected D3d11ClearTypeNv12Shader to initialize on hardware D3D11.");
+
+            IntPtr nv12Tex = (IntPtr)convType.GetMethod("ConvertCpuBgraToNv12")!.Invoke(converter, new object[] { bgra, stride })!;
+            Assert.NotEqual(IntPtr.Zero, nv12Tex);
+
+            var stDesc = new D3D11_TEXTURE2D_DESC_TEST
+            {
+                Width = w, Height = h, MipLevels = 1, ArraySize = 1, Format = 103, // DXGI_FORMAT_NV12
+                SampleDescCount = 1, Usage = 3, CPUAccessFlags = 0x20000
+            };
+            Assert.True(GetVtblTest<CreateTex2DNullDel>(dev, 5)(dev, ref stDesc, IntPtr.Zero, out stagingNv12) >= 0);
+            GetVtblTest<CopyResDel>(ctx, 47)(ctx, stagingNv12, nv12Tex);
+            Assert.True(GetVtblTest<MapDel>(ctx, 14)(ctx, stagingNv12, 0, 1, 0, out var mapped) >= 0);
+
+            var decoded = new byte[bgra.Length];
+            try
+            {
+                int uvOff = (int)mapped.RowPitch * h;
+                var nv12Bytes = new byte[uvOff + (int)mapped.RowPitch * (h / 2)];
+                Marshal.Copy(mapped.pData, nv12Bytes, 0, nv12Bytes.Length);
+                PixelColorConverter.Nv12ToBgra(nv12Bytes, w, h, (int)mapped.RowPitch, uvOff, decoded, stride);
+            }
+            finally
+            {
+                GetVtblTest<UnmapDel>(ctx, 15)(ctx, stagingNv12, 0);
+            }
+
+            int whiteIdx = (16 * stride) + (21 * 4);
+            Assert.True(Math.Abs(decoded[whiteIdx + 2] - decoded[whiteIdx]) <= 12,
+                $"Expected GPU ClearType shader neutral white stroke, got R={decoded[whiteIdx + 2]}, B={decoded[whiteIdx]}.");
+
+            int redIdx = (44 * stride) + (10 * 4);
+            Assert.True(decoded[redIdx + 2] - decoded[redIdx] > 160,
+                $"Expected GPU ClearType shader saturated red preserved, got R={decoded[redIdx + 2]}, B={decoded[redIdx]}.");
+
+            int orgIdx = (44 * stride) + (34 * 4);
+            Assert.True(decoded[orgIdx + 2] - decoded[orgIdx] > 160,
+                $"Expected GPU ClearType shader saturated orange preserved, got R={decoded[orgIdx + 2]}, B={decoded[orgIdx]}.");
+        }
+        finally
+        {
+            converter?.Dispose();
+            if (stagingNv12 != IntPtr.Zero) Marshal.Release(stagingNv12);
+            if (ctx != IntPtr.Zero) Marshal.Release(ctx);
+            if (dev != IntPtr.Zero) Marshal.Release(dev);
+        }
+    }
+
+    [Fact]
+    public void RemoteCursorOverlayTracker_DetectsHostControl_ViewOnly_MouseLeave_AndSuppressesLocalEcho()
+    {
+        var tracker = new RemoteCursorOverlayTracker();
+
+        // Before local hover, remote cursor MUST show immediately
+        Assert.True(tracker.OnRemoteCursorMoved(100, 100, visible: true, nowMs: 1000));
+        Assert.True(tracker.ShouldShowRemoteOverlay);
+
+        // Local mouse enters and drives -> remote overlay hides (0 ms local HCURSOR takes over)
+        Assert.False(tracker.OnLocalMouseMoved(200, 200, nowMs: 1050));
+        Assert.False(tracker.ShouldShowRemoteOverlay);
+
+        // Fast trail segment (200,200) -> (400,200) suppresses echo at midpoint (300,206)
+        Assert.False(tracker.OnLocalMouseMoved(400, 200, nowMs: 1080));
+        Assert.False(tracker.OnRemoteCursorMoved(300, 206, visible: true, nowMs: 1110));
+
+        // Active off-trail Host jump (> 28 px perpendicular) shows overlay immediately
+        Assert.True(tracker.OnRemoteCursorMoved(300, 250, visible: true, nowMs: 1120));
+
+        // Local click regains control
+        Assert.False(tracker.OnLocalMouseButtonOrWheel(400, 200, nowMs: 1200));
+
+        // Idle small divergence (<= 3 px) stays hidden
+        Assert.False(tracker.OnRemoteCursorMoved(402, 201, visible: true, nowMs: 1400));
+
+        // Idle Host takeover (> 120 ms, > 3 px) shows overlay
+        Assert.True(tracker.OnRemoteCursorMoved(410, 201, visible: true, nowMs: 1420));
+
+        // Local move hides overlay again; mouse leave brings it right back
+        Assert.False(tracker.OnLocalMouseMoved(410, 201, nowMs: 1450));
+        Assert.True(tracker.OnLocalMouseLeft());
+
+        // Returning inside hides it again; ViewOnly forces overlay back ON
+        Assert.False(tracker.OnLocalMouseMoved(410, 201, nowMs: 1480));
+        tracker.IsControlMode = false;
+        Assert.True(tracker.ShouldShowRemoteOverlay);
+        Assert.True(tracker.OnLocalMouseMoved(450, 250, nowMs: 1500));
+
+        // Hidden remote cursor never renders overlay
+        Assert.False(tracker.OnRemoteCursorMoved(450, 250, visible: false, nowMs: 1520));
+        Assert.False(tracker.ShouldShowRemoteOverlay);
+    }
+
+    [Fact]
+    public void D3d11CursorOverlay_BlendsCursorOntoRtv_ClipsToVideoRect_AndSupportsFallbackArrow()
+    {
+        var asm = typeof(RemoteD3d11VideoRenderer).Assembly;
+        var blendDescType = asm.GetType("AgyClip.Native.RemoteDesktop.D3D11ShaderRuntime")
+                            ?? asm.GetType("AgyClip.Native.RemoteDesktop.D3d11ShaderRuntime+D3D11_BLEND_DESC");
+        var actualBlendDescType = asm.GetType("AgyClip.Native.RemoteDesktop.D3d11ShaderRuntime+D3D11_BLEND_DESC");
+        Assert.NotNull(actualBlendDescType);
+        Assert.Equal(264, Marshal.SizeOf(actualBlendDescType!));
+
+        var overlayType = asm.GetType("AgyClip.Native.RemoteDesktop.D3d11CursorOverlay");
+        Assert.NotNull(overlayType);
+
+        const int targetW = 128, targetH = 128;
+        int stride = targetW * 4;
+        IntPtr dev = IntPtr.Zero, ctx = IntPtr.Zero, targetTex = IntPtr.Zero, targetRtv = IntPtr.Zero, stagingTex = IntPtr.Zero;
+        IDisposable? overlay = null;
+        try
+        {
+            int hrDev = D3D11CreateDeviceProbe(IntPtr.Zero, 1, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out dev, out _, out ctx);
+            if (hrDev < 0 || dev == IntPtr.Zero || ctx == IntPtr.Zero)
+                return;
+
+            overlay = (IDisposable?)overlayType!.GetMethod("TryCreate")!.Invoke(null, new object[] { dev, ctx });
+            Assert.NotNull(overlay);
+
+            // Create blue background RT (B=200, G=100, R=20, A=255)
+            var bgBytes = new byte[stride * targetH];
+            for (int i = 0; i < bgBytes.Length; i += 4)
+            {
+                bgBytes[i] = 200; bgBytes[i + 1] = 100; bgBytes[i + 2] = 20; bgBytes[i + 3] = 255;
+            }
+
+            var rtDesc = new D3D11_TEXTURE2D_DESC_TEST
+            {
+                Width = targetW, Height = targetH, MipLevels = 1, ArraySize = 1, Format = 87, // BGRA8
+                SampleDescCount = 1, Usage = 0, BindFlags = 0x20 // RENDER_TARGET
+            };
+            var initHandle = GCHandle.Alloc(bgBytes, GCHandleType.Pinned);
+            try
+            {
+                var initData = new D3D11_SUBRESOURCE_DATA_TEST { pSysMem = initHandle.AddrOfPinnedObject(), SysMemPitch = (uint)stride };
+                Assert.True(GetVtblTest<CreateTex2DDel>(dev, 5)(dev, ref rtDesc, ref initData, out targetTex) >= 0);
+            }
+            finally { initHandle.Free(); }
+
+            Assert.True(GetVtblTest<CreateRtvTestDel>(dev, 9)(dev, targetTex, IntPtr.Zero, out targetRtv) >= 0);
+
+            var stDesc = new D3D11_TEXTURE2D_DESC_TEST
+            {
+                Width = targetW, Height = targetH, MipLevels = 1, ArraySize = 1, Format = 87,
+                SampleDescCount = 1, Usage = 3, CPUAccessFlags = 0x20000
+            };
+            Assert.True(GetVtblTest<CreateTex2DNullDel>(dev, 5)(dev, ref stDesc, IntPtr.Zero, out stagingTex) >= 0);
+
+            var drawMethod = overlayType.GetMethod("DrawToRtv")!;
+            var uploadMethod = overlayType.GetMethod("UploadShape")!;
+
+            // 1) Fallback default arrow BEFORE any UploadShape call (rainbowTint: true)
+            var fullVideoRect = new Rectangle(0, 0, targetW, targetH);
+            bool drewFallback = (bool)drawMethod.Invoke(overlay, new object[] { targetRtv, fullVideoRect, targetW, targetH, 10, 10, 0, 0, true })!;
+            Assert.True(drewFallback);
+
+            var afterFallback = ReadTextureBgra(ctx, stagingTex, targetTex, targetW, targetH);
+            int blackTipOff = (10 * stride) + (10 * 4);
+            Assert.True(afterFallback[blackTipOff + 2] < 35 && afterFallback[blackTipOff + 1] < 35 && afterFallback[blackTipOff] < 35,
+                $"Expected default arrow black outline at (10,10), got B={afterFallback[blackTipOff]}, G={afterFallback[blackTipOff + 1]}, R={afterFallback[blackTipOff + 2]}.");
+
+            int tipBodyOff = (14 * stride) + (12 * 4);
+            int tipB = afterFallback[tipBodyOff], tipG = afterFallback[tipBodyOff + 1], tipR = afterFallback[tipBodyOff + 2];
+            int tipSat = Math.Max(tipR, Math.Max(tipG, tipB)) - Math.Min(tipR, Math.Min(tipG, tipB));
+            Assert.True(tipSat > 120,
+                $"Expected rainbow-tinted arrow saturation > 120 at (12,14), got B={tipB}, G={tipG}, R={tipR} (sat={tipSat}).");
+
+            int lowBodyOff = (20 * stride) + (16 * 4);
+            int lowB = afterFallback[lowBodyOff], lowG = afterFallback[lowBodyOff + 1], lowR = afterFallback[lowBodyOff + 2];
+            int lowSat = Math.Max(lowR, Math.Max(lowG, lowB)) - Math.Min(lowR, Math.Min(lowG, lowB));
+            Assert.True(lowSat > 120,
+                $"Expected rainbow-tinted arrow saturation > 120 at (16,20), got B={lowB}, G={lowG}, R={lowR} (sat={lowSat}).");
+
+            int rgbDelta = Math.Abs(tipR - lowR) + Math.Abs(tipG - lowG) + Math.Abs(tipB - lowB);
+            Assert.True(rgbDelta > 80,
+                $"Expected rainbow hue shift between (12,14) RGB=({tipR},{tipG},{tipB}) and (16,20) RGB=({lowR},{lowG},{lowB}).");
+
+            // 2) Uploaded 16x16 cursor: left half opaque red, right half fully transparent, clipped by videoDestRect=(20,20,60,60) (rainbowTint: false)
+            var curPixels = new byte[16 * 16 * 4];
+            for (int y = 0; y < 16; y++)
+            {
+                for (int x = 0; x < 8; x++)
+                {
+                    int o = (y * 16 + x) * 4;
+                    curPixels[o] = 0; curPixels[o + 1] = 0; curPixels[o + 2] = 255; curPixels[o + 3] = 255;
+                }
+            }
+            Assert.True((bool)uploadMethod.Invoke(overlay, new object[] { 0x123456789ABCDEF0UL, curPixels, 16, 16 })!);
+
+            // Re-init RT background via fresh copy
+            var freshTex = IntPtr.Zero;
+            var freshRtv = IntPtr.Zero;
+            var bgHandle2 = GCHandle.Alloc(bgBytes, GCHandleType.Pinned);
+            try
+            {
+                var initData2 = new D3D11_SUBRESOURCE_DATA_TEST { pSysMem = bgHandle2.AddrOfPinnedObject(), SysMemPitch = (uint)stride };
+                Assert.True(GetVtblTest<CreateTex2DDel>(dev, 5)(dev, ref rtDesc, ref initData2, out freshTex) >= 0);
+            }
+            finally { bgHandle2.Free(); }
+            try
+            {
+                Assert.True(GetVtblTest<CreateRtvTestDel>(dev, 9)(dev, freshTex, IntPtr.Zero, out freshRtv) >= 0);
+                var clippedRect = new Rectangle(20, 20, 60, 60);
+                // Place cursor so left edge starts at x=16 (4px clipped outside left boundary of clippedRect)
+                Assert.True((bool)drawMethod.Invoke(overlay, new object[] { freshRtv, clippedRect, 60, 60, 0, 10, 4, 0, false })!);
+                var afterClip = ReadTextureBgra(ctx, stagingTex, freshTex, targetW, targetH);
+
+                // Outside clipRect (x=18, y=35) must remain blue background
+                int outOff = (35 * stride) + (18 * 4);
+                Assert.True(afterClip[outOff] > 180 && afterClip[outOff + 2] < 40,
+                    $"Expected clipped pixel at (18,35) untouched, got B={afterClip[outOff]}, R={afterClip[outOff + 2]}.");
+
+                // Inside clipRect, opaque red half (x=21, y=35) must be red
+                int redOff = (35 * stride) + (21 * 4);
+                Assert.True(afterClip[redOff + 2] > 220 && afterClip[redOff] < 40,
+                    $"Expected red cursor pixel at (21,35), got B={afterClip[redOff]}, R={afterClip[redOff + 2]}.");
+
+                // Inside clipRect, transparent right half (x=28, y=35) must preserve blue background
+                int transOff = (35 * stride) + (28 * 4);
+                Assert.True(afterClip[transOff] > 180 && afterClip[transOff + 2] < 40,
+                    $"Expected transparent pixel at (28,35) preserved, got B={afterClip[transOff]}, R={afterClip[transOff + 2]}.");
+            }
+            finally
+            {
+                if (freshRtv != IntPtr.Zero) Marshal.Release(freshRtv);
+                if (freshTex != IntPtr.Zero) Marshal.Release(freshTex);
+            }
+        }
+        finally
+        {
+            overlay?.Dispose();
+            if (stagingTex != IntPtr.Zero) Marshal.Release(stagingTex);
+            if (targetRtv != IntPtr.Zero) Marshal.Release(targetRtv);
+            if (targetTex != IntPtr.Zero) Marshal.Release(targetTex);
+            if (ctx != IntPtr.Zero) Marshal.Release(ctx);
+            if (dev != IntPtr.Zero) Marshal.Release(dev);
+        }
+    }
+
+    private static byte[] ReadTextureBgra(IntPtr ctx, IntPtr stagingTex, IntPtr srcTex, int w, int h)
+    {
+        GetVtblTest<CopyResDel>(ctx, 47)(ctx, stagingTex, srcTex);
+        Assert.True(GetVtblTest<MapDel>(ctx, 14)(ctx, stagingTex, 0, 1, 0, out var mapped) >= 0);
+        try
+        {
+            var result = new byte[w * h * 4];
+            for (int y = 0; y < h; y++)
+                Marshal.Copy(IntPtr.Add(mapped.pData, y * (int)mapped.RowPitch), result, y * w * 4, w * 4);
+            return result;
+        }
+        finally
+        {
+            GetVtblTest<UnmapDel>(ctx, 15)(ctx, stagingTex, 0);
+        }
+    }
+
+    private static byte[] BuildClearTypeAndSolidColorTestFrame(int w, int h)
+    {
+        int stride = w * 4;
+        var bgra = new byte[stride * h];
+        // Neutral dark rock gray background (80, 80, 80)
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            bgra[i] = 80; bgra[i + 1] = 80; bgra[i + 2] = 80; bgra[i + 3] = 255;
+        }
+        // ClearType white vertical stroke: blue(55,110,195) | white(250,250,250) | orange(220,155,55)
+        for (int y = 8; y < 24; y++)
+        {
+            SetBgraPixel(bgra, stride, 20, y, 55, 110, 195);
+            SetBgraPixel(bgra, stride, 21, y, 250, 250, 250);
+            SetBgraPixel(bgra, stride, 22, y, 220, 155, 55);
+        }
+        // Solid red block (240, 40, 30)
+        for (int y = 36; y < 56; y++)
+            for (int x = 4; x < 24; x++)
+                SetBgraPixel(bgra, stride, x, y, 240, 40, 30);
+        // Solid orange block (255, 120, 15)
+        for (int y = 36; y < 56; y++)
+            for (int x = 28; x < 48; x++)
+                SetBgraPixel(bgra, stride, x, y, 255, 120, 15);
+        return bgra;
+    }
+
+    private static void SetBgraPixel(byte[] buf, int stride, int x, int y, byte r, byte g, byte b)
+    {
+        int o = y * stride + (x << 2);
+        buf[o] = b; buf[o + 1] = g; buf[o + 2] = r; buf[o + 3] = 255;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT_PROBE { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT_PROBE pt);
+
     [DllImport("d3d11.dll", EntryPoint = "D3D11CreateDevice", ExactSpelling = true)]
     private static extern int D3D11CreateDeviceProbe(
         IntPtr pAdapter, int driverType, IntPtr software, uint flags,
@@ -1611,6 +2459,10 @@ public sealed class RemoteDesktopTests : IDisposable
         public void InjectMouseMove(RemoteDisplayInfo display, ushort normX, ushort normY) => Interlocked.Increment(ref MouseMovesCount);
         public void InjectMouseButton(RemoteDisplayInfo display, ushort normX, ushort normY, RemoteMouseButtonKind button, bool isDown) { }
         public void InjectMouseWheel(RemoteDisplayInfo display, ushort normX, ushort normY, short deltaY, short deltaX) { }
+        public void InjectAbsolutePixelMove(int screenX, int screenY) => Interlocked.Increment(ref MouseMovesCount);
+        public void InjectCurrentMouseButton(RemoteMouseButtonKind button, bool isDown) { }
+        public void InjectCurrentMouseWheel(short deltaY, short deltaX) { }
+        public void WakeCursorVisibility() { }
         public void InjectKey(ushort virtualKey, ushort scanCode, RemoteKeyFlags flags)
         {
             string entry = $"{virtualKey:X2}:{((flags & RemoteKeyFlags.KeyUp) != 0 ? "U" : "D")}";
@@ -1656,6 +2508,75 @@ public sealed class RemoteDesktopTests : IDisposable
                 destinationBgra[i + 2] = 40;
                 destinationBgra[i + 3] = 255;
             }
+            dirtyRectsOut.Add(new Rectangle(0, 0, Width, Height));
+            return CaptureFrameStatus.Updated;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class FakeCursorHider : IRemotePrivacyCursorHider
+    {
+        public bool IsHidden { get; private set; }
+        public int HideCount { get; private set; }
+        public int RestoreCount { get; private set; }
+
+        public bool Hide()
+        {
+            HideCount++;
+            IsHidden = true;
+            return true;
+        }
+
+        public void EnsureHidden() { }
+
+        public void Restore()
+        {
+            RestoreCount++;
+            IsHidden = false;
+        }
+
+        public void Dispose() => Restore();
+    }
+
+    private sealed class HiddenCursorTestCapturer : IRemoteScreenCapturer
+    {
+        private bool _sentFirst;
+        private int _pendingHiddenCursor;
+
+        public int Width { get; }
+        public int Height { get; }
+        public int Stride => Width * 4;
+        public bool IsHardwareAccelerated => false;
+        public bool SupportsSeparateCursor => true;
+
+        public HiddenCursorTestCapturer(int width, int height)
+        {
+            Width = width;
+            Height = height;
+        }
+
+        public void EmitHiddenCursorOnce() => Interlocked.Exchange(ref _pendingHiddenCursor, 1);
+
+        public CaptureFrameStatus TryCaptureFrame(int timeoutMs, byte[] destinationBgra, List<Rectangle> dirtyRectsOut, out RemoteCapturedCursor? cursorUpdate)
+        {
+            dirtyRectsOut.Clear();
+            cursorUpdate = null;
+            if (Interlocked.Exchange(ref _pendingHiddenCursor, 0) == 1)
+            {
+                cursorUpdate = new RemoteCapturedCursor
+                {
+                    X = 120,
+                    Y = 80,
+                    Visible = false,
+                    ShapeChanged = false,
+                    ShapeHash = 0x1234
+                };
+            }
+            if (_sentFirst)
+                return CaptureFrameStatus.NoChange;
+
+            _sentFirst = true;
             dirtyRectsOut.Add(new Rectangle(0, 0, Width, Height));
             return CaptureFrameStatus.Updated;
         }

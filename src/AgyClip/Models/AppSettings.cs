@@ -19,6 +19,12 @@ public sealed class AppSettings
     public int RemoteDesktopBitrateMbps { get; set; } // 0 = Auto by resolution (Moonlight-style high LAN bitrate)
     public bool RemoteDesktopClipboardSync { get; set; } = true;
     public List<RemoteAuthorizedDevice> RemoteDesktopAuthorizedDevices { get; set; } = new();
+    public bool KvmEnabled { get; set; }
+    public string? KvmPairedDeviceId { get; set; }
+    public string? KvmPairedDeviceName { get; set; }
+    public KvmScreenEdge KvmPeerEdge { get; set; } = KvmScreenEdge.Right;
+    public bool KvmClipboardSync { get; set; } = true;
+    public List<RemoteAuthorizedDevice> KvmAuthorizedDevices { get; set; } = new();
     public bool IsHiddenToTray { get; set; }
     public DockEdge? CompactPetDockEdge { get; set; }
     public double? CompactPetDockLeft { get; set; }

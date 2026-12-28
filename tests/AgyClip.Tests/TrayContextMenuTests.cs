@@ -1,0 +1,188 @@
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Shapes;
+using AgyClip.Infrastructure;
+using AgyClip.Models;
+using AgyClip.Services;
+using AgyClip.Views.Controllers;
+using Xunit;
+using MenuItem = System.Windows.Controls.MenuItem;
+
+namespace AgyClip.Tests;
+
+public sealed class TrayContextMenuTests
+{
+    [Fact]
+    public void Build_IdleState_HasUnifiedGroupingShortcutsAndToggles()
+    {
+        RunOnSta(() =>
+        {
+            string prevLang = AppLocalization.CurrentLanguage;
+            try
+            {
+                AppLocalization.SetLanguage("zh-CN");
+
+                bool? toggledAutoPaste = null;
+                bool? toggledAutoCapture = null;
+                bool? toggledAirDrop = null;
+                bool? toggledKeepAwake = null;
+                WindowDisplayMode? selectedMode = null;
+
+                var state = new TrayMenuSnapshot
+                {
+                    TranslateHotkey = "Alt×2",
+                    AutoPaste = true,
+                    AutoCapture = false,
+                    AirDropEnabled = true,
+                    KeepAwake = false,
+                    DisplayMode = WindowDisplayMode.CompactHorizontal,
+                    OnlineAirDropPeers = 0
+                };
+                var callbacks = new TrayMenuCallbacks
+                {
+                    OnToggleAutoPaste = v => toggledAutoPaste = v,
+                    OnToggleAutoCapture = v => toggledAutoCapture = v,
+                    OnToggleAirDrop = v => toggledAirDrop = v,
+                    OnToggleKeepAwake = v => toggledKeepAwake = v,
+                    OnSwitchDisplayMode = m => selectedMode = m
+                };
+
+                var menu = TrayContextMenuBuilder.Build(state, callbacks);
+
+                Assert.Equal(PlacementMode.MousePoint, menu.Placement);
+                Assert.True(menu.MinWidth >= 220);
+                Assert.False(menu.StaysOpen);
+
+                var separators = menu.Items.OfType<Separator>().ToList();
+                Assert.Equal(4, separators.Count);
+
+                var items = menu.Items.OfType<MenuItem>().ToList();
+                Assert.Equal(14, items.Count);
+
+                // Group 1: Core quick actions with shortcut hints
+                Assert.Equal("Alt+V", items[0].InputGestureText);
+                Assert.Equal("Alt+S", items[1].InputGestureText);
+                Assert.Equal("Alt+A", items[2].InputGestureText);
+                Assert.Equal("Alt×2", items[3].InputGestureText);
+
+                // Group 2: Display mode submenu
+                var modeMenu = items[5];
+                Assert.Equal(AppLocalization.T("Str_TrayDisplayMode"), modeMenu.Header);
+                var modeItems = modeMenu.Items.OfType<MenuItem>().ToList();
+                Assert.Equal(3, modeItems.Count);
+                Assert.All(modeItems, m => Assert.True(m.IsCheckable));
+                Assert.False(modeItems[0].IsChecked);
+                Assert.True(modeItems[1].IsChecked);
+                Assert.False(modeItems[2].IsChecked);
+                modeItems[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, modeItems[2]));
+                Assert.Equal(WindowDisplayMode.CompactVertical, selectedMode);
+
+                // Group 3: State toggles
+                var autoPasteItem = items[7];
+                var autoCaptureItem = items[8];
+                var airDropToggleItem = items[9];
+                var keepAwakeItem = items[10];
+
+                Assert.True(autoPasteItem.IsCheckable && autoPasteItem.IsChecked);
+                Assert.True(autoCaptureItem.IsCheckable && !autoCaptureItem.IsChecked);
+                Assert.True(airDropToggleItem.IsCheckable && airDropToggleItem.IsChecked);
+                Assert.True(keepAwakeItem.IsCheckable && !keepAwakeItem.IsChecked);
+
+                autoPasteItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, autoPasteItem));
+                autoCaptureItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, autoCaptureItem));
+                airDropToggleItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, airDropToggleItem));
+                keepAwakeItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, keepAwakeItem));
+
+                Assert.Equal(false, toggledAutoPaste);
+                Assert.Equal(true, toggledAutoCapture);
+                Assert.Equal(false, toggledAirDrop);
+                Assert.Equal(true, toggledKeepAwake);
+            }
+            finally
+            {
+                AppLocalization.SetLanguage(prevLang);
+            }
+        });
+    }
+
+    [Fact]
+    public void Build_ActiveSessionsAndPeers_ShowsDisconnectIndicatorsBadgeAndLocalizes()
+    {
+        RunOnSta(() =>
+        {
+            string prevLang = AppLocalization.CurrentLanguage;
+            try
+            {
+                AppLocalization.SetLanguage("zh-CN");
+
+                bool remoteDisconnected = false;
+                bool kvmDisconnected = false;
+                var state = new TrayMenuSnapshot
+                {
+                    ActiveRemoteViewerName = "HOST-A",
+                    ActiveKvmPeerName = "DESKTOP-B",
+                    TranslateHotkey = "Alt+D",
+                    OnlineAirDropPeers = 2
+                };
+                var callbacks = new TrayMenuCallbacks
+                {
+                    OnDisconnectRemote = () => remoteDisconnected = true,
+                    OnDisconnectKvm = () => kvmDisconnected = true
+                };
+
+                var zhMenu = TrayContextMenuBuilder.Build(state, callbacks);
+                Assert.Equal(5, zhMenu.Items.OfType<Separator>().Count());
+
+                var zhItems = zhMenu.Items.OfType<MenuItem>().ToList();
+                Assert.Equal(16, zhItems.Count);
+
+                var remotePanel = Assert.IsType<StackPanel>(zhItems[0].Header);
+                Assert.Single(remotePanel.Children.OfType<Ellipse>());
+                Assert.Contains("HOST-A", Assert.Single(remotePanel.Children.OfType<TextBlock>()).Text);
+
+                var kvmPanel = Assert.IsType<StackPanel>(zhItems[1].Header);
+                Assert.Single(kvmPanel.Children.OfType<Ellipse>());
+                Assert.Contains("DESKTOP-B", Assert.Single(kvmPanel.Children.OfType<TextBlock>()).Text);
+
+                zhItems[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, zhItems[0]));
+                zhItems[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, zhItems[1]));
+                Assert.True(remoteDisconnected);
+                Assert.True(kvmDisconnected);
+
+                var zhAirDropItem = zhItems[6];
+                Assert.Contains("2", zhAirDropItem.InputGestureText);
+
+                // Rebuild after switching to en-US
+                AppLocalization.SetLanguage("en-US");
+                var enMenu = TrayContextMenuBuilder.Build(state, callbacks);
+                var enItems = enMenu.Items.OfType<MenuItem>().ToList();
+                var enRemoteText = Assert.Single(Assert.IsType<StackPanel>(enItems[0].Header).Children.OfType<TextBlock>()).Text;
+                Assert.Equal(AppLocalization.F("Str_TrayDisconnectRemoteFmt", "HOST-A"), enRemoteText);
+                Assert.Equal(AppLocalization.T("Str_TrayShowHide"), enItems[2].Header);
+                Assert.Equal("Show / Hide", enItems[2].Header);
+                Assert.Equal("Quit", enItems[15].Header);
+            }
+            finally
+            {
+                AppLocalization.SetLanguage(prevLang);
+            }
+        });
+    }
+
+    private static void RunOnSta(Action action)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { action(); }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+            throw failure;
+    }
+}

@@ -148,10 +148,12 @@
     </Window.Resources>
 
     <Grid x:Name="RootGrid"
+          Background="#01000000"
           MouseLeftButtonDown="RootGrid_MouseLeftButtonDown"
           MouseMove="RootGrid_MouseMove"
           MouseLeftButtonUp="RootGrid_MouseLeftButtonUp"
-          MouseRightButtonUp="RootGrid_MouseRightButtonUp">
+          MouseRightButtonUp="RootGrid_MouseRightButtonUp"
+          LostMouseCapture="RootGrid_LostMouseCapture">
 
         <!-- Frozen full-virtual-screen image (opaque Bgr32, zero alpha blending overhead) -->
         <Image x:Name="DesktopImage"

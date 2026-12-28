@@ -94,7 +94,7 @@ public partial class MainWindow : Window
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _viewModel.HideToast(); };
         _petGrowthCoordinator = new GripPetGrowthCoordinator(_gripPetCatalog, _gripPetGrowth, _settingsStore, _viewModel, Dispatcher, ShowSoftToast, ShowPersistentSoftToast, ClearSoftToast);
-        _airDropController = new AirDropWindowController(this, airDropService, _keepAwakeService, _clipboardCoordinator, _library, _viewModel, _gripPetCatalog, _gripPetGrowth, _settingsStore, StandardView.AirDropPanel, ShowSoftToast, OpenAirDropTab, open => _isDialogOpen = open);
+        _airDropController = new AirDropWindowController(this, airDropService, _keepAwakeService, _clipboardCoordinator, _library, _viewModel, _gripPetCatalog, _gripPetGrowth, _settingsStore, StandardView.AirDropPanel, ShowSoftToast, OpenAirDropTab, open => _isDialogOpen = open, OnRemoteSessionStarted);
         CollapsedHandleControl.GripPetContextMenuRequested += (_, target) => ShowGripPetMenu(target);
         WireChildViews();
 
@@ -252,7 +252,7 @@ public partial class MainWindow : Window
         if (newMode != WindowDisplayMode.Standard && _viewModel.ScopeMode is ViewScopeMode.ScreenshotHistory or ViewScopeMode.AirDrop)
             _viewModel.ScopeMode = ViewScopeMode.CurrentApp;
         _settingsStore.Update(s => s.DisplayMode = newMode);
-        if (IsVisible) { _layoutController.PositionForMode(newMode, _edgeDock.CurrentEdge); _edgeDock.SyncPolling(); AnimateShellEntrance(); if (!isAutoSwitch) _layoutController.TryAutoRememberStripPlacementIfUnremembered(_viewModel.ActiveAppKey, newMode, _edgeDock.IsCollapsed); }
+        if (IsVisible) { _layoutController.PositionForMode(newMode, _edgeDock.CurrentEdge); _edgeDock.SyncPolling(animateSnap: true, usePersistedPetAnchor: true); AnimateShellEntrance(); if (!isAutoSwitch) _layoutController.TryAutoRememberStripPlacementIfUnremembered(_viewModel.ActiveAppKey, newMode, _edgeDock.IsCollapsed); }
     }
 
     public void InitializeHiddenInTray() { new WindowInteropHelper(this).EnsureHandle(); _viewModel.RefreshApps(); if (_foregroundTracker.CurrentApp is not null) _viewModel.SetActiveApp(_foregroundTracker.CurrentApp, forceSwitch: true); else _viewModel.RefreshItems(); }
@@ -271,6 +271,7 @@ public partial class MainWindow : Window
     }
 
     public void OpenAirDropTab() { ShowAndExpand(); SetDisplayMode(WindowDisplayMode.Standard); _viewModel.ScopeMode = ViewScopeMode.AirDrop; }
+    public void OnRemoteSessionStarted(bool isHost) { if (isHost) { if (IsVisible) Hide(); return; } if (!IsVisible || _edgeDock.IsPetCapsuleCollapsed) return; if (!Settings.CompactStripAutoHideAsPet) _settingsStore.Update(s => s.CompactStripAutoHideAsPet = true); if (_viewModel.DisplayMode == WindowDisplayMode.Standard) SetDisplayMode(WindowDisplayMode.CompactHorizontal, isAutoSwitch: true); _edgeDock.CollapseToPetEdgeImmediately(); }
     public void CaptureCurrentClipboardIntoActiveView()
     {
         var saved = _clipboardCoordinator.CaptureCurrentClipboardManually(_viewModel.ActiveAppKey, _viewModel.ActiveProfileKey, PinScope.None);

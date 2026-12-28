@@ -87,6 +87,8 @@ public partial class AirDropPanelView : UserControl
     private List<string> _stagedFiles = new();
     private bool _sending;
     private bool _isLoadingName;
+    private bool _isUpdatingKvmUi;
+    private KvmStatusSnapshot _kvmStatus = new();
     private double _ripplePhase;
     private double _linkPhase;
     private PeerOrbVisual? _linkVisual;
@@ -103,7 +105,12 @@ public partial class AirDropPanelView : UserControl
     public event EventHandler<AirDropPeerNode>? SendCurrentClipboardRequested;
     public event EventHandler<(AirDropPeerNode Peer, RemoteAccessPermission Permission)>? RemoteControlRequested;
     public event EventHandler<AirDropPeerNode>? RemoteRevokeAuthRequested;
+    public event EventHandler<(AirDropPeerNode Peer, KvmScreenEdge Edge)>? KvmConnectRequested;
+    public event EventHandler? KvmDisconnectRequested;
+    public event EventHandler<KvmScreenEdge>? KvmEdgeChangedRequested;
+    public event EventHandler<(string DeviceId, string DeviceName)>? KvmRevokeAuthRequested;
     public Func<string?, bool>? IsRemoteAuthorizedProvider { get; set; }
+    public Func<string?, bool>? IsKvmAuthorizedProvider { get; set; }
 
     public AirDropPanelView()
     {
@@ -174,6 +181,7 @@ public partial class AirDropPanelView : UserControl
         {
             PhoneQrCard.Visibility = Visibility.Collapsed;
             OfflineWifiCard.Visibility = Visibility.Collapsed;
+            KvmConfigCard.Visibility = Visibility.Collapsed;
             HistoryPanel.Visibility = Visibility.Collapsed;
             _service?.WebDrop.Stop();
         }
@@ -265,6 +273,7 @@ public partial class AirDropPanelView : UserControl
         SyncOverlayCanvasVisibility();
         UpdateStagedBanner();
         UpdateHotspotButtons();
+        UpdateKvmPanelUi();
         ApplyCanvasLayout();
         UpdateStatusText();
     }
@@ -396,6 +405,36 @@ public partial class AirDropPanelView : UserControl
             menu.Items.Add(revokeRemote);
         }
 
+        bool isKvmPaired = _kvmStatus.State != KvmConnectionState.Disconnected &&
+                           string.Equals(_kvmStatus.PeerDeviceId, peer.DeviceId, StringComparison.OrdinalIgnoreCase);
+        var kvmItem = new MenuItem { Header = AppLocalization.T(isKvmPaired ? "Str_Kvm_MenuDisconnect" : "Str_Kvm_MenuConnect") };
+        kvmItem.Click += (_, _) =>
+        {
+            if (isKvmPaired)
+            {
+                KvmDisconnectRequested?.Invoke(this, EventArgs.Empty);
+            }
+            else
+            {
+                _selectedPeer = peer;
+                foreach (var v in _orbs.Values) ApplySelectionStyle(v);
+                PhoneQrCard.Visibility = Visibility.Collapsed;
+                OfflineWifiCard.Visibility = Visibility.Collapsed;
+                HistoryPanel.Visibility = Visibility.Collapsed;
+                KvmConfigCard.Visibility = Visibility.Visible;
+                UpdateKvmPanelUi();
+                SyncOverlayCanvasVisibility();
+            }
+        };
+        menu.Items.Add(kvmItem);
+
+        if (IsKvmAuthorizedProvider?.Invoke(peer.DeviceId) == true)
+        {
+            var revokeKvm = new MenuItem { Header = AppLocalization.T("Str_Kvm_MenuRevokeAuth") };
+            revokeKvm.Click += (_, _) => KvmRevokeAuthRequested?.Invoke(this, (peer.DeviceId, peer.DeviceName));
+            menu.Items.Add(revokeKvm);
+        }
+
         menu.Items.Add(new Separator());
 
         var trustItem = new MenuItem { Header = AppLocalization.T("Str_AirDrop_PeerTrust"), IsCheckable = true, IsChecked = _service.IsDeviceTrusted(peer.DeviceId) };
@@ -419,7 +458,11 @@ public partial class AirDropPanelView : UserControl
         string ip = vis.Peer.IsLoopbackSameMachine
             ? $"127.0.0.1:{vis.Peer.TcpPort}"
             : (!string.IsNullOrWhiteSpace(vis.Peer.BestIp) ? vis.Peer.BestIp : vis.Peer.IpLabel);
-        vis.MetaText.Text = ip;
+        bool isKvmPeer = _kvmStatus.State is KvmConnectionState.ConnectedIdle or KvmConnectionState.ControllingPeer or KvmConnectionState.ControlledByPeer &&
+                         string.Equals(_kvmStatus.PeerDeviceId, vis.Peer.DeviceId, StringComparison.OrdinalIgnoreCase);
+        vis.MetaText.Text = isKvmPeer
+            ? $"{FormatEdgeArrow(_kvmStatus.PeerEdge)} {AppLocalization.T("Str_Kvm_OrbTag")}"
+            : ip;
         string spd = AirDropPeerNode.FormatSpeed(vis.Peer.LinkSpeedMbps);
         vis.Container.ToolTip = string.IsNullOrEmpty(spd)
             ? $"{vis.Peer.DeviceName}\n{ip} · {link}"
@@ -845,9 +888,180 @@ public partial class AirDropPanelView : UserControl
     {
         bool overlayOpen = PhoneQrCard.Visibility == Visibility.Visible ||
                            OfflineWifiCard.Visibility == Visibility.Visible ||
+                           KvmConfigCard.Visibility == Visibility.Visible ||
                            HistoryPanel.Visibility == Visibility.Visible;
         OrbCanvas.Visibility = overlayOpen ? Visibility.Collapsed : Visibility.Visible;
         EmptyHintText.Visibility = !overlayOpen && _orbs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public void UpdateKvmStatus(KvmStatusSnapshot status)
+    {
+        _kvmStatus = status;
+        UpdateKvmPanelUi();
+        foreach (var vis in _orbs.Values)
+            UpdatePeerOrbContent(vis);
+    }
+
+    private static string FormatEdgeArrow(KvmScreenEdge edge) => edge switch
+    {
+        KvmScreenEdge.Left => "←",
+        KvmScreenEdge.Right => "→",
+        KvmScreenEdge.Top => "↑",
+        KvmScreenEdge.Bottom => "↓",
+        _ => "→"
+    };
+
+    private AirDropPeerNode? ResolveKvmTargetPeer()
+    {
+        if (_selectedPeer is not null) return _selectedPeer;
+        if (!string.IsNullOrWhiteSpace(_kvmStatus.PeerDeviceId))
+        {
+            var matched = _orbs.Values.FirstOrDefault(v =>
+                string.Equals(v.Peer.DeviceId, _kvmStatus.PeerDeviceId, StringComparison.OrdinalIgnoreCase))?.Peer;
+            if (matched is not null) return matched;
+        }
+        return _orbs.Count == 1 ? _orbs.Values.First().Peer : null;
+    }
+
+    private void UpdateKvmPanelUi()
+    {
+        _isUpdatingKvmUi = true;
+        try
+        {
+            bool isSecondaryActive = _kvmStatus.Role == KvmRole.Secondary &&
+                                     _kvmStatus.State != KvmConnectionState.Disconnected;
+            if (isSecondaryActive)
+            {
+                KvmMasterConfigPanel.Visibility = Visibility.Collapsed;
+                KvmSecondaryInfoPanel.Visibility = Visibility.Visible;
+                string masterName = string.IsNullOrWhiteSpace(_kvmStatus.PeerName) ? "PC" : _kvmStatus.PeerName!;
+                KvmPanelPeerText.Text = masterName;
+                KvmPanelStateText.Text = AppLocalization.T("Str_Kvm_StateControlled");
+                KvmPanelStatusDot.Fill = (Brush)FindResource("SuccessBrush");
+                KvmSecondaryDescText.Text = AppLocalization.F("Str_Kvm_SecondaryDescFmt", masterName);
+
+                KvmStatusStrip.Visibility = Visibility.Visible;
+                KvmStripDot.Fill = (Brush)FindResource("SuccessBrush");
+                KvmStripText.Text = AppLocalization.F("Str_Kvm_SecondaryStripFmt", masterName);
+                return;
+            }
+
+            KvmMasterConfigPanel.Visibility = Visibility.Visible;
+            KvmSecondaryInfoPanel.Visibility = Visibility.Collapsed;
+
+            bool isMasterActive = _kvmStatus.Role == KvmRole.Master &&
+                                  _kvmStatus.State != KvmConnectionState.Disconnected;
+            bool isConnected = isMasterActive &&
+                               _kvmStatus.State is KvmConnectionState.ConnectedIdle or KvmConnectionState.ControllingPeer;
+
+            if (!isMasterActive)
+            {
+                KvmEdgeSelfRadio.IsChecked = true;
+                KvmEdgeLeftRadio.IsChecked = false;
+                KvmEdgeRightRadio.IsChecked = false;
+                KvmEdgeTopRadio.IsChecked = false;
+                KvmEdgeBottomRadio.IsChecked = false;
+
+                var candidate = ResolveKvmTargetPeer();
+                KvmPanelPeerText.Text = candidate?.DeviceName ?? AppLocalization.T("Str_Kvm_NoPeer");
+                KvmPanelStateText.Text = AppLocalization.T("Str_Kvm_StateOff");
+                KvmPanelStatusDot.Fill = (Brush)FindResource("TextMutedBrush");
+                KvmHintText.Text = AppLocalization.T("Str_Kvm_HintOff");
+                KvmStatusStrip.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            KvmEdgeSelfRadio.IsChecked = false;
+            KvmEdgeLeftRadio.IsChecked = _kvmStatus.PeerEdge == KvmScreenEdge.Left;
+            KvmEdgeRightRadio.IsChecked = _kvmStatus.PeerEdge == KvmScreenEdge.Right;
+            KvmEdgeTopRadio.IsChecked = _kvmStatus.PeerEdge == KvmScreenEdge.Top;
+            KvmEdgeBottomRadio.IsChecked = _kvmStatus.PeerEdge == KvmScreenEdge.Bottom;
+
+            string peerName = _kvmStatus.PeerName ?? ResolveKvmTargetPeer()?.DeviceName ?? "PC";
+            KvmPanelPeerText.Text = peerName;
+
+            string stateKey = _kvmStatus.State switch
+            {
+                KvmConnectionState.Connecting => "Str_Kvm_StateConnecting",
+                KvmConnectionState.ControllingPeer => "Str_Kvm_StateControlling",
+                KvmConnectionState.ConnectedIdle when _kvmStatus.IsSuspendedByRemoteDesktop => "Str_Kvm_StateSuspended",
+                _ => "Str_Kvm_StateActive"
+            };
+            KvmPanelStateText.Text = AppLocalization.T(stateKey);
+            var dotBrush = (Brush)FindResource(isConnected && !_kvmStatus.IsSuspendedByRemoteDesktop
+                ? "SuccessBrush"
+                : "BrandOrangeBrush");
+            KvmPanelStatusDot.Fill = dotBrush;
+            KvmHintText.Text = AppLocalization.T("Str_Kvm_Hint");
+
+            KvmStatusStrip.Visibility = Visibility.Visible;
+            KvmStripDot.Fill = dotBrush;
+            KvmStripText.Text = $"{peerName} · {FormatEdgeArrow(_kvmStatus.PeerEdge)} {AppLocalization.T(stateKey)}";
+        }
+        finally { _isUpdatingKvmUi = false; }
+    }
+
+    private void ToggleKvmPanel_Click(object sender, RoutedEventArgs e)
+    {
+        PhoneQrCard.Visibility = Visibility.Collapsed;
+        OfflineWifiCard.Visibility = Visibility.Collapsed;
+        HistoryPanel.Visibility = Visibility.Collapsed;
+        bool open = KvmConfigCard.Visibility != Visibility.Visible;
+        KvmConfigCard.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (open) UpdateKvmPanelUi();
+        SyncOverlayCanvasVisibility();
+    }
+
+    private void CloseKvmPanel_Click(object sender, RoutedEventArgs e)
+    {
+        KvmConfigCard.Visibility = Visibility.Collapsed;
+        SyncOverlayCanvasVisibility();
+    }
+
+    private void KvmDirectionTile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingKvmUi) return;
+
+        if (ReferenceEquals(sender, KvmEdgeSelfRadio))
+        {
+            if (_kvmStatus.State != KvmConnectionState.Disconnected || _kvmStatus.IsEnabled)
+                KvmDisconnectRequested?.Invoke(this, EventArgs.Empty);
+            else
+                UpdateKvmPanelUi();
+            return;
+        }
+
+        KvmScreenEdge edge = sender == KvmEdgeLeftRadio ? KvmScreenEdge.Left
+            : sender == KvmEdgeTopRadio ? KvmScreenEdge.Top
+            : sender == KvmEdgeBottomRadio ? KvmScreenEdge.Bottom
+            : KvmScreenEdge.Right;
+
+        if (_kvmStatus.Role == KvmRole.Master &&
+            _kvmStatus.State is KvmConnectionState.ConnectedIdle or KvmConnectionState.ControllingPeer)
+        {
+            KvmEdgeChangedRequested?.Invoke(this, edge);
+            return;
+        }
+
+        var target = ResolveKvmTargetPeer();
+        if (target is null)
+        {
+            _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst"));
+            UpdateKvmPanelUi();
+            return;
+        }
+
+        _selectedPeer = target;
+        foreach (var v in _orbs.Values) ApplySelectionStyle(v);
+        KvmConnectRequested?.Invoke(this, (target, edge));
+    }
+
+    private void KvmDisconnect_Click(object sender, RoutedEventArgs e) => KvmDisconnectRequested?.Invoke(this, EventArgs.Empty);
+
+    private void KvmRevokeActive_Click(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_kvmStatus.PeerDeviceId))
+            KvmRevokeAuthRequested?.Invoke(this, (_kvmStatus.PeerDeviceId!, _kvmStatus.PeerName ?? _kvmStatus.PeerDeviceId!));
     }
 
     private static void SetStatusText(TextBlock tb, string? message)
@@ -949,6 +1163,7 @@ public partial class AirDropPanelView : UserControl
         if (open)
         {
             OfflineWifiCard.Visibility = Visibility.Collapsed;
+            KvmConfigCard.Visibility = Visibility.Collapsed;
             HistoryPanel.Visibility = Visibility.Collapsed;
             PhoneQrCard.Visibility = Visibility.Visible;
             EnsurePhoneQrStartedAndRendered();
@@ -1313,6 +1528,7 @@ public partial class AirDropPanelView : UserControl
     private void OpenWifiDirect_Click(object sender, RoutedEventArgs e)
     {
         PhoneQrCard.Visibility = Visibility.Collapsed;
+        KvmConfigCard.Visibility = Visibility.Collapsed;
         HistoryPanel.Visibility = Visibility.Collapsed;
         bool open = OfflineWifiCard.Visibility != Visibility.Visible;
         OfflineWifiCard.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
@@ -1426,7 +1642,7 @@ public partial class AirDropPanelView : UserControl
     }
     private void RejectIncoming_Click(object sender, RoutedEventArgs e) { if (_currentIncoming is null) return; _currentIncoming.Complete(AirDropOfferDecision.Reject(AppLocalization.T("Str_AirDrop_StatusRejected"))); IncomingCard.Visibility = Visibility.Collapsed; _currentIncoming = null; ShowNextIncomingIfIdle(); }
 
-    private void ToggleHistory_Click(object sender, RoutedEventArgs e) { PhoneQrCard.Visibility = Visibility.Collapsed; OfflineWifiCard.Visibility = Visibility.Collapsed; bool show = HistoryPanel.Visibility != Visibility.Visible; HistoryPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed; SyncOverlayCanvasVisibility(); if (show) RefreshHistoryList(); }
+    private void ToggleHistory_Click(object sender, RoutedEventArgs e) { PhoneQrCard.Visibility = Visibility.Collapsed; OfflineWifiCard.Visibility = Visibility.Collapsed; KvmConfigCard.Visibility = Visibility.Collapsed; bool show = HistoryPanel.Visibility != Visibility.Visible; HistoryPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed; SyncOverlayCanvasVisibility(); if (show) RefreshHistoryList(); }
     private void CloseHistory_Click(object sender, RoutedEventArgs e) { HistoryPanel.Visibility = Visibility.Collapsed; SyncOverlayCanvasVisibility(); }
     private void PickSaveDir_Click(object sender, RoutedEventArgs e)
     {

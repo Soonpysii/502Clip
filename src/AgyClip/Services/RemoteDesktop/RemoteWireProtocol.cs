@@ -180,6 +180,10 @@ public static class RemoteWireProtocol
         return AirDropFraming.ReadInt64(b, 0);
     }
 
+    public static byte[] EncodePrivacyScreenControl(bool enable) => new[] { enable ? (byte)1 : (byte)0 };
+
+    public static bool DecodePrivacyScreenControl(byte[] b, int len) => len >= 1 && b[0] != 0;
+
     public static byte[] EncodeClipboardFileChunk(string batchId, int fileIndex, long offset, byte[] data, int count)
     {
         byte[] idBytes = System.Text.Encoding.UTF8.GetBytes(batchId ?? string.Empty);

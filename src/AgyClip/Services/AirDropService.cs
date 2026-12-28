@@ -39,10 +39,12 @@ public sealed class AirDropService : IDisposable
 
     private Func<Socket, Stream, int, string, CancellationToken, Task>? _remoteControlHandler;
     private Func<Socket, Stream, int, string, CancellationToken, Task>? _remoteMediaHandler;
+    private Func<Socket, Stream, int, string, CancellationToken, Task>? _kvmConnectHandler;
 
     public TimeSpan IdleDeactivateTimeout { get; set; } = TimeSpan.FromMinutes(5);
     public Func<AirDropLocalIdentity>? LocalIdentityProvider { get; set; }
     public Func<bool>? ExternalActivityHoldProvider { get; set; }
+    public Func<bool>? KvmActivityHoldProvider { get; set; }
 
     public bool IsActive => _server?.IsRunning == true;
     public bool IsRunning => IsActive;
@@ -55,6 +57,7 @@ public sealed class AirDropService : IDisposable
     public AirDropWifiDirectService WifiDirect => _wifiDirect;
     public AirDropWebDropService WebDrop => _webDrop;
     public RemoteDesktop.RemoteDesktopService? RemoteDesktop { get; internal set; }
+    public Kvm.CrossScreenKvmService? Kvm { get; internal set; }
     public string DeviceId => _settingsStore.Current.AirDropDeviceId ?? _instanceId;
 
     public event EventHandler<bool>? EnabledChanged;
@@ -159,6 +162,16 @@ public sealed class AirDropService : IDisposable
         }
     }
 
+    public void AttachKvmServerHandler(Func<Socket, Stream, int, string, CancellationToken, Task>? kvmHandler)
+    {
+        lock (_lifecycleLock)
+        {
+            _kvmConnectHandler = kvmHandler;
+            if (_server is not null)
+                _server.KvmConnectRequestHandler = kvmHandler;
+        }
+    }
+
     public void NotifyExternalActivityChanged()
     {
         if (IsExternallyHeld)
@@ -175,7 +188,8 @@ public sealed class AirDropService : IDisposable
 
     private bool IsExternallyHeld =>
         _settingsStore.Current.RemoteDesktopAllowBackgroundStandby ||
-        (ExternalActivityHoldProvider?.Invoke() == true);
+        (ExternalActivityHoldProvider?.Invoke() == true) ||
+        (KvmActivityHoldProvider?.Invoke() == true);
 
     public AirDropLocalIdentity GetCurrentLocalIdentity() => GetLocalIdentitySafe();
 
@@ -418,7 +432,8 @@ public sealed class AirDropService : IDisposable
                 },
                 LocalEndpointsProvider = () => GetLocalEndpoints(),
                 RemoteControlRequestHandler = _remoteControlHandler,
-                RemoteMediaOpenHandler = _remoteMediaHandler
+                RemoteMediaOpenHandler = _remoteMediaHandler,
+                KvmConnectRequestHandler = _kvmConnectHandler
             };
             server.OfferReceived += OnServerOfferReceived;
             server.ProgressChanged += OnServerProgressChanged;

@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,6 +11,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AgyClip.Infrastructure;
 using AgyClip.Models;
+using AgyClip.Native;
 using AgyClip.Native.RemoteDesktop;
 using AgyClip.Services;
 using AgyClip.Services.RemoteDesktop;
@@ -73,8 +76,13 @@ public partial class RemoteDesktopViewerWindow : Window
     private readonly IAppSettingsStore _settingsStore;
     private readonly RemoteKeyboardHook _keyboardHook;
     private readonly DispatcherTimer _toastTimer;
+    private readonly DispatcherTimer _privacyTimeoutTimer;
+    private readonly DispatcherTimer _recordTimer;
     private readonly DispatcherTimer _fullscreenPollTimer;
     private readonly object _renderQueueLock = new();
+    private readonly object _cursorMoveLock = new();
+    private RemoteCursorMoveMessage _pendingCursorMove;
+    private int _cursorMoveScheduled;
     private readonly Dictionary<ulong, (BitmapSource Image, short HotX, short HotY)> _cursorCache = new();
 
     private readonly RemoteVideoHwndHost _videoHost;
@@ -84,6 +92,12 @@ public partial class RemoteDesktopViewerWindow : Window
     private readonly Image _remoteCursorImage;
 
     private RemoteDesktopFullscreenBarWindow? _fullscreenBar;
+    private RemoteDesktopSessionRecorder? _sessionRecorder;
+    private System.Windows.Controls.ContextMenu? _recordAudioMenu;
+    private Window? _floatingToast;
+    private TextBlock? _floatingToastText;
+    private System.Windows.Controls.Button? _floatingToastActionBtn;
+    private Action? _floatingToastAction;
     private HwndSource? _hwndSource;
     private WriteableBitmap? _frameBitmap;
     private int _pendingWidth;
@@ -96,6 +110,10 @@ public partial class RemoteDesktopViewerWindow : Window
     private bool _isFullscreen;
     private bool _isLoadingControls;
     private bool _hasRemoteHardwareCursor;
+    private bool _isPrivacyScreenActive;
+    private bool _isPrivacyScreenPending;
+    private bool _isRecordingFinalizing;
+    private bool _recordDotVisible = true;
     private int _sessionTornDown;
     private ulong _activeCursorHash;
     private long _fullscreenBarRevealUntilMs;
@@ -112,6 +130,7 @@ public partial class RemoteDesktopViewerWindow : Window
 
     public event EventHandler? ViewerActivatedForClipboardSync;
     public event EventHandler? BeforePasteShortcut;
+    public event EventHandler<string>? RecordingSaved;
 
     public RemoteDesktopViewerWindow(
         RemoteDesktopClientSession session,
@@ -138,17 +157,20 @@ public partial class RemoteDesktopViewerWindow : Window
         {
             PermissionBadgeText.Text = AppLocalization.T("Str_Remote_PermViewOnly");
             PermissionBadge.Visibility = Visibility.Visible;
+            PrivacyScreenBtn.Visibility = Visibility.Collapsed;
         }
         else
         {
             PermissionBadge.Visibility = Visibility.Collapsed;
+            PrivacyScreenBtn.Visibility = Visibility.Visible;
         }
 
         // Primary zero-copy DirectX HwndHost surface
         _videoHost = new RemoteVideoHwndHost
         {
             HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
-            VerticalAlignment = System.Windows.VerticalAlignment.Stretch
+            VerticalAlignment = System.Windows.VerticalAlignment.Stretch,
+            IsControlMode = session.GrantedPermission == RemoteAccessPermission.Control
         };
         _videoHost.RendererReady += OnGpuRendererReady;
         _videoHost.MouseMoved += (nx, ny) =>
@@ -206,7 +228,20 @@ public partial class RemoteDesktopViewerWindow : Window
             onBeforePasteShortcut: () => BeforePasteShortcut?.Invoke(this, EventArgs.Empty));
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2600) };
-        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); ViewerToastBanner.Visibility = Visibility.Collapsed; };
+        _toastTimer.Tick += (_, _) => HideFloatingToast();
+
+        _privacyTimeoutTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+        _privacyTimeoutTimer.Tick += (_, _) =>
+        {
+            _privacyTimeoutTimer.Stop();
+            if (!_isPrivacyScreenPending) return;
+            _isPrivacyScreenPending = false;
+            ApplyPrivacyScreenVisuals();
+            ShowViewerToast(AppLocalization.T("Str_Remote_ToastPrivacyTimeout"), durationMs: 4000);
+        };
+
+        _recordTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _recordTimer.Tick += OnRecordTimerTick;
 
         _fullscreenPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
         _fullscreenPollTimer.Tick += OnFullscreenPollTick;
@@ -219,12 +254,22 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.TopologyChanged += OnSessionTopologyChanged;
         _session.CursorShapeUpdated += OnSessionCursorShapeUpdated;
         _session.CursorMoved += OnSessionCursorMoved;
+        _session.PrivacyScreenStateChanged += OnSessionPrivacyScreenStateChanged;
         _session.TelemetryUpdated += OnSessionTelemetryUpdated;
         _session.GpuRendererFallbackRequested += OnGpuRendererFallbackRequested;
         _session.Disconnected += OnSessionDisconnected;
 
         SourceInitialized += OnSourceInitialized;
         Loaded += OnWindowLoaded;
+        LocationChanged += (_, _) => RepositionFloatingToast();
+        SizeChanged += (_, _) => RepositionFloatingToast();
+        StateChanged += (_, _) =>
+        {
+            if (WindowState == WindowState.Minimized)
+                HideFloatingToast();
+            else
+                RepositionFloatingToast();
+        };
         Activated += (_, _) => ViewerActivatedForClipboardSync?.Invoke(this, EventArgs.Empty);
         Deactivated += OnWindowDeactivated;
         PreviewDragOver += OnPreviewDragOver;
@@ -239,6 +284,7 @@ public partial class RemoteDesktopViewerWindow : Window
         FitViewbox.Visibility = Visibility.Collapsed;
         _videoHost.Visibility = Visibility.Visible;
         _session.AttachGpuRenderer(_videoHost.Renderer);
+        _videoHost.PushActiveCursorShapeToRenderer();
     }
 
     private void OnGpuRendererFallbackRequested(object? sender, EventArgs e) =>
@@ -592,27 +638,39 @@ public partial class RemoteDesktopViewerWindow : Window
 
     private void OnSessionCursorMoved(object? sender, RemoteCursorMoveMessage move)
     {
-        Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        lock (_cursorMoveLock)
+            _pendingCursorMove = move;
+
+        if (Interlocked.Exchange(ref _cursorMoveScheduled, 1) == 0)
         {
-            if (_usingGpuHost)
+            Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
             {
-                _videoHost.UpdateCursorVisibility(move.Visible, move.ShapeHash);
-                return;
-            }
+                Interlocked.Exchange(ref _cursorMoveScheduled, 0);
+                RemoteCursorMoveMessage latest;
+                lock (_cursorMoveLock)
+                    latest = _pendingCursorMove;
 
-            if (move.ShapeHash != 0 && move.ShapeHash != _activeCursorHash)
-                ApplyCursorVisual(move.ShapeHash);
+                if (_usingGpuHost)
+                {
+                    _videoHost.UpdateRemoteCursorPosition(latest);
+                    return;
+                }
 
-            if (!move.Visible || !_cursorCache.TryGetValue(_activeCursorHash, out var cur))
-            {
-                _remoteCursorImage.Visibility = Visibility.Collapsed;
-                return;
-            }
+                if (latest.ShapeHash != 0 && latest.ShapeHash != _activeCursorHash)
+                    ApplyCursorVisual(latest.ShapeHash);
 
-            Canvas.SetLeft(_remoteCursorImage, move.X - cur.HotX);
-            Canvas.SetTop(_remoteCursorImage, move.Y - cur.HotY);
-            _remoteCursorImage.Visibility = Visibility.Visible;
-        });
+                bool visible = latest.Visible || _isPrivacyScreenActive;
+                if (!visible || !_cursorCache.TryGetValue(_activeCursorHash, out var cur))
+                {
+                    _remoteCursorImage.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                Canvas.SetLeft(_remoteCursorImage, latest.X - cur.HotX);
+                Canvas.SetTop(_remoteCursorImage, latest.Y - cur.HotY);
+                _remoteCursorImage.Visibility = Visibility.Visible;
+            });
+        }
     }
 
     private void ApplyCursorVisual(ulong hash)
@@ -688,9 +746,304 @@ public partial class RemoteDesktopViewerWindow : Window
     }
 
     private void PinToolbarToggle_Click(object sender, RoutedEventArgs e) { }
+    private void PrivacyScreenBtn_Click(object sender, RoutedEventArgs e) => TogglePrivacyScreen();
+    private void RecordPauseBtn_Click(object sender, RoutedEventArgs e) => ToggleRecordingPause();
+    private void RecordBtn_Click(object sender, RoutedEventArgs e) => ToggleRecording();
     private void FullscreenBtn_Click(object sender, RoutedEventArgs e) => SetFullscreen(!_isFullscreen);
     private void FullscreenTopTrigger_MouseEnter(object sender, MouseEventArgs e) { }
     private void CanvasViewport_MouseMove(object sender, MouseEventArgs e) { }
+
+    private void TogglePrivacyScreen()
+    {
+        if (_session.GrantedPermission != RemoteAccessPermission.Control)
+        {
+            ShowViewerToast(AppLocalization.T("Str_Remote_ToastPrivacyDenied"));
+            return;
+        }
+        if (_isPrivacyScreenPending) return;
+
+        bool targetEnable = !_isPrivacyScreenActive;
+        _isPrivacyScreenPending = true;
+        ApplyPrivacyScreenVisuals();
+        _privacyTimeoutTimer.Stop();
+        _privacyTimeoutTimer.Start();
+        _session.SetPrivacyScreen(targetEnable);
+        if (_usingGpuHost) _videoHost.FocusHost();
+    }
+
+    private void OnSessionPrivacyScreenStateChanged(object? sender, RemotePrivacyScreenStatePayload state) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            _privacyTimeoutTimer.Stop();
+            _isPrivacyScreenPending = false;
+            _isPrivacyScreenActive = state.IsActive;
+            _videoHost.ForceVisibleCursor = _isPrivacyScreenActive;
+            _videoHost.SyncCursorOverlayToRenderer();
+            ApplyPrivacyScreenVisuals();
+
+            string msg;
+            int durationMs = 2800;
+            if (state.ReasonCode == "UnsupportedOs" && state.HostOsBuild > 0 && state.HostOsBuild < 19041)
+            {
+                msg = AppLocalization.F("Str_Remote_ToastPrivacyUnsupportedBuildFmt", state.HostOsBuild);
+                durationMs = 4500;
+            }
+            else
+            {
+                string msgKey = state.ReasonCode switch
+                {
+                    "Enabled" => "Str_Remote_ToastPrivacyEnabled",
+                    "Disabled" => "Str_Remote_ToastPrivacyDisabled",
+                    "LocalEscape" => "Str_Remote_ToastPrivacyLocalEscape",
+                    "UnsupportedOs" => "Str_Remote_ToastPrivacyUnsupported",
+                    "PermissionDenied" => "Str_Remote_ToastPrivacyDenied",
+                    "Failed" => "Str_Remote_ToastPrivacyFailed",
+                    _ => state.IsActive ? "Str_Remote_ToastPrivacyEnabled" : "Str_Remote_ToastPrivacyDisabled"
+                };
+                msg = AppLocalization.T(msgKey);
+                if (state.ReasonCode is "UnsupportedOs" or "PermissionDenied" or "Failed" or "LocalEscape")
+                    durationMs = 4000;
+            }
+            ShowViewerToast(msg, durationMs: durationMs);
+        });
+
+    private void ApplyPrivacyScreenVisuals()
+    {
+        PrivacyScreenBtn.IsEnabled = !_isPrivacyScreenPending;
+        PrivacyDot.Visibility = _isPrivacyScreenActive ? Visibility.Visible : Visibility.Collapsed;
+        PrivacyBtnText.Text = AppLocalization.T(_isPrivacyScreenActive ? "Str_Remote_BtnPrivacyScreenOn" : "Str_Remote_BtnPrivacyScreen");
+
+        if (_isPrivacyScreenActive)
+        {
+            PrivacyScreenBtn.SetResourceReference(BackgroundProperty, "BrandOrangeSoftBrush");
+            PrivacyScreenBtn.SetResourceReference(BorderBrushProperty, "BrandOrangeBrush");
+            PrivacyScreenBtn.SetResourceReference(ForegroundProperty, "BrandOrangeBrush");
+            PrivacyBtnText.FontWeight = FontWeights.SemiBold;
+        }
+        else
+        {
+            PrivacyScreenBtn.ClearValue(BackgroundProperty);
+            PrivacyScreenBtn.ClearValue(BorderBrushProperty);
+            PrivacyScreenBtn.ClearValue(ForegroundProperty);
+            PrivacyBtnText.FontWeight = FontWeights.Normal;
+        }
+
+        _fullscreenBar?.UpdatePrivacyScreenState(_isPrivacyScreenActive, _isPrivacyScreenPending);
+    }
+
+    internal static System.Windows.Controls.ContextMenu BuildRecordAudioMenu(Action<ScreenRecordAudioMode> onSelectMode)
+    {
+        var menu = new System.Windows.Controls.ContextMenu();
+        var options = new[]
+        {
+            ("Str_Remote_RecMenuMute", ScreenRecordAudioMode.None),
+            ("Str_Remote_RecMenuSystem", ScreenRecordAudioMode.SystemAudio),
+            ("Str_Remote_RecMenuMic", ScreenRecordAudioMode.Microphone),
+            ("Str_Remote_RecMenuBoth", ScreenRecordAudioMode.SystemAndMic)
+        };
+        foreach (var (key, mode) in options)
+        {
+            var capturedMode = mode;
+            var item = new System.Windows.Controls.MenuItem { Header = AppLocalization.T(key) };
+            item.Click += (_, _) => onSelectMode(capturedMode);
+            menu.Items.Add(item);
+        }
+        return menu;
+    }
+
+    private void ToggleRecording()
+    {
+        if (_isRecordingFinalizing) return;
+
+        if (_sessionRecorder is not null)
+        {
+            StopRecordingAsync();
+            return;
+        }
+
+        _recordAudioMenu = BuildRecordAudioMenu(StartRecordingWithAudio);
+        _recordAudioMenu.PlacementTarget = RecordBtn;
+        _recordAudioMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        _recordAudioMenu.IsOpen = true;
+    }
+
+    private void StartRecordingWithAudio(ScreenRecordAudioMode audioMode)
+    {
+        if (_sessionRecorder is not null || _isRecordingFinalizing) return;
+
+        _session.RequestKeyFrame();
+
+        if (!_session.TryGetLatestFrameSize(out int srcW, out int srcH))
+        {
+            var topoDisp = _session.Topology.Displays.FirstOrDefault(d => d.Index == GetSelectedDisplayIndex())
+                           ?? _session.Topology.Displays.FirstOrDefault();
+            srcW = topoDisp?.Width ?? 1920;
+            srcH = topoDisp?.Height ?? 1080;
+        }
+
+        string outPath = RemoteDesktopSessionRecorder.BuildOutputFilePath(_session.HostName);
+        var recorder = new RemoteDesktopSessionRecorder(
+            frameGrabber: GrabRemoteFrameForRecording,
+            cursorProvider: () =>
+            {
+                bool has = _session.TryGetLatestCursorSnapshot(out var cur);
+                return (has, cur);
+            },
+            onStoppedCleanup: () => GpuRenderer?.ReleaseRecordingStaging(),
+            outputPath: outPath,
+            initialSrcWidth: srcW,
+            initialSrcHeight: srcH,
+            audioMode: audioMode,
+            fps: 30);
+
+        _sessionRecorder = recorder;
+        _recordDotVisible = true;
+        recorder.Start();
+        _recordTimer.Start();
+        ApplyRecordingVisuals(TimeSpan.Zero);
+        ShowViewerToast(AppLocalization.T("Str_Remote_ToastRecStarted"), durationMs: 1800);
+        if (_usingGpuHost) _videoHost.FocusHost();
+    }
+
+    private void ToggleRecordingPause()
+    {
+        var recorder = _sessionRecorder;
+        if (recorder is null || _isRecordingFinalizing) return;
+        recorder.TogglePause();
+        ApplyRecordingVisuals(recorder.Elapsed);
+        if (_usingGpuHost) _videoHost.FocusHost();
+    }
+
+    private (bool Ok, Rectangle DestRect, int SrcW, int SrcH) GrabRemoteFrameForRecording(byte[] dstBottomUp, int targetW, int targetH)
+    {
+        var gpu = GpuRenderer;
+        if (gpu is { IsReady: true } &&
+            gpu.TryReadLatestFrameBottomUpBgra(dstBottomUp, targetW, targetH, out var gpuRect, out int gpuSrcW, out int gpuSrcH))
+        {
+            return (true, gpuRect, gpuSrcW, gpuSrcH);
+        }
+
+        if (_session.TryCopyLatestFrameBottomUpBgra(dstBottomUp, targetW, targetH, out var cpuRect, out int cpuSrcW, out int cpuSrcH))
+            return (true, cpuRect, cpuSrcW, cpuSrcH);
+
+        return (false, Rectangle.Empty, 0, 0);
+    }
+
+    private void OnRecordTimerTick(object? sender, EventArgs e)
+    {
+        var recorder = _sessionRecorder;
+        if (recorder is null)
+        {
+            _recordTimer.Stop();
+            return;
+        }
+        _recordDotVisible = !_recordDotVisible;
+        ApplyRecordingVisuals(recorder.Elapsed);
+    }
+
+    private void StopRecordingAsync()
+    {
+        var recorder = _sessionRecorder;
+        _sessionRecorder = null;
+        if (recorder is null) return;
+
+        _recordTimer.Stop();
+        _isRecordingFinalizing = true;
+        ApplyRecordingVisuals(recorder.Elapsed);
+
+        _ = Task.Run(() =>
+        {
+            var result = recorder.Stop();
+            recorder.Dispose();
+            Dispatcher.BeginInvoke(() =>
+            {
+                _isRecordingFinalizing = false;
+                if (_sessionTornDown != 0)
+                {
+                    if (result is not null)
+                        RecordingSaved?.Invoke(this, AppLocalization.F("Str_Remote_ToastRecSavedDirFmt", Path.GetFileName(result.Value.FilePath)));
+                    return;
+                }
+
+                ApplyRecordingVisuals(TimeSpan.Zero);
+                if (result is { } saved && File.Exists(saved.FilePath))
+                {
+                    // Release remote keyboard hook & held keys while preview popup is open
+                    _keyboardHook.SetEnabled(false);
+                    _videoHost.SetSuppressKeyboardForwarding(false);
+                    _session.SendReleaseAllInputs();
+
+                    var preview = new ScreenRecordingPreviewWindow(saved, isSavedFile: true)
+                    {
+                        Owner = this
+                    };
+                    preview.Closed += (_, _) =>
+                    {
+                        if (_sessionTornDown == 0 && _isFullscreen && IsActive &&
+                            _session.GrantedPermission == RemoteAccessPermission.Control)
+                        {
+                            _videoHost.SetSuppressKeyboardForwarding(true);
+                            _keyboardHook.SetEnabled(true);
+                        }
+                        if (_sessionTornDown == 0 && _usingGpuHost)
+                            _videoHost.FocusHost();
+                    };
+                    preview.Show();
+                    preview.Activate();
+                }
+                else
+                {
+                    ShowViewerToast(AppLocalization.T("Str_Remote_ToastRecFailed"), durationMs: 3600);
+                    if (_usingGpuHost) _videoHost.FocusHost();
+                }
+            });
+        });
+    }
+
+    private void ApplyRecordingVisuals(TimeSpan elapsed)
+    {
+        bool isRec = _sessionRecorder is not null;
+        bool isPaused = _sessionRecorder?.IsPaused == true;
+        RecordBtn.IsEnabled = !_isRecordingFinalizing;
+        RecordPauseBtn.Visibility = (isRec && !_isRecordingFinalizing) ? Visibility.Visible : Visibility.Collapsed;
+        if (isRec && !_isRecordingFinalizing)
+            RecordPauseBtn.Content = AppLocalization.T(isPaused ? "Str_RecResumeBtn" : "Str_RecPauseBtn");
+
+        if (_isRecordingFinalizing)
+        {
+            RecordDot.Opacity = 0.4;
+            RecordBtnText.Text = AppLocalization.T("Str_Remote_BtnRecordSaving");
+            RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordStopTip");
+            RecordBtn.ClearValue(BackgroundProperty);
+            RecordBtn.ClearValue(BorderBrushProperty);
+            RecordBtn.ClearValue(ForegroundProperty);
+            RecordBtnText.FontWeight = FontWeights.Normal;
+        }
+        else if (isRec)
+        {
+            RecordDot.Opacity = isPaused ? 0.35 : (_recordDotVisible ? 1.0 : 0.35);
+            RecordBtnText.Text = isPaused
+                ? $"⏸ {(int)elapsed.TotalMinutes:D2}:{elapsed.Seconds:D2}"
+                : $"{(int)elapsed.TotalMinutes:D2}:{elapsed.Seconds:D2}";
+            RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordStopTip");
+            RecordBtn.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x33, 0xFF, 0x3B, 0x30));
+            RecordBtn.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x3B, 0x30));
+            RecordBtn.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x5E, 0x57));
+            RecordBtnText.FontWeight = FontWeights.SemiBold;
+        }
+        else
+        {
+            RecordDot.Opacity = 1.0;
+            RecordBtnText.Text = AppLocalization.T("Str_Remote_BtnRecord");
+            RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordTip");
+            RecordBtn.ClearValue(BackgroundProperty);
+            RecordBtn.ClearValue(BorderBrushProperty);
+            RecordBtn.ClearValue(ForegroundProperty);
+            RecordBtnText.FontWeight = FontWeights.Normal;
+        }
+
+        _fullscreenBar?.UpdateRecordingState(isRec, elapsed, _isRecordingFinalizing, _recordDotVisible, isPaused);
+    }
 
     private void SetFullscreen(bool fullscreen)
     {
@@ -765,6 +1118,7 @@ public partial class RemoteDesktopViewerWindow : Window
                 Height = _restoreBounds.Height;
             }
         }
+        RepositionFloatingToast();
     }
 
     private void EnsureFullscreenBar(Rect monDip)
@@ -773,6 +1127,9 @@ public partial class RemoteDesktopViewerWindow : Window
         {
             _fullscreenBar.UpdateDisplays(_session.Topology);
             _fullscreenBar.UpdateTelemetry(TelemetryText.Text);
+            _fullscreenBar.SetPrivacyButtonVisible(_session.GrantedPermission == RemoteAccessPermission.Control);
+            _fullscreenBar.UpdatePrivacyScreenState(_isPrivacyScreenActive, _isPrivacyScreenPending);
+            _fullscreenBar.UpdateRecordingState(_sessionRecorder is not null, _sessionRecorder?.Elapsed ?? TimeSpan.Zero, _isRecordingFinalizing, _recordDotVisible, _sessionRecorder?.IsPaused == true);
             _fullscreenBar.CenterOnMonitor(monDip);
             return;
         }
@@ -789,6 +1146,10 @@ public partial class RemoteDesktopViewerWindow : Window
                     finally { _isLoadingControls = false; }
                 }
             },
+            TogglePrivacyScreen,
+            StartRecordingWithAudio,
+            ToggleRecordingPause,
+            StopRecordingAsync,
             () => SetFullscreen(false),
             () => { _session.Disconnect("ViewerClosed"); Close(); })
         {
@@ -796,6 +1157,9 @@ public partial class RemoteDesktopViewerWindow : Window
         };
         _fullscreenBar.UpdateDisplays(_session.Topology);
         _fullscreenBar.UpdateTelemetry(TelemetryText.Text);
+        _fullscreenBar.SetPrivacyButtonVisible(_session.GrantedPermission == RemoteAccessPermission.Control);
+        _fullscreenBar.UpdatePrivacyScreenState(_isPrivacyScreenActive, _isPrivacyScreenPending);
+        _fullscreenBar.UpdateRecordingState(_sessionRecorder is not null, _sessionRecorder?.Elapsed ?? TimeSpan.Zero, _isRecordingFinalizing, _recordDotVisible, _sessionRecorder?.IsPaused == true);
     }
 
     private void CloseFullscreenBar()
@@ -824,7 +1188,7 @@ public partial class RemoteDesktopViewerWindow : Window
             return;
         }
 
-        if (_fullscreenBar.IsPinned || _fullscreenBar.IsMouseOver || (onMon && dy <= 48))
+        if (_fullscreenBar.IsPinned || _fullscreenBar.IsMouseOver || _fullscreenBar.IsRecordMenuOpen || (onMon && dy <= 48))
         {
             _fullscreenLastTopHoverMs = now;
             return;
@@ -869,18 +1233,197 @@ public partial class RemoteDesktopViewerWindow : Window
         }
     }
 
-    public void ShowViewerToast(string message)
+    public void ShowViewerToast(string message, string? actionText = null, Action? onAction = null, int durationMs = 2600)
     {
-        ViewerToastText.Text = message;
-        ViewerToastBanner.Visibility = Visibility.Visible;
+        if (_sessionTornDown != 0 || !IsLoaded) return;
+
+        EnsureFloatingToast();
+        _floatingToastText!.Text = message;
+        _floatingToastAction = onAction;
+        if (!string.IsNullOrWhiteSpace(actionText) && onAction is not null)
+        {
+            _floatingToastActionBtn!.Content = actionText;
+            _floatingToastActionBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _floatingToastActionBtn!.Visibility = Visibility.Collapsed;
+        }
+
+        if (WindowState != WindowState.Minimized)
+        {
+            if (!_floatingToast!.IsVisible)
+                _floatingToast.Show();
+            RepositionFloatingToast();
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, RepositionFloatingToast);
+        }
+
         _toastTimer.Stop();
+        _toastTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1000, durationMs));
         _toastTimer.Start();
+    }
+
+    private void EnsureFloatingToast()
+    {
+        if (_floatingToast is not null) return;
+
+        _floatingToastText = new TextBlock
+        {
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = System.Windows.Media.Brushes.White,
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Microsoft YaHei UI"),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        _floatingToastActionBtn = new System.Windows.Controls.Button
+        {
+            Visibility = Visibility.Collapsed,
+            MinHeight = 24,
+            Height = 24,
+            Padding = new Thickness(10, 0, 10, 0),
+            Margin = new Thickness(10, 0, 0, 0),
+            FontSize = 11,
+            Focusable = false,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (TryFindResource("SecondaryButtonStyle") is Style secStyle)
+            _floatingToastActionBtn.Style = secStyle;
+        _floatingToastActionBtn.Click += (_, _) =>
+        {
+            var act = _floatingToastAction;
+            HideFloatingToast();
+            try { act?.Invoke(); } catch { }
+        };
+
+        var panel = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        panel.Children.Add(_floatingToastText);
+        panel.Children.Add(_floatingToastActionBtn);
+
+        var pill = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(16, 9, 16, 9),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xF2, 0x1D, 0x1D, 0x1F)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Child = panel
+        };
+
+        _floatingToast = new Window
+        {
+            Owner = this,
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            Background = System.Windows.Media.Brushes.Transparent,
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            ResizeMode = ResizeMode.NoResize,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            Focusable = false,
+            Topmost = true,
+            Content = pill
+        };
+        _floatingToast.SourceInitialized += (_, _) =>
+        {
+            var hwnd = new WindowInteropHelper(_floatingToast).Handle;
+            if (hwnd != IntPtr.Zero)
+                Win32WindowStyles.ApplyFloatingToolWindowStyles(hwnd, noActivate: true);
+        };
+        _floatingToast.SizeChanged += (_, _) => RepositionFloatingToast();
+    }
+
+    private Rect GetCanvasScreenDipBounds()
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double sx = Math.Max(0.5, dpi.DpiScaleX);
+        double sy = Math.Max(0.5, dpi.DpiScaleY);
+        double cw = CanvasViewportGrid.ActualWidth > 0 ? CanvasViewportGrid.ActualWidth : ActualWidth;
+        double ch = CanvasViewportGrid.ActualHeight > 0 ? CanvasViewportGrid.ActualHeight : ActualHeight;
+
+        try
+        {
+            if (PresentationSource.FromVisual(CanvasViewportGrid) is not null)
+            {
+                var ptPx = CanvasViewportGrid.PointToScreen(new Point(0, 0));
+                return new Rect(ptPx.X / sx, ptPx.Y / sy, cw, ch);
+            }
+        }
+        catch { }
+
+        return new Rect(Left, Top, cw, ch);
+    }
+
+    private Rect GetMonitorClampDipBounds(bool fullMonitor)
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double sx = Math.Max(0.5, dpi.DpiScaleX);
+        double sy = Math.Max(0.5, dpi.DpiScaleY);
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            var hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (GetMonitorInfo(hMon, ref mi))
+            {
+                var rc = fullMonitor ? mi.rcMonitor : mi.rcWork;
+                return new Rect(rc.Left / sx, rc.Top / sy, (rc.Right - rc.Left) / sx, (rc.Bottom - rc.Top) / sy);
+            }
+        }
+        return SystemParameters.WorkArea;
+    }
+
+    private void RepositionFloatingToast()
+    {
+        if (_floatingToast is null || !_floatingToast.IsVisible || WindowState == WindowState.Minimized)
+            return;
+
+        _floatingToast.UpdateLayout();
+        double tw = _floatingToast.ActualWidth > 0 ? _floatingToast.ActualWidth : 240;
+        double th = _floatingToast.ActualHeight > 0 ? _floatingToast.ActualHeight : 38;
+        var canvasDip = GetCanvasScreenDipBounds();
+        var clampDip = GetMonitorClampDipBounds(fullMonitor: _isFullscreen);
+
+        double desiredLeft = canvasDip.Left + (canvasDip.Width - tw) / 2.0;
+        double desiredTop = canvasDip.Bottom - th - 24;
+
+        double maxLeft = Math.Max(clampDip.Left + 8, clampDip.Right - tw - 8);
+        double maxTop = Math.Max(clampDip.Top + 8, clampDip.Bottom - th - 12);
+
+        _floatingToast.Left = Net48Compat.Clamp(desiredLeft, clampDip.Left + 8, maxLeft);
+        _floatingToast.Top = Net48Compat.Clamp(desiredTop, clampDip.Top + 8, maxTop);
+    }
+
+    private void HideFloatingToast()
+    {
+        _toastTimer.Stop();
+        _floatingToastAction = null;
+        if (_floatingToast is { IsVisible: true })
+            _floatingToast.Hide();
+    }
+
+    private void CloseFloatingToast()
+    {
+        _toastTimer.Stop();
+        _floatingToastAction = null;
+        if (_floatingToast is not null)
+        {
+            try { _floatingToast.Close(); } catch { }
+            _floatingToast = null;
+            _floatingToastText = null;
+            _floatingToastActionBtn = null;
+        }
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
     {
         _keyboardHook.SetEnabled(false);
         _videoHost.SetSuppressKeyboardForwarding(false);
+        _videoHost.NotifyLocalMouseLeft();
         _session.SendReleaseAllInputs();
     }
 
@@ -902,14 +1445,34 @@ public partial class RemoteDesktopViewerWindow : Window
             return;
 
         _toastTimer.Stop();
+        _privacyTimeoutTimer.Stop();
+        _recordTimer.Stop();
         _fullscreenPollTimer.Stop();
+
+        // Finalize any active recording BEFORE detaching D3D11 renderer & disposing session!
+        var activeRecorder = _sessionRecorder;
+        _sessionRecorder = null;
+        if (activeRecorder is not null)
+        {
+            try
+            {
+                var saved = activeRecorder.Stop();
+                activeRecorder.Dispose();
+                if (saved is { } s && File.Exists(s.FilePath))
+                    RecordingSaved?.Invoke(this, AppLocalization.F("Str_Remote_ToastRecSavedDirFmt", Path.GetFileName(s.FilePath)));
+            }
+            catch { }
+        }
+
         _keyboardHook.Dispose();
+        CloseFloatingToast();
         CloseFullscreenBar();
         _hwndSource?.RemoveHook(WndProc);
         _session.FrameUpdated -= OnSessionFrameUpdated;
         _session.TopologyChanged -= OnSessionTopologyChanged;
         _session.CursorShapeUpdated -= OnSessionCursorShapeUpdated;
         _session.CursorMoved -= OnSessionCursorMoved;
+        _session.PrivacyScreenStateChanged -= OnSessionPrivacyScreenStateChanged;
         _session.TelemetryUpdated -= OnSessionTelemetryUpdated;
         _session.GpuRendererFallbackRequested -= OnGpuRendererFallbackRequested;
         _session.Disconnected -= OnSessionDisconnected;

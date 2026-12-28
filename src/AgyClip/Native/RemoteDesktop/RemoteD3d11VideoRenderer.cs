@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
+using AgyClip.Services.RemoteDesktop;
 
 namespace AgyClip.Native.RemoteDesktop;
 
@@ -15,6 +16,9 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
     private const uint D3D11_CREATE_DEVICE_VIDEO_SUPPORT = 0x800;
     private const uint D3D11_SDK_VERSION = 7;
     private const uint D3D11_USAGE_DEFAULT = 0;
+    private const uint D3D11_USAGE_STAGING = 3;
+    private const uint D3D11_CPU_ACCESS_READ = 0x20000;
+    private const uint D3D11_MAP_READ = 1;
     private const uint D3D11_BIND_RENDER_TARGET = 0x20;
     private const uint DXGI_FORMAT_B8G8R8A8_UNORM = 87;
     private const uint DXGI_FORMAT_NV12 = 103;
@@ -101,6 +105,19 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
         public float R, G, B, A;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct D3D11_BOX
+    {
+        public uint Left, Top, Front, Right, Bottom, Back;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct D3D11_MAPPED_SUBRESOURCE
+    {
+        public IntPtr pData;
+        public uint RowPitch, DepthPitch;
+    }
+
     [DllImport("d3d11.dll", ExactSpelling = true)]
     private static extern int D3D11CreateDevice(
         IntPtr pAdapter, int driverType, IntPtr software, uint flags,
@@ -145,6 +162,12 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
     private delegate int CreateRtvDel(IntPtr self, IntPtr pResource, IntPtr pDesc, out IntPtr ppRTView);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate void CopyResourceDel(IntPtr self, IntPtr pDst, IntPtr pSrc);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate void CopySubresourceRegionDel(IntPtr self, IntPtr pDstResource, uint dstSubresource, uint dstX, uint dstY, uint dstZ, IntPtr pSrcResource, uint srcSubresource, ref D3D11_BOX pSrcBox);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int ContextMapDel(IntPtr self, IntPtr pResource, uint subresource, uint mapType, uint mapFlags, out D3D11_MAPPED_SUBRESOURCE pMappedResource);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate void ContextUnmapDel(IntPtr self, IntPtr pResource, uint subresource);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate void UpdateSubresourceDel(IntPtr self, IntPtr pDstResource, uint dstSubresource, IntPtr pDstBox, IntPtr pSrcData, uint srcRowPitch, uint srcDepthPitch);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -193,9 +216,25 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
     private bool _lastFrameIsNative;
     private bool _lastFrameUsesCpuSrv;
     private D3d11CrispScaler? _crispScaler;
+    private D3d11CursorOverlay? _cursorOverlay;
+    private readonly object _cursorStateLock = new();
+    private bool _cursorOverlayVisible;
+    private int _cursorX;
+    private int _cursorY;
+    private int _cursorHotX;
+    private int _cursorHotY;
+    private ulong _cursorShapeHash;
+    private byte[]? _cursorShapeBgra;
+    private int _cursorShapeW;
+    private int _cursorShapeH;
+    private int _cursorVersion;
+    private int _lastDrawnCursorVersion;
     private IntPtr _lastFrameTex;
     private IntPtr _cpuUploadBgraTex;
     private IntPtr _cpuUploadBgraSrv;
+    private IntPtr _recStagingTex;
+    private int _recStagingW;
+    private int _recStagingH;
     private bool _allowTearing;
 
     private int _viewportWidth;
@@ -220,8 +259,102 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
     public bool IsReady => !_disposed && !_deviceLost && _swapChain != IntPtr.Zero && _device != IntPtr.Zero;
     public bool AllowTearing => _allowTearing;
     public bool HasCrispScaler => _crispScaler is not null;
+    public bool HasCursorOverlay => _cursorOverlay is not null;
+    public (int Width, int Height) SourceVideoSize { get { lock (_renderLock) return (_lastSourceW, _lastSourceH); } }
     public bool HasPresentedVideoFrame { get { lock (_renderLock) return _hasLastFrame; } }
     public Rectangle VideoViewportRect { get { lock (_renderLock) return _videoRect; } }
+
+    public void SetRemoteCursorShape(ulong shapeHash, byte[] bgraPixels, int width, int height, int hotX, int hotY)
+    {
+        if (bgraPixels is null || width <= 0 || height <= 0 || bgraPixels.Length < width * height * 4)
+            return;
+
+        bool shouldRedraw;
+        lock (_cursorStateLock)
+        {
+            _cursorShapeHash = shapeHash;
+            _cursorShapeBgra = bgraPixels;
+            _cursorShapeW = width;
+            _cursorShapeH = height;
+            _cursorHotX = hotX;
+            _cursorHotY = hotY;
+            _cursorVersion++;
+            shouldRedraw = _cursorOverlayVisible;
+        }
+        if (shouldRedraw)
+            RequestCursorRedraw();
+    }
+
+    public void UpdateRemoteCursorOverlay(bool visible, int x, int y)
+    {
+        bool changed;
+        lock (_cursorStateLock)
+        {
+            changed = _cursorOverlayVisible != visible || (visible && (_cursorX != x || _cursorY != y));
+            _cursorOverlayVisible = visible;
+            _cursorX = x;
+            _cursorY = y;
+            if (changed)
+                _cursorVersion++;
+        }
+        if (changed)
+            RequestCursorRedraw();
+    }
+
+    private void RequestCursorRedraw()
+    {
+        if (!Monitor.TryEnter(_renderLock, 4))
+            return;
+        try
+        {
+            if (!IsReady || !_hasLastFrame) return;
+            ExecuteWithDxgiLock(() =>
+            {
+                RedrawCurrentCachedFrameLocked();
+                return true;
+            });
+        }
+        finally
+        {
+            Monitor.Exit(_renderLock);
+        }
+    }
+
+    private bool IsCursorOverlayVisibleLocked()
+    {
+        lock (_cursorStateLock)
+            return _cursorOverlayVisible;
+    }
+
+    private void DrawRemoteCursorOverlayLocked(IntPtr dstRtv, Rectangle videoDestRect, int srcVideoW, int srcVideoH)
+    {
+        bool visible;
+        int x, y, hotX, hotY, shapeW, shapeH, version;
+        ulong shapeHash;
+        byte[]? shapeBgra;
+        lock (_cursorStateLock)
+        {
+            visible = _cursorOverlayVisible;
+            x = _cursorX;
+            y = _cursorY;
+            hotX = _cursorHotX;
+            hotY = _cursorHotY;
+            shapeHash = _cursorShapeHash;
+            shapeBgra = _cursorShapeBgra;
+            shapeW = _cursorShapeW;
+            shapeH = _cursorShapeH;
+            version = _cursorVersion;
+        }
+
+        _lastDrawnCursorVersion = version;
+        if (!visible || _cursorOverlay is null || dstRtv == IntPtr.Zero)
+            return;
+
+        if (shapeHash != 0 && shapeBgra is not null && shapeW > 0 && shapeH > 0)
+            _cursorOverlay.UploadShape(shapeHash, shapeBgra, shapeW, shapeH);
+
+        _cursorOverlay.DrawToRtv(dstRtv, videoDestRect, srcVideoW, srcVideoH, x, y, hotX, hotY);
+    }
 
     private RemoteD3d11VideoRenderer(
         IntPtr device,
@@ -234,7 +367,8 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
         int width,
         int height,
         bool allowTearing,
-        D3d11CrispScaler? crispScaler)
+        D3d11CrispScaler? crispScaler,
+        D3d11CursorOverlay? cursorOverlay)
     {
         _device = device;
         _context = context;
@@ -248,6 +382,7 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
         _videoRect = new Rectangle(0, 0, _viewportWidth, _viewportHeight);
         _allowTearing = allowTearing;
         _crispScaler = crispScaler;
+        _cursorOverlay = cursorOverlay;
     }
 
     public static RemoteD3d11VideoRenderer? TryCreate(IntPtr hwnd, int initialWidth, int initialHeight)
@@ -337,7 +472,8 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
             }
 
             var crispScaler = D3d11CrispScaler.TryCreate(dev, ctx);
-            var renderer = new RemoteD3d11VideoRenderer(dev, ctx, vd, vc, dm, devHandle, swapChain, w, h, allowTearing, crispScaler);
+            var cursorOverlay = D3d11CursorOverlay.TryCreate(dev, ctx);
+            var renderer = new RemoteD3d11VideoRenderer(dev, ctx, vd, vc, dm, devHandle, swapChain, w, h, allowTearing, crispScaler, cursorOverlay);
             dev = ctx = vd = vc = dm = devHandle = swapChain = IntPtr.Zero;
             lock (renderer._renderLock)
                 renderer.ExecuteWithDxgiLock(() => { renderer.ClearAndPresentDarkLocked(); return true; });
@@ -418,13 +554,20 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
                 if (needScale && _crispScaler is not null && EnsureNativeBgraCacheLocked(texW, texH))
                 {
                     if (BlitNv12ToNativeAndScaleLocked(nv12Tex, subresourceIndex, texW, texH, new Rectangle(cx, cy, fitW, fitH), destRect))
+                    {
+                        if (Volatile.Read(ref _cursorVersion) != _lastDrawnCursorVersion)
+                            RedrawCurrentCachedFrameLocked();
                         return true;
+                    }
                 }
 
                 _lastFrameIsNative = false;
                 _lastFrameUsesCpuSrv = false;
-                return BlitTextureToSwapChainLocked(nv12Tex, subresourceIndex, fitW, fitH, saveLastFrame: true, srcIsYuvNv12: true,
+                bool blitted = BlitTextureToSwapChainLocked(nv12Tex, subresourceIndex, fitW, fitH, saveLastFrame: true, srcIsYuvNv12: true,
                     customSrcRect: new Rectangle(cx, cy, fitW, fitH), logicalSrcW: fitW, logicalSrcH: fitH);
+                if (blitted && Volatile.Read(ref _cursorVersion) != _lastDrawnCursorVersion)
+                    RedrawCurrentCachedFrameLocked();
+                return blitted;
             });
         }
     }
@@ -453,12 +596,19 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
                 {
                     var crop = new Rectangle(0, 0, srcWidth, srcHeight);
                     if (DrawSrvWithCrispScalerLocked(_cpuUploadBgraSrv, srcWidth, srcHeight, crop, destRect, saveNativeFlags: true, fromCpuSrv: true))
+                    {
+                        if (Volatile.Read(ref _cursorVersion) != _lastDrawnCursorVersion)
+                            RedrawCurrentCachedFrameLocked();
                         return true;
+                    }
                 }
 
                 _lastFrameIsNative = false;
                 _lastFrameUsesCpuSrv = false;
-                return BlitTextureToSwapChainLocked(_cpuUploadBgraTex, 0, srcWidth, srcHeight, saveLastFrame: true, srcIsYuvNv12: false);
+                bool blitted = BlitTextureToSwapChainLocked(_cpuUploadBgraTex, 0, srcWidth, srcHeight, saveLastFrame: true, srcIsYuvNv12: false);
+                if (blitted && Volatile.Read(ref _cursorVersion) != _lastDrawnCursorVersion)
+                    RedrawCurrentCachedFrameLocked();
+                return blitted;
             });
         }
     }
@@ -593,6 +743,8 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
             GetVtbl<ClearRtvDel>(_context, 50)(_context, rtv, DarkClearColor);
             if (!_crispScaler!.DrawToRtv(srcSrv, srcTexW, srcTexH, cropRect, rtv, destRect))
                 return false;
+
+            DrawRemoteCursorOverlayLocked(rtv, destRect, cropRect.Width, cropRect.Height);
 
             _videoRect = destRect;
             if (saveNativeFlags)
@@ -826,9 +978,31 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
             {
                 GetVtbl<CopyResourceDel>(_context, 47)(_context, _lastFrameTex, backBuffer);
                 _lastFrameSubRect = destRect;
-                _lastSourceW = srcWidth;
-                _lastSourceH = srcHeight;
+                _lastSourceW = fitW;
+                _lastSourceH = fitH;
                 _hasLastFrame = true;
+            }
+
+            if (IsCursorOverlayVisibleLocked() && _cursorOverlay is not null)
+            {
+                IntPtr overlayRtv = IntPtr.Zero;
+                try
+                {
+                    if (GetVtbl<CreateRtvDel>(_device, 9)(_device, backBuffer, IntPtr.Zero, out overlayRtv) >= 0 &&
+                        overlayRtv != IntPtr.Zero)
+                    {
+                        DrawRemoteCursorOverlayLocked(overlayRtv, destRect, fitW, fitH);
+                    }
+                }
+                finally
+                {
+                    SafeRelease(ref overlayRtv);
+                }
+            }
+            else
+            {
+                lock (_cursorStateLock)
+                    _lastDrawnCursorVersion = _cursorVersion;
             }
 
             uint presentFlags = _allowTearing ? DXGI_PRESENT_ALLOW_TEARING_FLAG : 0u;
@@ -989,6 +1163,162 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
         }
     }
 
+    public bool TryReadLatestFrameBottomUpBgra(
+        byte[] dstBottomUpBgra,
+        int targetWidth,
+        int targetHeight,
+        out Rectangle destRect,
+        out int srcWidth,
+        out int srcHeight)
+    {
+        destRect = Rectangle.Empty;
+        srcWidth = 0;
+        srcHeight = 0;
+        if (dstBottomUpBgra is null || targetWidth < 16 || targetHeight < 16)
+            return false;
+
+        if (!Monitor.TryEnter(_renderLock, 12))
+            return false;
+
+        try
+        {
+            if (!IsReady || !_hasLastFrame)
+                return false;
+
+            Rectangle readDest = Rectangle.Empty;
+            int outSrcW = 0;
+            int outSrcH = 0;
+
+            bool ok = ExecuteWithDxgiLock(() =>
+            {
+                IntPtr srcTex;
+                Rectangle crop;
+                if (_lastFrameIsNative)
+                {
+                    srcTex = _lastFrameUsesCpuSrv ? _cpuUploadBgraTex : _nativeBgraTex;
+                    crop = _nativeCropRect;
+                }
+                else
+                {
+                    srcTex = _lastFrameTex;
+                    crop = _lastFrameSubRect;
+                }
+
+                if (srcTex == IntPtr.Zero)
+                    return false;
+
+                GetVtbl<Tex2DGetDescDel>(srcTex, 10)(srcTex, out var texDesc);
+                int texW = (int)texDesc.Width;
+                int texH = (int)texDesc.Height;
+                if (texW < 16 || texH < 16)
+                    return false;
+
+                if (crop.Width <= 0 || crop.Height <= 0)
+                    crop = new Rectangle(0, 0, texW, texH);
+
+                int x = Math.Max(0, Math.Min(texW - 1, crop.Left));
+                int y = Math.Max(0, Math.Min(texH - 1, crop.Top));
+                int w = Math.Min(crop.Width, texW - x);
+                int h = Math.Min(crop.Height, texH - y);
+                if (w < 16 || h < 16)
+                    return false;
+
+                if (!EnsureRecordingStagingLocked(w, h))
+                    return false;
+
+                var box = new D3D11_BOX
+                {
+                    Left = (uint)x,
+                    Top = (uint)y,
+                    Front = 0,
+                    Right = (uint)(x + w),
+                    Bottom = (uint)(y + h),
+                    Back = 1
+                };
+                GetVtbl<CopySubresourceRegionDel>(_context, 46)(_context, _recStagingTex, 0, 0, 0, 0, srcTex, 0, ref box);
+
+                int hrMap = GetVtbl<ContextMapDel>(_context, 14)(_context, _recStagingTex, 0, D3D11_MAP_READ, 0, out var mapped);
+                if (hrMap < 0 || mapped.pData == IntPtr.Zero || mapped.RowPitch < (uint)(w * 4))
+                    return false;
+
+                try
+                {
+                    RemoteDesktopSessionRecorder.BlitTopDownBgraToBottomUp(
+                        mapped.pData,
+                        (int)mapped.RowPitch,
+                        w,
+                        h,
+                        dstBottomUpBgra,
+                        targetWidth,
+                        targetHeight,
+                        out readDest);
+                }
+                finally
+                {
+                    GetVtbl<ContextUnmapDel>(_context, 15)(_context, _recStagingTex, 0);
+                }
+
+                outSrcW = _lastSourceW > 0 ? _lastSourceW : w;
+                outSrcH = _lastSourceH > 0 ? _lastSourceH : h;
+                return !readDest.IsEmpty;
+            });
+
+            if (ok)
+            {
+                destRect = readDest;
+                srcWidth = outSrcW;
+                srcHeight = outSrcH;
+            }
+            return ok;
+        }
+        finally
+        {
+            Monitor.Exit(_renderLock);
+        }
+    }
+
+    public void ReleaseRecordingStaging()
+    {
+        lock (_renderLock)
+        {
+            SafeRelease(ref _recStagingTex);
+            _recStagingW = 0;
+            _recStagingH = 0;
+        }
+    }
+
+    private bool EnsureRecordingStagingLocked(int width, int height)
+    {
+        if (_recStagingTex != IntPtr.Zero && _recStagingW == width && _recStagingH == height)
+            return true;
+
+        SafeRelease(ref _recStagingTex);
+        _recStagingW = 0;
+        _recStagingH = 0;
+
+        var desc = new D3D11_TEXTURE2D_DESC
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc = new DXGI_SAMPLE_DESC { Count = 1 },
+            Usage = D3D11_USAGE_STAGING,
+            BindFlags = 0,
+            CPUAccessFlags = D3D11_CPU_ACCESS_READ,
+            MiscFlags = 0
+        };
+
+        if (GetVtbl<CreateTexture2DDel>(_device, 5)(_device, ref desc, IntPtr.Zero, out _recStagingTex) < 0 ||
+            _recStagingTex == IntPtr.Zero)
+            return false;
+
+        _recStagingW = width;
+        _recStagingH = height;
+        return true;
+    }
+
     public void Dispose()
     {
         lock (_renderLock)
@@ -997,6 +1327,11 @@ public sealed unsafe class RemoteD3d11VideoRenderer : IDisposable
             _disposed = true;
             _crispScaler?.Dispose();
             _crispScaler = null;
+            _cursorOverlay?.Dispose();
+            _cursorOverlay = null;
+            SafeRelease(ref _recStagingTex);
+            _recStagingW = 0;
+            _recStagingH = 0;
             SafeRelease(ref _cpuUploadBgraSrv);
             SafeRelease(ref _cpuUploadBgraTex);
             SafeRelease(ref _nativeBgraVpOutView);

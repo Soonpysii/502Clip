@@ -74,11 +74,21 @@ public enum RemoteFrameType : byte
     ClipboardFileStart = 0x13,
     ClipboardFileChunk = 0x14,
     ClipboardFileComplete = 0x15,
+    PrivacyScreenControl = 0x16,
+    PrivacyScreenState = 0x17,
 
     // Media Channel (TCP #2)
     VideoH264Frame = 0x20,
     SharpSettlePatch = 0x21,
-    DirtyTilesFrame = 0x22
+    DirtyTilesFrame = 0x22,
+
+    // Software KVM Channel
+    KvmEnter = 0x30,
+    KvmLeave = 0x31,
+    KvmMouseDelta = 0x32,
+    KvmMouseButton = 0x33,
+    KvmMouseWheel = 0x34,
+    KvmEdgeConfig = 0x35
 }
 
 [Flags]
@@ -322,5 +332,34 @@ public sealed class RemoteClipboardFilesCommitEventArgs : EventArgs
     {
         Files = files;
         CommitToken = commitToken;
+    }
+}
+
+public sealed class RemotePrivacyScreenStatePayload
+{
+    public bool IsActive { get; set; }
+    public string ReasonCode { get; set; } = string.Empty;
+    public int HostOsBuild { get; set; }
+}
+
+public sealed class RemotePrivacyScreenRequestEventArgs : EventArgs
+{
+    private readonly Action<bool, string> _onComplete;
+    private int _completed;
+
+    public string SessionId { get; }
+    public bool Enable { get; }
+
+    public RemotePrivacyScreenRequestEventArgs(string sessionId, bool enable, Action<bool, string> onComplete)
+    {
+        SessionId = sessionId;
+        Enable = enable;
+        _onComplete = onComplete;
+    }
+
+    public void Complete(bool isActive, string reasonCode)
+    {
+        if (Interlocked.Exchange(ref _completed, 1) == 0)
+            _onComplete(isActive, reasonCode);
     }
 }

@@ -55,6 +55,7 @@ public sealed class RemoteDesktopService : IDisposable
     public event EventHandler<RemoteClipboardFilesReadyEventArgs>? HostClipboardFilesReceived;
     public event EventHandler<RemoteClipboardReceivedEventArgs>? HostClipboardCommitReceived;
     public event EventHandler<RemoteClipboardFilesCommitEventArgs>? HostClipboardFilesCommitReceived;
+    public event EventHandler<RemotePrivacyScreenRequestEventArgs>? HostPrivacyScreenRequested;
     public event EventHandler? HostRemoteCopyShortcutInjected;
     public event EventHandler? AuthorizedDevicesChanged;
     public event EventHandler<bool>? ActivityChanged;
@@ -178,6 +179,13 @@ public sealed class RemoteDesktopService : IDisposable
         RemoteDesktopHostSession? host;
         lock (_hostLock) host = _activeHostSession;
         host?.SendClipboardUpdate(payload);
+    }
+
+    public void NotifyHostPrivacyScreenState(bool isActive, string reasonCode)
+    {
+        RemoteDesktopHostSession? host;
+        lock (_hostLock) host = _activeHostSession;
+        host?.SendPrivacyScreenState(isActive, reasonCode);
     }
 
     public void SendClipboardFilesToActiveHostViewer(IReadOnlyList<string> paths, Action<string>? onStatusHint = null)
@@ -537,6 +545,7 @@ public sealed class RemoteDesktopService : IDisposable
         hostSession.ClipboardFilesReceived += (_, files) => HostClipboardFilesReceived?.Invoke(this, files);
         hostSession.ClipboardCommitReceived += (_, e) => HostClipboardCommitReceived?.Invoke(this, e);
         hostSession.ClipboardFilesCommitReceived += (_, e) => HostClipboardFilesCommitReceived?.Invoke(this, e);
+        hostSession.PrivacyScreenRequested += (_, e) => HostPrivacyScreenRequested?.Invoke(this, e);
         hostSession.RemoteCopyShortcutInjected += (_, _) => HostRemoteCopyShortcutInjected?.Invoke(this, EventArgs.Empty);
         hostSession.Ended += (_, reason) =>
         {

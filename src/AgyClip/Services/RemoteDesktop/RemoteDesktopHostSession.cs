@@ -135,6 +135,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
     private volatile bool _presetChangeRequested;
     private volatile bool _bitrateChangeRequested;
     private volatile bool _isForegroundElevated;
+    private volatile bool _isPrivacyScreenActive;
     private readonly RemoteClipboardFileReceiver _clipFileReceiver = new();
     private CancellationTokenSource? _clipFileSendCts;
     private readonly long[] _sentTimestampBySeq = new long[64];
@@ -161,6 +162,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
     public event EventHandler<RemoteClipboardFilesReadyEventArgs>? ClipboardFilesReceived;
     public event EventHandler<RemoteClipboardReceivedEventArgs>? ClipboardCommitReceived;
     public event EventHandler<RemoteClipboardFilesCommitEventArgs>? ClipboardFilesCommitReceived;
+    public event EventHandler<RemotePrivacyScreenRequestEventArgs>? PrivacyScreenRequested;
     public event EventHandler? RemoteCopyShortcutInjected;
     public event EventHandler<string>? Ended;
 
@@ -290,6 +292,19 @@ public sealed class RemoteDesktopHostSession : IDisposable
         EnqueueHighControl(RemoteFrameType.ClipboardSync, RemoteWireProtocol.SerializeJson(payload));
     }
 
+    public void SendPrivacyScreenState(bool isActive, string reasonCode)
+    {
+        _isPrivacyScreenActive = isActive;
+        if (_disposed || _cts.IsCancellationRequested) return;
+        byte[] json = RemoteWireProtocol.SerializeJson(new RemotePrivacyScreenStatePayload
+        {
+            IsActive = isActive,
+            ReasonCode = reasonCode ?? string.Empty,
+            HostOsBuild = AgyClip.Native.Win32ScreenCapture.GetOsBuildNumber()
+        });
+        EnqueueHighControl(RemoteFrameType.PrivacyScreenState, json);
+    }
+
     public void SendClipboardFiles(IReadOnlyList<string> localPaths, Action<string>? onStatusHint = null)
     {
         if (_disposed || _cts.IsCancellationRequested || localPaths is null || localPaths.Count == 0)
@@ -362,6 +377,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
     {
         if (Interlocked.Exchange(ref _finalizedFlag, 1) != 0) return;
 
+        _isPrivacyScreenActive = false;
         try { _cts.Cancel(); } catch { }
         CompleteActiveFileBatchToken();
         lock (_clipCommitLock) { Monitor.PulseAll(_clipCommitLock); }
@@ -879,6 +895,37 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 }
                 break;
 
+            case RemoteFrameType.PrivacyScreenControl:
+            {
+                bool enable = RemoteWireProtocol.DecodePrivacyScreenControl(frame.Payload, frame.Length);
+                if (Permission != RemoteAccessPermission.Control)
+                {
+                    SendPrivacyScreenState(false, "PermissionDenied");
+                    break;
+                }
+
+                var privacyHandler = PrivacyScreenRequested;
+                if (privacyHandler is not null)
+                {
+                    try
+                    {
+                        privacyHandler.Invoke(this, new RemotePrivacyScreenRequestEventArgs(
+                            SessionId,
+                            enable,
+                            (active, reason) => SendPrivacyScreenState(active, reason)));
+                    }
+                    catch
+                    {
+                        SendPrivacyScreenState(false, "Failed");
+                    }
+                }
+                else
+                {
+                    SendPrivacyScreenState(false, "UnsupportedOs");
+                }
+                break;
+            }
+
             case RemoteFrameType.Disconnect:
                 Stop("ViewerClosed");
                 break;
@@ -1383,7 +1430,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
             EnqueueHighControl(RemoteFrameType.CursorShape, RemoteWireProtocol.EncodeCursorShape(shape));
         }
 
-        var move = new RemoteCursorMoveMessage((short)cursor.X, (short)cursor.Y, cursor.Visible, cursor.ShapeHash);
+        bool effectiveVisible = cursor.Visible || _isPrivacyScreenActive;
+        var move = new RemoteCursorMoveMessage((short)cursor.X, (short)cursor.Y, effectiveVisible, cursor.ShapeHash);
         EnqueueCursorMove(RemoteWireProtocol.EncodeCursorMove(move));
     }
 

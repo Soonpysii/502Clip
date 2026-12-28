@@ -1,0 +1,1364 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using AgyClip.Infrastructure;
+using AgyClip.Models;
+using AgyClip.Native.Kvm;
+using AgyClip.Native.RemoteDesktop;
+using AgyClip.Services.RemoteDesktop;
+
+namespace AgyClip.Services.Kvm;
+
+public sealed class KvmConnectResult
+{
+    public bool Success { get; set; }
+    public string? ErrorCode { get; set; }
+    public string? ErrorMessage { get; set; }
+}
+
+/// <summary>
+/// Asymmetric Master/Secondary peer-to-peer Software KVM service (跨屏键鼠共享).
+/// - Master (user picked Left/Right/Top/Bottom): owns edge crossing, Raw Input capture hook, and auto-reconnect.
+/// - Secondary (accepted incoming connection): passively acts as Master's extended screen; never writes KvmEnabled,
+///   never auto-reconnects back to Master, and never installs a local hijacking hook.
+/// </summary>
+public sealed class CrossScreenKvmService : IDisposable
+{
+    private const int AuthPromptTimeoutMs = 45_000;
+    private const int PingIntervalMs = 2_000;
+    private const int HeartbeatTimeoutMs = 10_000;
+
+    private sealed class ActiveKvmSession : IDisposable
+    {
+        public readonly string SessionId;
+        public readonly KvmRole Role;
+        public readonly string PeerDeviceId;
+        public readonly string PeerName;
+        public readonly Socket Socket;
+        public readonly RemoteCryptoChannel Channel;
+        public readonly CancellationTokenSource Cts = new();
+        public readonly ConcurrentQueue<(RemoteFrameType Type, byte[] Payload)> HighQueue = new();
+        public readonly ConcurrentQueue<(RemoteFrameType Type, byte[] Payload)> LowQueue = new();
+        public readonly SemaphoreSlim SendSignal = new(0);
+        public readonly object DeltaLock = new();
+        public bool HasPendingDelta;
+        public int PendingDx;
+        public int PendingDy;
+        public uint PendingDeltaEpoch;
+        public readonly RemoteClipboardFileReceiver ClipFileReceiver = new();
+        public CancellationTokenSource? ClipFileSendCts;
+        public long LastActivityTickMs = Environment.TickCount;
+        public long LastPingSentMs;
+        public int RttMs;
+        public int ClosedFlag;
+
+        public ActiveKvmSession(string sessionId, KvmRole role, string peerDeviceId, string peerName, Socket socket, RemoteCryptoChannel channel)
+        {
+            SessionId = sessionId;
+            Role = role;
+            PeerDeviceId = peerDeviceId;
+            PeerName = peerName;
+            Socket = socket;
+            Channel = channel;
+        }
+
+        public void EnqueueHigh(RemoteFrameType type, byte[] payload)
+        {
+            if (Cts.IsCancellationRequested) return;
+            HighQueue.Enqueue((type, payload));
+            try { SendSignal.Release(); } catch { }
+        }
+
+        public void EnqueueLow(RemoteFrameType type, byte[] payload)
+        {
+            if (Cts.IsCancellationRequested) return;
+            LowQueue.Enqueue((type, payload));
+            try { SendSignal.Release(); } catch { }
+        }
+
+        public void AccumulateDelta(short dx, short dy, uint epoch)
+        {
+            if (Cts.IsCancellationRequested) return;
+            lock (DeltaLock)
+            {
+                if (!HasPendingDelta || PendingDeltaEpoch != epoch)
+                {
+                    PendingDx = dx;
+                    PendingDy = dy;
+                    PendingDeltaEpoch = epoch;
+                    HasPendingDelta = true;
+                }
+                else
+                {
+                    PendingDx += dx;
+                    PendingDy += dy;
+                }
+            }
+            try { SendSignal.Release(); } catch { }
+        }
+
+        public void ClearPendingDelta()
+        {
+            lock (DeltaLock)
+            {
+                HasPendingDelta = false;
+                PendingDx = 0;
+                PendingDy = 0;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref ClosedFlag, 1) != 0) return;
+            try { Cts.Cancel(); } catch { }
+            try { ClipFileSendCts?.Cancel(); ClipFileSendCts?.Dispose(); } catch { }
+            try { SendSignal.Release(); } catch { }
+            try { Socket.Close(); } catch { }
+            try { ClipFileReceiver.Dispose(); } catch { }
+            try { Channel.Dispose(); } catch { }
+            try { SendSignal.Dispose(); } catch { }
+            try { Cts.Dispose(); } catch { }
+        }
+    }
+
+    private readonly IAppSettingsStore _settingsStore;
+    private readonly AirDropService _airDropService;
+    private readonly RemoteDesktopService _remoteDesktopService;
+    private readonly Func<IRemoteInputInjector> _injectorFactory;
+    private readonly Func<List<RemoteDisplayInfo>> _displayEnumerator;
+    private readonly bool _enableInputHooks;
+    private readonly KvmEdgeCrossingEngine _edgeEngine = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+    private readonly object _sessionLock = new();
+    private readonly object _displayCacheLock = new();
+    private readonly ConcurrentDictionary<string, byte> _connectingPeers = new(StringComparer.OrdinalIgnoreCase);
+
+    private ActiveKvmSession? _session;
+    private IRemoteInputInjector? _activeInjector;
+    private KvmInputHook? _hook;
+    private System.Threading.Timer? _reconnectTimer;
+    private List<RemoteDisplayInfo> _cachedDisplays = new();
+    private long _lastDisplayRefreshMs = -10_000;
+
+    private volatile KvmRole _role = KvmRole.None;
+    private volatile KvmConnectionState _state = KvmConnectionState.Disconnected;
+    private volatile bool _isPaused;
+    private volatile bool _isSuspendedByRemoteDesktop;
+    private uint _activeEpoch;
+    private KvmScreenEdge _peerEdge;
+    private KvmScreenEdge _remoteReturnEdge;
+    private double _remoteVirtualX;
+    private double _remoteVirtualY;
+    private int _pendingAuthPrompts;
+    private int _reconnectingFlag;
+    private bool _disposed;
+
+    public bool IsConnected => _session is not null;
+    public bool IsPaused => _isPaused;
+    public bool IsSuspendedByRemoteDesktop => _isSuspendedByRemoteDesktop;
+    public KvmRole Role => _role;
+    public KvmConnectionState State => _state;
+    public KvmScreenEdge PeerEdge => _peerEdge;
+    public string? ActivePeerDeviceId => _session?.PeerDeviceId;
+    public string? ActivePeerName => _session?.PeerName;
+    public bool ShouldHoldNetworkActive =>
+        _session is not null ||
+        _settingsStore.Current.KvmEnabled ||
+        Volatile.Read(ref _pendingAuthPrompts) > 0;
+
+    public event EventHandler<KvmIncomingAuthEventArgs>? IncomingAuthPromptRequired;
+    public event EventHandler<KvmStatusSnapshot>? StateChanged;
+    public event EventHandler<string>? EdgeCrossedToPeer;
+    public event EventHandler<string>? ReturnedFromPeer;
+    public event EventHandler<string>? PeerDisconnectedWhileControlling;
+    public event EventHandler? EmergencyEscaped;
+    public event EventHandler? AuthorizedDevicesChanged;
+    public event EventHandler<RemoteClipboardPayload>? ClipboardReceived;
+    public event EventHandler<RemoteClipboardFilesReadyEventArgs>? ClipboardFilesReceived;
+
+    public CrossScreenKvmService(
+        IAppSettingsStore settingsStore,
+        AirDropService airDropService,
+        RemoteDesktopService remoteDesktopService,
+        Func<IRemoteInputInjector>? injectorFactory = null,
+        Func<List<RemoteDisplayInfo>>? displayEnumerator = null,
+        bool enableInputHooks = true)
+    {
+        _settingsStore = settingsStore;
+        _airDropService = airDropService;
+        _remoteDesktopService = remoteDesktopService;
+        _injectorFactory = injectorFactory ?? (() => new Win32RemoteInputInjector());
+        _displayEnumerator = displayEnumerator ?? RemoteDisplayEnumerator.EnumerateDisplays;
+        _enableInputHooks = enableInputHooks;
+        _peerEdge = settingsStore.Current.KvmPeerEdge;
+
+        _airDropService.Kvm = this;
+        _airDropService.KvmActivityHoldProvider = () => ShouldHoldNetworkActive;
+        _airDropService.AttachKvmServerHandler(HandleIncomingKvmConnectAsync);
+        _airDropService.PeersChanged += OnPeersChanged;
+        _remoteDesktopService.ActivityChanged += OnRemoteDesktopActivityChanged;
+        _settingsStore.SettingsChanged += OnSettingsChanged;
+
+        _reconnectTimer = new System.Threading.Timer(OnReconnectTimerTick, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        RaiseStateChanged();
+    }
+
+    public KvmStatusSnapshot GetStatusSnapshot()
+    {
+        ActiveKvmSession? s;
+        lock (_sessionLock) s = _session;
+        bool isMasterEnabled = _settingsStore.Current.KvmEnabled;
+        return new KvmStatusSnapshot
+        {
+            Role = s?.Role ?? _role,
+            State = _state,
+            IsEnabled = isMasterEnabled,
+            IsPaused = _isPaused,
+            IsSuspendedByRemoteDesktop = _isSuspendedByRemoteDesktop,
+            PeerDeviceId = s?.PeerDeviceId ?? (isMasterEnabled ? _settingsStore.Current.KvmPairedDeviceId : null),
+            PeerName = s?.PeerName ?? (isMasterEnabled ? _settingsStore.Current.KvmPairedDeviceName : null),
+            PeerEdge = _peerEdge,
+            RttMs = s?.RttMs ?? 0
+        };
+    }
+
+    public void StartBackgroundReconnectIfEnabled()
+    {
+        if (_disposed) return;
+        if (!_settingsStore.Current.KvmEnabled || string.IsNullOrWhiteSpace(_settingsStore.Current.KvmPairedDeviceId))
+            return;
+
+        if (_airDropService.IsEnabled && !_airDropService.IsActive)
+            _airDropService.Activate();
+        UpdateReconnectTimer();
+        _ = TryAutoReconnectAsync();
+    }
+
+    public void SetPeerEdge(KvmScreenEdge edge)
+    {
+        _peerEdge = edge;
+        if (_role == KvmRole.Master || _settingsStore.Current.KvmEnabled)
+            _settingsStore.Update(s => s.KvmPeerEdge = edge);
+
+        ActiveKvmSession? s;
+        lock (_sessionLock) s = _session;
+        if (s is not null && s.Role == KvmRole.Master)
+            s.EnqueueHigh(RemoteFrameType.KvmEdgeConfig, KvmWireProtocol.EncodeEdgeConfig(new KvmEdgeConfigMessage(edge)));
+
+        RaiseStateChanged();
+    }
+
+    public void SetPaused(bool paused)
+    {
+        _isPaused = paused;
+        if (paused && _state == KvmConnectionState.ControllingPeer)
+            ExitControllingToLocal(sendLeave: true, notifyReturn: false);
+
+        _hook?.SetPaused(paused || _isSuspendedByRemoteDesktop);
+        RaiseStateChanged();
+    }
+
+    public void SendClipboard(RemoteClipboardPayload payload)
+    {
+        ActiveKvmSession? s;
+        lock (_sessionLock) s = _session;
+        if (s is null || !_settingsStore.Current.KvmClipboardSync) return;
+        s.EnqueueHigh(RemoteFrameType.ClipboardSync, RemoteWireProtocol.SerializeJson(payload));
+    }
+
+    public void SendClipboardFiles(IReadOnlyList<string> localPaths, Action<string>? onStatusHint = null)
+    {
+        ActiveKvmSession? s;
+        lock (_sessionLock) s = _session;
+        if (s is null || !_settingsStore.Current.KvmClipboardSync || localPaths is null || localPaths.Count == 0)
+            return;
+
+        var oldCts = Interlocked.Exchange(ref s.ClipFileSendCts, new CancellationTokenSource());
+        try { oldCts?.Cancel(); oldCts?.Dispose(); } catch { }
+        var sendCts = s.ClipFileSendCts!;
+
+        _ = Task.Run(async () =>
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(s.Cts.Token, sendCts.Token);
+            try
+            {
+                var plan = RemoteClipboardFileTransfer.BuildBatchFromPaths(localPaths);
+                if (plan.TooLarge) { onStatusHint?.Invoke("TooLarge"); return; }
+                if (plan.RootEntryNames.Count == 0) return;
+                if (plan.TotalBytes >= 5 * 1024 * 1024)
+                    onStatusHint?.Invoke($"Syncing:{plan.RootEntryNames.Count}");
+
+                Func<RemoteFrameType, byte[], CancellationToken, Task> sender =
+                    plan.TotalBytes <= RemoteClipboardFileTransfer.FastSyncFileBytesThreshold
+                        ? (t, p, _) => { s.EnqueueHigh(t, p); return Task.CompletedTask; }
+                        : (t, p, _) => { s.EnqueueLow(t, p); return Task.CompletedTask; };
+
+                await RemoteClipboardFileTransfer.SendBatchAsync(sender, plan, linked.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { AppLogger.LogError("CrossScreenKvmService.SendClipboardFiles", ex); }
+        });
+    }
+
+    public Task<KvmConnectResult> ConnectToPeerAsync(AirDropPeerNode peer, KvmScreenEdge peerEdge, CancellationToken ct) =>
+        ConnectToPeerCoreAsync(peer, peerEdge, isAutoReconnect: false, ct);
+
+    private async Task<KvmConnectResult> ConnectToPeerCoreAsync(AirDropPeerNode peer, KvmScreenEdge peerEdge, bool isAutoReconnect, CancellationToken ct)
+    {
+        if (_disposed)
+            return new KvmConnectResult { Success = false, ErrorCode = "Disposed" };
+
+        if (peer is null || string.IsNullOrWhiteSpace(peer.BestIp) || peer.TcpPort <= 0)
+            return new KvmConnectResult { Success = false, ErrorCode = "InvalidPeer" };
+
+        if (string.Equals(peer.DeviceId, _airDropService.DeviceId, StringComparison.OrdinalIgnoreCase))
+            return new KvmConnectResult { Success = false, ErrorCode = "SelfConnect" };
+
+        ActiveKvmSession? existing;
+        lock (_sessionLock) existing = _session;
+        if (existing is not null &&
+            existing.Role == KvmRole.Master &&
+            string.Equals(existing.PeerDeviceId, peer.DeviceId, StringComparison.OrdinalIgnoreCase))
+        {
+            _peerEdge = peerEdge;
+            if (!isAutoReconnect)
+                _settingsStore.Update(s => s.KvmPeerEdge = peerEdge);
+            existing.EnqueueHigh(RemoteFrameType.KvmEdgeConfig, KvmWireProtocol.EncodeEdgeConfig(new KvmEdgeConfigMessage(peerEdge)));
+            RaiseStateChanged();
+            return new KvmConnectResult { Success = true };
+        }
+
+        if (!_connectingPeers.TryAdd(peer.DeviceId, 0))
+            return new KvmConnectResult { Success = false, ErrorCode = "AlreadyConnecting" };
+
+        Socket? socket = null;
+        RemoteCryptoChannel? crypto = null;
+        try
+        {
+            lock (_sessionLock) existing = _session;
+            if (existing is not null)
+            {
+                if (existing.Role == KvmRole.Master &&
+                    string.Equals(existing.PeerDeviceId, peer.DeviceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _peerEdge = peerEdge;
+                    if (!isAutoReconnect)
+                        _settingsStore.Update(s => s.KvmPeerEdge = peerEdge);
+                    existing.EnqueueHigh(RemoteFrameType.KvmEdgeConfig, KvmWireProtocol.EncodeEdgeConfig(new KvmEdgeConfigMessage(peerEdge)));
+                    RaiseStateChanged();
+                    return new KvmConnectResult { Success = true };
+                }
+                Disconnect(disableAutoReconnect: false, reason: "SwitchPeer");
+            }
+
+            if (_airDropService.IsEnabled && !_airDropService.IsActive)
+                _airDropService.Activate();
+
+            _peerEdge = peerEdge;
+            _role = KvmRole.Master;
+            _state = KvmConnectionState.Connecting;
+            RaiseStateChanged();
+            _airDropService.NotifyExternalActivityChanged();
+
+            if (!IPAddress.TryParse(peer.BestIp, out var targetAddr))
+                return new KvmConnectResult { Success = false, ErrorCode = "InvalidIp" };
+
+            using var ecdh = new RemoteEcdhKeyPair();
+            byte[] clientNonce = RemoteEcdhKeyPair.CreateRandomNonce(16);
+            string sessionId = Guid.NewGuid().ToString("N").Substring(0, 12);
+            var localId = _airDropService.GetCurrentLocalIdentity();
+
+            socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            ConfigureSocket(socket);
+            AirDropFraming.TryBindPhysicalLanInterface(socket, targetAddr, _airDropService.GetLocalEndpoints(), bindLocalEndpoint: true);
+
+            using (AirDropFraming.BindSocketCancellation(socket, ct))
+            {
+                await socket.ConnectAsync(targetAddr, peer.TcpPort).ConfigureAwait(false);
+            }
+
+            var stream = new NetworkStream(socket, ownsSocket: false);
+            var req = new KvmConnectRequestPayload
+            {
+                ProtocolVersion = 1,
+                SessionId = sessionId,
+                RequesterDeviceId = _airDropService.DeviceId,
+                RequesterName = _airDropService.GetEffectiveDeviceName(),
+                RequesterPetId = localId.PetId,
+                RequesterPetHash = localId.PetHash,
+                RequesterEdgeOfPeer = peerEdge,
+                PublicKeyBase64 = ecdh.PublicKeyBase64,
+                ClientNonceBase64 = Convert.ToBase64String(clientNonce)
+            };
+
+            await AirDropFraming.WriteJsonFrameAsync(stream, AirDropCommand.KvmConnectRequest, req, ct).ConfigureAwait(false);
+
+            var header = new byte[AirDropConstants.HeaderSize];
+            if (!await AirDropFraming.ReadFrameHeaderAsync(stream, header, ct).ConfigureAwait(false))
+                return new KvmConnectResult { Success = false, ErrorCode = "Closed" };
+
+            var cmd = AirDropFraming.GetCommand(header);
+            int len = AirDropFraming.GetPayloadLength(header);
+
+            if (cmd == AirDropCommand.KvmConnectReject)
+            {
+                var rej = await AirDropFraming.ReadJsonPayloadAsync<KvmConnectRejectPayload>(stream, len, ct).ConfigureAwait(false);
+                return new KvmConnectResult { Success = false, ErrorCode = rej?.ReasonCode ?? "Rejected", ErrorMessage = rej?.Message };
+            }
+            if (cmd != AirDropCommand.KvmConnectAccept)
+                return new KvmConnectResult { Success = false, ErrorCode = "ProtocolError" };
+
+            var accept = await AirDropFraming.ReadJsonPayloadAsync<KvmConnectAcceptPayload>(stream, len, ct).ConfigureAwait(false);
+            if (accept is null || string.IsNullOrWhiteSpace(accept.PublicKeyBase64) || string.IsNullOrWhiteSpace(accept.ServerNonceBase64))
+                return new KvmConnectResult { Success = false, ErrorCode = "ProtocolError" };
+
+            byte[] shared = ecdh.DeriveSharedSecret(accept.PublicKeyBase64);
+            byte[] serverNonce = Convert.FromBase64String(accept.ServerNonceBase64);
+            var keys = RemoteSessionKeys.Derive(shared, clientNonce, serverNonce, "kvm");
+            crypto = new RemoteCryptoChannel(stream, keys, isHost: false);
+
+            string peerName = string.IsNullOrWhiteSpace(accept.AccepterName) ? peer.DeviceName : accept.AccepterName;
+            var session = new ActiveKvmSession(
+                accept.SessionId,
+                KvmRole.Master,
+                peer.DeviceId,
+                peerName,
+                socket,
+                crypto);
+            socket = null;
+            crypto = null;
+
+            if (!isAutoReconnect)
+            {
+                _settingsStore.Update(s =>
+                {
+                    s.KvmEnabled = true;
+                    s.KvmPairedDeviceId = peer.DeviceId;
+                    s.KvmPairedDeviceName = peerName;
+                    s.KvmPeerEdge = peerEdge;
+                });
+            }
+
+            StartSession(session);
+            return new KvmConnectResult { Success = true };
+        }
+        catch (OperationCanceledException)
+        {
+            return new KvmConnectResult { Success = false, ErrorCode = "Canceled" };
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("CrossScreenKvmService.ConnectToPeerAsync", ex);
+            return new KvmConnectResult { Success = false, ErrorCode = "ConnectFailed", ErrorMessage = ex.Message };
+        }
+        finally
+        {
+            _connectingPeers.TryRemove(peer.DeviceId, out _);
+            try { crypto?.Dispose(); } catch { }
+            try { socket?.Close(); } catch { }
+
+            bool resetState = false;
+            lock (_sessionLock)
+            {
+                if (_session is null && _state == KvmConnectionState.Connecting)
+                {
+                    _role = KvmRole.None;
+                    _state = KvmConnectionState.Disconnected;
+                    resetState = true;
+                }
+            }
+            if (resetState)
+                RaiseStateChanged();
+            UpdateReconnectTimer();
+        }
+    }
+
+    public IReadOnlyList<RemoteAuthorizedDevice> GetAuthorizedDevices() =>
+        _settingsStore.Current.KvmAuthorizedDevices.ToList();
+
+    public bool IsDeviceAuthorized(string? deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return false;
+        return _settingsStore.Current.KvmAuthorizedDevices
+            .Any(d => string.Equals(d.DeviceId, deviceId!.Trim(), StringComparison.OrdinalIgnoreCase));
+    }
+
+    public void AuthorizeDevice(string deviceId, string deviceName)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return;
+        string id = deviceId.Trim();
+        string name = string.IsNullOrWhiteSpace(deviceName) ? id : deviceName.Trim();
+        _settingsStore.Update(s =>
+        {
+            s.KvmAuthorizedDevices.RemoveAll(d => string.Equals(d.DeviceId, id, StringComparison.OrdinalIgnoreCase));
+            s.KvmAuthorizedDevices.Add(new RemoteAuthorizedDevice
+            {
+                DeviceId = id,
+                DeviceName = name,
+                Permission = RemoteAccessPermission.Control,
+                AuthorizedAtUtcTicks = DateTime.UtcNow.Ticks
+            });
+        });
+        AuthorizedDevicesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public bool RevokeDevice(string? deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return false;
+        string id = deviceId!.Trim();
+        bool removed = false;
+        _settingsStore.Update(s =>
+        {
+            removed = s.KvmAuthorizedDevices.RemoveAll(d => string.Equals(d.DeviceId, id, StringComparison.OrdinalIgnoreCase)) > 0;
+        });
+
+        ActiveKvmSession? toStop = null;
+        lock (_sessionLock)
+        {
+            if (_session is { Role: KvmRole.Secondary } sec &&
+                string.Equals(sec.PeerDeviceId, id, StringComparison.OrdinalIgnoreCase))
+            {
+                toStop = sec;
+            }
+        }
+        if (toStop is not null)
+            Disconnect(disableAutoReconnect: false, reason: "Revoked");
+
+        if (removed)
+            AuthorizedDevicesChanged?.Invoke(this, EventArgs.Empty);
+        return removed;
+    }
+
+    public void ClearAuthorizedDevices()
+    {
+        _settingsStore.Update(s => s.KvmAuthorizedDevices.Clear());
+        ActiveKvmSession? toStop = null;
+        lock (_sessionLock)
+        {
+            if (_session?.Role == KvmRole.Secondary)
+                toStop = _session;
+        }
+        if (toStop is not null)
+            Disconnect(disableAutoReconnect: false, reason: "Revoked");
+        AuthorizedDevicesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void Disconnect(bool disableAutoReconnect = true, string reason = "UserDisconnected")
+    {
+        ActiveKvmSession? toClose;
+        IRemoteInputInjector? prevInjector;
+        bool wasControlling;
+        lock (_sessionLock)
+        {
+            toClose = _session;
+            prevInjector = _activeInjector;
+            wasControlling = _state == KvmConnectionState.ControllingPeer;
+            _session = null;
+            _activeInjector = null;
+            _role = KvmRole.None;
+            _state = KvmConnectionState.Disconnected;
+        }
+
+        bool wasMasterControlling = toClose?.Role == KvmRole.Master && wasControlling;
+        string effectiveReason = reason;
+        if (string.Equals(reason, "UserDisconnected", StringComparison.Ordinal) && toClose?.Role == KvmRole.Secondary)
+            effectiveReason = "SecondaryEnded";
+
+        if (disableAutoReconnect)
+        {
+            _settingsStore.Update(s => s.KvmEnabled = false);
+            _isPaused = false;
+        }
+
+        if (wasControlling)
+            _hook?.ExitControllingPeer();
+
+        try { _hook?.Dispose(); } catch { }
+        _hook = null;
+
+        if (wasMasterControlling)
+            RestoreMasterCursorToLocalDisplay(prevInjector);
+
+        if (toClose is not null)
+        {
+            try
+            {
+                toClose.EnqueueHigh(RemoteFrameType.Disconnect, RemoteWireProtocol.SerializeJson(new RemoteDisconnectPayload { ReasonCode = effectiveReason }));
+                for (int i = 0; i < 16 && !toClose.HighQueue.IsEmpty; i++)
+                    Thread.Sleep(5);
+                Thread.Sleep(15);
+            }
+            catch { }
+            toClose.Dispose();
+        }
+
+        try { prevInjector?.ReleaseAllInputs(); } catch { }
+        _edgeEngine.ResetLocalPush();
+        RaiseStateChanged();
+        UpdateReconnectTimer();
+        _airDropService.NotifyExternalActivityChanged();
+    }
+
+    private async Task HandleIncomingKvmConnectAsync(Socket socket, Stream stream, int len, string remoteIp, CancellationToken ct)
+    {
+        var req = await AirDropFraming.ReadJsonPayloadAsync<KvmConnectRequestPayload>(stream, len, ct).ConfigureAwait(false);
+        if (req is null || string.IsNullOrWhiteSpace(req.SessionId) || string.IsNullOrWhiteSpace(req.RequesterDeviceId) || string.IsNullOrWhiteSpace(req.PublicKeyBase64))
+        {
+            await SendRejectSafeAsync(stream, req?.SessionId ?? string.Empty, "InvalidRequest", ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (string.Equals(req.RequesterDeviceId, _airDropService.DeviceId, StringComparison.OrdinalIgnoreCase))
+        {
+            await SendRejectSafeAsync(stream, req.SessionId, "SelfConnect", ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (_connectingPeers.ContainsKey(req.RequesterDeviceId) &&
+            string.Compare(_airDropService.DeviceId, req.RequesterDeviceId, StringComparison.OrdinalIgnoreCase) <= 0)
+        {
+            await SendRejectSafeAsync(stream, req.SessionId, "Glare", ct).ConfigureAwait(false);
+            return;
+        }
+
+        // Dedicated KVM authorization check (independent of Remote Desktop)
+        bool authorized = IsDeviceAuthorized(req.RequesterDeviceId);
+        if (!authorized)
+        {
+            var prompt = IncomingAuthPromptRequired;
+            if (prompt is null)
+            {
+                await SendRejectSafeAsync(stream, req.SessionId, "Rejected", ct).ConfigureAwait(false);
+                return;
+            }
+
+            Interlocked.Increment(ref _pendingAuthPrompts);
+            _airDropService.NotifyExternalActivityChanged();
+            try
+            {
+                var args = new KvmIncomingAuthEventArgs(req, remoteIp);
+                prompt.Invoke(this, args);
+                var winner = await Task.WhenAny(args.Decision, Task.Delay(AuthPromptTimeoutMs, ct)).ConfigureAwait(false);
+                if (winner != args.Decision)
+                {
+                    args.MarkExpired("Timeout");
+                    await SendRejectSafeAsync(stream, req.SessionId, "Timeout", ct).ConfigureAwait(false);
+                    return;
+                }
+
+                var decision = await args.Decision.ConfigureAwait(false);
+                if (!decision.Allow || decision.Permission != RemoteAccessPermission.Control)
+                {
+                    await SendRejectSafeAsync(stream, req.SessionId, decision.ReasonCode ?? "Rejected", ct).ConfigureAwait(false);
+                    return;
+                }
+
+                AuthorizeDevice(req.RequesterDeviceId, req.RequesterName);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _pendingAuthPrompts);
+                _airDropService.NotifyExternalActivityChanged();
+            }
+        }
+
+        // Accepting incoming KVM cancels any outgoing Master KVM session on this PC and returns cursor locally.
+        ActiveKvmSession? existing;
+        lock (_sessionLock) existing = _session;
+        if (existing is not null)
+        {
+            if (existing.Role == KvmRole.Master)
+            {
+                Disconnect(disableAutoReconnect: true, reason: "UserDisconnected");
+            }
+            else if (string.Equals(existing.PeerDeviceId, req.RequesterDeviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                Disconnect(disableAutoReconnect: false, reason: "Replaced");
+            }
+            else
+            {
+                await SendRejectSafeAsync(stream, req.SessionId, "Busy", ct).ConfigureAwait(false);
+                return;
+            }
+        }
+        else if (_settingsStore.Current.KvmEnabled)
+        {
+            _settingsStore.Update(s => s.KvmEnabled = false);
+            UpdateReconnectTimer();
+        }
+
+        ConfigureSocket(socket);
+        using var ecdh = new RemoteEcdhKeyPair();
+        byte[] shared = ecdh.DeriveSharedSecret(req.PublicKeyBase64);
+        byte[] clientNonce = Convert.FromBase64String(req.ClientNonceBase64);
+        byte[] serverNonce = RemoteEcdhKeyPair.CreateRandomNonce(16);
+        var keys = RemoteSessionKeys.Derive(shared, clientNonce, serverNonce, "kvm");
+        var crypto = new RemoteCryptoChannel(stream, keys, isHost: true);
+
+        // Secondary NEVER writes KvmEnabled / KvmPairedDeviceId / KvmPeerEdge into AppSettings!
+        _peerEdge = KvmEdgeHelper.Opposite(req.RequesterEdgeOfPeer);
+        string peerName = string.IsNullOrWhiteSpace(req.RequesterName) ? remoteIp : req.RequesterName;
+
+        var accept = new KvmConnectAcceptPayload
+        {
+            ProtocolVersion = 1,
+            SessionId = req.SessionId,
+            AccepterDeviceId = _airDropService.DeviceId,
+            AccepterName = _airDropService.GetEffectiveDeviceName(),
+            PublicKeyBase64 = ecdh.PublicKeyBase64,
+            ServerNonceBase64 = Convert.ToBase64String(serverNonce)
+        };
+        await AirDropFraming.WriteJsonFrameAsync(stream, AirDropCommand.KvmConnectAccept, accept, ct).ConfigureAwait(false);
+
+        var session = new ActiveKvmSession(req.SessionId, KvmRole.Secondary, req.RequesterDeviceId, peerName, socket, crypto);
+        StartSession(session);
+
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, session.Cts.Token);
+            using var reg = AirDropFraming.BindSocketCancellation(socket, linked.Token);
+            await Task.Delay(Timeout.Infinite, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private void StartSession(ActiveKvmSession session)
+    {
+        lock (_sessionLock)
+        {
+            _session = session;
+            _role = session.Role;
+            _activeInjector = _injectorFactory();
+            _state = KvmConnectionState.ConnectedIdle;
+            _isSuspendedByRemoteDesktop = _remoteDesktopService.HasActiveSession;
+        }
+
+        _edgeEngine.ResetLocalPush();
+        RefreshDisplaysIfNeeded(force: true);
+
+        // ONLY Master installs the local Raw Input / edge-crossing hook.
+        // Secondary acts passively and can NEVER hijack Master.
+        if (_enableInputHooks && session.Role == KvmRole.Master)
+        {
+            var hook = new KvmInputHook();
+            hook.LocalPhysicalMouseDeltaObserved += OnLocalPhysicalMouseDeltaObserved;
+            hook.RemoteMouseDeltaCaptured += OnRemoteMouseDeltaCaptured;
+            hook.RemoteMouseButtonCaptured += OnRemoteMouseButtonCaptured;
+            hook.RemoteMouseWheelCaptured += OnRemoteMouseWheelCaptured;
+            hook.RemoteKeyCaptured += OnRemoteKeyCaptured;
+            hook.EmergencyEscapeRequested += OnEmergencyEscapeRequested;
+            hook.SetPaused(_isPaused || _isSuspendedByRemoteDesktop);
+            hook.Start();
+            _hook = hook;
+        }
+
+        _ = Task.Run(() => SendLoopAsync(session));
+        _ = Task.Run(() => ReceiveLoopAsync(session));
+        _ = Task.Run(() => HeartbeatLoopAsync(session));
+
+        RaiseStateChanged();
+        UpdateReconnectTimer();
+        _airDropService.NotifyExternalActivityChanged();
+    }
+
+    private async Task SendLoopAsync(ActiveKvmSession session)
+    {
+        var ct = session.Cts.Token;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await session.SendSignal.WaitAsync(ct).ConfigureAwait(false);
+                while (!ct.IsCancellationRequested)
+                {
+                    if (session.HighQueue.TryDequeue(out var hi))
+                    {
+                        await session.Channel.SendAsync(hi.Type, hi.Payload, ct).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    bool hasDelta = false;
+                    int dx = 0, dy = 0;
+                    uint deltaEpoch = 0;
+                    lock (session.DeltaLock)
+                    {
+                        if (session.HasPendingDelta)
+                        {
+                            hasDelta = true;
+                            dx = session.PendingDx;
+                            dy = session.PendingDy;
+                            deltaEpoch = session.PendingDeltaEpoch;
+                            session.HasPendingDelta = false;
+                            session.PendingDx = 0;
+                            session.PendingDy = 0;
+                        }
+                    }
+
+                    if (hasDelta && (dx != 0 || dy != 0))
+                    {
+                        short sdx = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, dx));
+                        short sdy = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, dy));
+                        await session.Channel.SendAsync(
+                            RemoteFrameType.KvmMouseDelta,
+                            KvmWireProtocol.EncodeMouseDelta(new KvmMouseDeltaMessage(sdx, sdy, deltaEpoch)),
+                            ct).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    if (session.LowQueue.TryDequeue(out var lo))
+                    {
+                        await session.Channel.SendAsync(lo.Type, lo.Payload, ct).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (Volatile.Read(ref session.ClosedFlag) == 0)
+                AppLogger.LogError("CrossScreenKvmService.SendLoop", ex);
+            TearDownSessionIfActive(session, "SendError");
+        }
+    }
+
+    private async Task ReceiveLoopAsync(ActiveKvmSession session)
+    {
+        var ct = session.Cts.Token;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var frame = await session.Channel.ReceiveAsync(ct).ConfigureAwait(false);
+                if (frame is null) break;
+
+                Interlocked.Exchange(ref session.LastActivityTickMs, Environment.TickCount);
+                HandleFrame(session, frame.Value);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (Volatile.Read(ref session.ClosedFlag) == 0)
+                AppLogger.LogError("CrossScreenKvmService.ReceiveLoop", ex);
+        }
+        finally
+        {
+            TearDownSessionIfActive(session, "Disconnected");
+        }
+    }
+
+    private async Task HeartbeatLoopAsync(ActiveKvmSession session)
+    {
+        var ct = session.Cts.Token;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(PingIntervalMs, ct).ConfigureAwait(false);
+                long nowMs = _clock.ElapsedMilliseconds;
+                Volatile.Write(ref session.LastPingSentMs, nowMs);
+                session.EnqueueHigh(RemoteFrameType.Ping, RemoteWireProtocol.EncodePingPong(nowMs));
+
+                long elapsed = unchecked((uint)(Environment.TickCount - (int)Interlocked.Read(ref session.LastActivityTickMs)));
+                if (elapsed > HeartbeatTimeoutMs)
+                {
+                    TearDownSessionIfActive(session, "HeartbeatTimeout");
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private void HandleFrame(ActiveKvmSession session, RemoteDecryptedFrame frame)
+    {
+        switch (frame.Type)
+        {
+            case RemoteFrameType.KvmEnter:
+            {
+                if (session.Role != KvmRole.Secondary)
+                    break;
+
+                var msg = KvmWireProtocol.DecodeEnter(frame.Payload, frame.Length);
+                var displays = RefreshDisplaysIfNeeded(force: true);
+                var (sx, sy) = KvmEdgeCrossingEngine.ComputeEntryLandingPoint(displays, msg.EntryEdge, msg.EntryRatio);
+                _activeEpoch = msg.Epoch;
+                _remoteReturnEdge = msg.EntryEdge;
+                _remoteVirtualX = sx;
+                _remoteVirtualY = sy;
+                _edgeEngine.ResetRemotePush(_clock.ElapsedMilliseconds);
+                _activeInjector?.InjectAbsolutePixelMove(sx, sy);
+                _activeInjector?.WakeCursorVisibility();
+                _state = KvmConnectionState.ControlledByPeer;
+                RaiseStateChanged();
+                break;
+            }
+
+            case RemoteFrameType.KvmLeave:
+            {
+                var msg = KvmWireProtocol.DecodeLeave(frame.Payload, frame.Length);
+                if (msg.Epoch != _activeEpoch)
+                    break;
+
+                if (session.Role == KvmRole.Master && _state == KvmConnectionState.ControllingPeer)
+                {
+                    var displays = RefreshDisplaysIfNeeded(force: false);
+                    var (rx, ry) = _edgeEngine.ComputeReturnLandingPoint(displays, _peerEdge, msg.ExitRatio, _clock.ElapsedMilliseconds);
+                    session.ClearPendingDelta();
+                    _hook?.ExitControllingPeer(rx, ry);
+                    _state = KvmConnectionState.ConnectedIdle;
+                    ReturnedFromPeer?.Invoke(this, session.PeerName);
+                    RaiseStateChanged();
+                }
+                else if (session.Role == KvmRole.Secondary && _state == KvmConnectionState.ControlledByPeer)
+                {
+                    try { _activeInjector?.ReleaseAllInputs(); } catch { }
+                    _state = KvmConnectionState.ConnectedIdle;
+                    RaiseStateChanged();
+                }
+                break;
+            }
+
+            case RemoteFrameType.KvmMouseDelta:
+            {
+                var msg = KvmWireProtocol.DecodeMouseDelta(frame.Payload, frame.Length);
+                if (session.Role != KvmRole.Secondary || _state != KvmConnectionState.ControlledByPeer || msg.Epoch != _activeEpoch)
+                    break;
+
+                var displays = RefreshDisplaysIfNeeded(force: false);
+                _edgeEngine.EvaluateRemoteMoveAndReturn(
+                    _remoteVirtualX,
+                    _remoteVirtualY,
+                    msg.Dx,
+                    msg.Dy,
+                    _remoteReturnEdge,
+                    displays,
+                    _clock.ElapsedMilliseconds,
+                    out double cx,
+                    out double cy,
+                    out bool shouldReturn,
+                    out float exitRatio);
+
+                if (shouldReturn)
+                {
+                    try { _activeInjector?.ReleaseAllInputs(); } catch { }
+                    _state = KvmConnectionState.ConnectedIdle;
+                    session.EnqueueHigh(RemoteFrameType.KvmLeave, KvmWireProtocol.EncodeLeave(new KvmLeaveMessage(exitRatio, _activeEpoch)));
+                    RaiseStateChanged();
+                }
+                else
+                {
+                    _remoteVirtualX = cx;
+                    _remoteVirtualY = cy;
+                    _activeInjector?.InjectAbsolutePixelMove((int)Math.Round(cx), (int)Math.Round(cy));
+                }
+                break;
+            }
+
+            case RemoteFrameType.KvmMouseButton:
+            {
+                var msg = KvmWireProtocol.DecodeMouseButton(frame.Payload, frame.Length);
+                if (session.Role == KvmRole.Secondary && _state == KvmConnectionState.ControlledByPeer && msg.Epoch == _activeEpoch)
+                    _activeInjector?.InjectCurrentMouseButton(msg.Button, msg.IsDown);
+                break;
+            }
+
+            case RemoteFrameType.KvmMouseWheel:
+            {
+                var msg = KvmWireProtocol.DecodeMouseWheel(frame.Payload, frame.Length);
+                if (session.Role == KvmRole.Secondary && _state == KvmConnectionState.ControlledByPeer && msg.Epoch == _activeEpoch)
+                    _activeInjector?.InjectCurrentMouseWheel(msg.DeltaY, msg.DeltaX);
+                break;
+            }
+
+            case RemoteFrameType.KeyEvent:
+            {
+                if (session.Role == KvmRole.Secondary && _state == KvmConnectionState.ControlledByPeer)
+                {
+                    var key = RemoteWireProtocol.DecodeKeyEvent(frame.Payload, frame.Length);
+                    _activeInjector?.InjectKey(key.VirtualKey, key.ScanCode, key.Flags);
+                }
+                break;
+            }
+
+            case RemoteFrameType.ReleaseAllInputs:
+                try { _activeInjector?.ReleaseAllInputs(); } catch { }
+                break;
+
+            case RemoteFrameType.KvmEdgeConfig:
+            {
+                if (session.Role == KvmRole.Secondary)
+                {
+                    var cfg = KvmWireProtocol.DecodeEdgeConfig(frame.Payload, frame.Length);
+                    _peerEdge = KvmEdgeHelper.Opposite(cfg.SenderEdgeOfPeer);
+                    RaiseStateChanged();
+                }
+                break;
+            }
+
+            case RemoteFrameType.ClipboardSync:
+            {
+                if (!_settingsStore.Current.KvmClipboardSync) break;
+                var clip = RemoteWireProtocol.DeserializeJson<RemoteClipboardPayload>(frame.Payload, frame.Length);
+                if (clip is not null)
+                    ClipboardReceived?.Invoke(this, clip);
+                break;
+            }
+
+            case RemoteFrameType.ClipboardFileStart:
+            {
+                if (!_settingsStore.Current.KvmClipboardSync) break;
+                var start = RemoteWireProtocol.DeserializeJson<RemoteClipboardFileBatchStartPayload>(frame.Payload, frame.Length);
+                if (start is not null)
+                    session.ClipFileReceiver.HandleStart(start);
+                break;
+            }
+
+            case RemoteFrameType.ClipboardFileChunk:
+            {
+                if (!_settingsStore.Current.KvmClipboardSync) break;
+                var chunk = RemoteWireProtocol.DecodeClipboardFileChunk(frame.Payload, frame.Length);
+                session.ClipFileReceiver.HandleChunk(chunk);
+                break;
+            }
+
+            case RemoteFrameType.ClipboardFileComplete:
+            {
+                if (!_settingsStore.Current.KvmClipboardSync) break;
+                var complete = RemoteWireProtocol.DeserializeJson<RemoteClipboardFileBatchCompletePayload>(frame.Payload, frame.Length);
+                if (complete is not null)
+                {
+                    var ready = session.ClipFileReceiver.HandleComplete(complete);
+                    if (ready is not null)
+                        ClipboardFilesReceived?.Invoke(this, ready);
+                }
+                break;
+            }
+
+            case RemoteFrameType.Ping:
+            {
+                long ts = RemoteWireProtocol.DecodePingPong(frame.Payload, frame.Length);
+                session.EnqueueHigh(RemoteFrameType.Pong, RemoteWireProtocol.EncodePingPong(ts));
+                break;
+            }
+
+            case RemoteFrameType.Pong:
+            {
+                long ts = RemoteWireProtocol.DecodePingPong(frame.Payload, frame.Length);
+                int rtt = (int)Math.Max(0, Math.Min(9999, _clock.ElapsedMilliseconds - ts));
+                session.RttMs = rtt;
+                break;
+            }
+
+            case RemoteFrameType.Disconnect:
+            {
+                var disc = RemoteWireProtocol.DeserializeJson<RemoteDisconnectPayload>(frame.Payload, frame.Length);
+                string reason = disc?.ReasonCode ?? "PeerClosed";
+                bool disableAutoReconnect = session.Role == KvmRole.Master &&
+                                            reason is "UserDisconnected" or "SecondaryEnded" or "Disabled" or "Revoked";
+                TearDownSessionIfActive(session, reason, disableAutoReconnect);
+                break;
+            }
+        }
+    }
+
+    private void OnLocalPhysicalMouseDeltaObserved(int cursorX, int cursorY, int rawDx, int rawDy)
+    {
+        if (_role != KvmRole.Master || _state != KvmConnectionState.ConnectedIdle || _isPaused || _isSuspendedByRemoteDesktop)
+            return;
+
+        ActiveKvmSession? s;
+        lock (_sessionLock) s = _session;
+        if (s is null || s.Role != KvmRole.Master) return;
+
+        var displays = RefreshDisplaysIfNeeded(force: false);
+        if (_edgeEngine.EvaluateLocalEdgePush(cursorX, cursorY, rawDx, rawDy, _peerEdge, displays, _clock.ElapsedMilliseconds, out float entryRatio))
+            EnterControllingPeer(s, entryRatio, displays);
+    }
+
+    public bool TryTriggerEdgeCrossingForTest(float entryRatio)
+    {
+        ActiveKvmSession? s;
+        lock (_sessionLock) s = _session;
+        if (s is null || s.Role != KvmRole.Master || _state != KvmConnectionState.ConnectedIdle) return false;
+        EnterControllingPeer(s, entryRatio, RefreshDisplaysIfNeeded(force: false));
+        return true;
+    }
+
+    public void SimulateLocalMouseDeltaForTest(int cursorX, int cursorY, int rawDx, int rawDy) =>
+        OnLocalPhysicalMouseDeltaObserved(cursorX, cursorY, rawDx, rawDy);
+
+    public void SendMouseDeltaForTest(short dx, short dy) => OnRemoteMouseDeltaCaptured(dx, dy);
+    public void SendMouseButtonForTest(RemoteMouseButtonKind btn, bool down) => OnRemoteMouseButtonCaptured(btn, down);
+    public void SendMouseWheelForTest(short dy, short dx) => OnRemoteMouseWheelCaptured(dy, dx);
+    public void SendKeyForTest(ushort vk, ushort scan, RemoteKeyFlags flags) => OnRemoteKeyCaptured(vk, scan, flags);
+    public void TriggerEmergencyEscapeForTest() => OnEmergencyEscapeRequested();
+
+    private void EnterControllingPeer(ActiveKvmSession session, float entryRatio, List<RemoteDisplayInfo> displays)
+    {
+        var primary = displays.FirstOrDefault(d => d.IsPrimary) ?? displays.FirstOrDefault();
+        int parkX = primary is not null ? primary.Left + primary.Width / 2 : 500;
+        int parkY = primary is not null ? primary.Top + primary.Height / 2 : 500;
+
+        uint epoch = ++_activeEpoch;
+        _state = KvmConnectionState.ControllingPeer;
+        _hook?.EnterControllingPeer(parkX, parkY);
+
+        var entryEdge = KvmEdgeHelper.Opposite(_peerEdge);
+        session.EnqueueHigh(RemoteFrameType.KvmEnter, KvmWireProtocol.EncodeEnter(new KvmEnterMessage(entryEdge, entryRatio, epoch)));
+        EdgeCrossedToPeer?.Invoke(this, session.PeerName);
+        RaiseStateChanged();
+    }
+
+    private void ExitControllingToLocal(bool sendLeave, bool notifyReturn)
+    {
+        ActiveKvmSession? s;
+        lock (_sessionLock) s = _session;
+        var displays = RefreshDisplaysIfNeeded(force: false);
+        var primary = displays.FirstOrDefault(d => d.IsPrimary) ?? displays.FirstOrDefault();
+        int cx = primary is not null ? primary.Left + primary.Width / 2 : 500;
+        int cy = primary is not null ? primary.Top + primary.Height / 2 : 500;
+
+        s?.ClearPendingDelta();
+        _hook?.ExitControllingPeer(cx, cy);
+        _edgeEngine.StartReturnCooldown(_clock.ElapsedMilliseconds);
+        _state = s is not null ? KvmConnectionState.ConnectedIdle : KvmConnectionState.Disconnected;
+
+        if (sendLeave && s is not null)
+        {
+            s.EnqueueHigh(RemoteFrameType.ReleaseAllInputs, Array.Empty<byte>());
+            s.EnqueueHigh(RemoteFrameType.KvmLeave, KvmWireProtocol.EncodeLeave(new KvmLeaveMessage(0.5f, _activeEpoch)));
+        }
+
+        if (notifyReturn && s is not null)
+            ReturnedFromPeer?.Invoke(this, s.PeerName);
+        RaiseStateChanged();
+    }
+
+    private void OnRemoteMouseDeltaCaptured(short dx, short dy)
+    {
+        if (_role != KvmRole.Master || _state != KvmConnectionState.ControllingPeer) return;
+        ActiveKvmSession? s;
+        lock (_sessionLock) s = _session;
+        s?.AccumulateDelta(dx, dy, _activeEpoch);
+    }
+
+    private void OnRemoteMouseButtonCaptured(RemoteMouseButtonKind button, bool isDown)
+    {
+        if (_role != KvmRole.Master || _state != KvmConnectionState.ControllingPeer) return;
+        ActiveKvmSession? s;
+        lock (_sessionLock) s = _session;
+        s?.EnqueueHigh(RemoteFrameType.KvmMouseButton, KvmWireProtocol.EncodeMouseButton(new KvmMouseButtonMessage(button, isDown, _activeEpoch)));
+    }
+
+    private void OnRemoteMouseWheelCaptured(short deltaY, short deltaX)
+    {
+        if (_role != KvmRole.Master || _state != KvmConnectionState.ControllingPeer) return;
+        ActiveKvmSession? s;
+        lock (_sessionLock) s = _session;
+        s?.EnqueueHigh(RemoteFrameType.KvmMouseWheel, KvmWireProtocol.EncodeMouseWheel(new KvmMouseWheelMessage(deltaY, deltaX, _activeEpoch)));
+    }
+
+    private void OnRemoteKeyCaptured(ushort vk, ushort scan, RemoteKeyFlags flags)
+    {
+        if (_role != KvmRole.Master || _state != KvmConnectionState.ControllingPeer) return;
+        ActiveKvmSession? s;
+        lock (_sessionLock) s = _session;
+        s?.EnqueueHigh(RemoteFrameType.KeyEvent, RemoteWireProtocol.EncodeKeyEvent(new RemoteKeyMessage(vk, scan, flags)));
+    }
+
+    private void OnEmergencyEscapeRequested()
+    {
+        if (_role != KvmRole.Master || _state != KvmConnectionState.ControllingPeer) return;
+        ExitControllingToLocal(sendLeave: true, notifyReturn: false);
+        EmergencyEscaped?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RestoreMasterCursorToLocalDisplay(IRemoteInputInjector? injector)
+    {
+        var displays = RefreshDisplaysIfNeeded(force: false);
+        var primary = displays.FirstOrDefault(d => d.IsPrimary) ?? displays.FirstOrDefault();
+        int cx = primary is not null ? primary.Left + primary.Width / 2 : 500;
+        int cy = primary is not null ? primary.Top + primary.Height / 2 : 500;
+        try { injector?.InjectAbsolutePixelMove(cx, cy); } catch { }
+        try { injector?.WakeCursorVisibility(); } catch { }
+    }
+
+    private void TearDownSessionIfActive(ActiveKvmSession session, string reason, bool disableAutoReconnect = false)
+    {
+        bool owned;
+        bool wasControlling;
+        IRemoteInputInjector? prevInjector = null;
+        lock (_sessionLock)
+        {
+            owned = ReferenceEquals(_session, session);
+            wasControlling = owned && _state == KvmConnectionState.ControllingPeer;
+            if (owned)
+            {
+                prevInjector = _activeInjector;
+                _session = null;
+                _activeInjector = null;
+                _role = KvmRole.None;
+                _state = KvmConnectionState.Disconnected;
+            }
+        }
+
+        session.Dispose();
+        if (!owned) return;
+
+        if (disableAutoReconnect)
+        {
+            _settingsStore.Update(s => s.KvmEnabled = false);
+            _isPaused = false;
+        }
+
+        bool wasMasterControlling = session.Role == KvmRole.Master && wasControlling;
+        if (wasControlling)
+            _hook?.ExitControllingPeer();
+
+        try { _hook?.Dispose(); } catch { }
+        _hook = null;
+
+        if (wasMasterControlling)
+            RestoreMasterCursorToLocalDisplay(prevInjector);
+
+        try { prevInjector?.ReleaseAllInputs(); } catch { }
+        _edgeEngine.ResetLocalPush();
+        if (wasMasterControlling)
+            PeerDisconnectedWhileControlling?.Invoke(this, session.PeerName);
+        RaiseStateChanged();
+        UpdateReconnectTimer();
+        _airDropService.NotifyExternalActivityChanged();
+    }
+
+    private void OnPeersChanged(object? sender, EventArgs e) => _ = TryAutoReconnectAsync();
+
+    private void OnRemoteDesktopActivityChanged(object? sender, bool active)
+    {
+        _isSuspendedByRemoteDesktop = active;
+        if (active && _state == KvmConnectionState.ControllingPeer)
+            ExitControllingToLocal(sendLeave: true, notifyReturn: false);
+        _hook?.SetPaused(_isPaused || active);
+        RaiseStateChanged();
+    }
+
+    private void OnSettingsChanged(object? sender, AppSettings settings)
+    {
+        if (_disposed) return;
+        if (_role == KvmRole.Master)
+            _peerEdge = settings.KvmPeerEdge;
+        if (!settings.KvmEnabled && _session?.Role == KvmRole.Master)
+            Disconnect(disableAutoReconnect: false, reason: "Disabled");
+        else if (_session is { Role: KvmRole.Secondary } sec &&
+                 !settings.KvmAuthorizedDevices.Any(d => string.Equals(d.DeviceId, sec.PeerDeviceId, StringComparison.OrdinalIgnoreCase)))
+            Disconnect(disableAutoReconnect: false, reason: "Revoked");
+        else if (settings.KvmEnabled && _session is null)
+            UpdateReconnectTimer();
+    }
+
+    private void OnReconnectTimerTick(object? state) => _ = TryAutoReconnectAsync();
+
+    private void UpdateReconnectTimer()
+    {
+        if (_disposed) return;
+        bool shouldPoll = _settingsStore.Current.KvmEnabled &&
+                          !string.IsNullOrWhiteSpace(_settingsStore.Current.KvmPairedDeviceId) &&
+                          _session is null;
+        try
+        {
+            _reconnectTimer?.Change(
+                shouldPoll ? TimeSpan.FromSeconds(4) : Timeout.InfiniteTimeSpan,
+                shouldPoll ? TimeSpan.FromSeconds(4) : Timeout.InfiniteTimeSpan);
+        }
+        catch { }
+    }
+
+    private async Task TryAutoReconnectAsync()
+    {
+        if (_disposed || _session is not null || !_settingsStore.Current.KvmEnabled)
+            return;
+
+        string? pairedId = _settingsStore.Current.KvmPairedDeviceId;
+        if (string.IsNullOrWhiteSpace(pairedId)) return;
+        if (Interlocked.Exchange(ref _reconnectingFlag, 1) != 0) return;
+
+        try
+        {
+            var peer = _airDropService.GetPeers()
+                .FirstOrDefault(p => string.Equals(p.DeviceId, pairedId, StringComparison.OrdinalIgnoreCase));
+            if (peer is null) return;
+            await ConnectToPeerCoreAsync(peer, _settingsStore.Current.KvmPeerEdge, isAutoReconnect: true, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch { }
+        finally
+        {
+            Interlocked.Exchange(ref _reconnectingFlag, 0);
+        }
+    }
+
+    private List<RemoteDisplayInfo> RefreshDisplaysIfNeeded(bool force)
+    {
+        long nowMs = _clock.ElapsedMilliseconds;
+        lock (_displayCacheLock)
+        {
+            if (force || _cachedDisplays.Count == 0 || (nowMs - _lastDisplayRefreshMs) >= 3000)
+            {
+                try
+                {
+                    var list = _displayEnumerator();
+                    if (list is { Count: > 0 })
+                        _cachedDisplays = list;
+                }
+                catch { }
+                _lastDisplayRefreshMs = nowMs;
+            }
+            return _cachedDisplays;
+        }
+    }
+
+    private static void ConfigureSocket(Socket socket)
+    {
+        try { socket.NoDelay = true; } catch { }
+        try { socket.SendBufferSize = 64 * 1024; } catch { }
+        try { socket.ReceiveBufferSize = 64 * 1024; } catch { }
+        try { socket.SendTimeout = 10_000; } catch { }
+        try { socket.ReceiveTimeout = 15_000; } catch { }
+    }
+
+    private static Task SendRejectSafeAsync(Stream stream, string sessionId, string reasonCode, CancellationToken ct)
+    {
+        try
+        {
+            return AirDropFraming.WriteJsonFrameAsync(
+                stream,
+                AirDropCommand.KvmConnectReject,
+                new KvmConnectRejectPayload { SessionId = sessionId, ReasonCode = reasonCode },
+                ct);
+        }
+        catch { return Task.CompletedTask; }
+    }
+
+    private void RaiseStateChanged() => StateChanged?.Invoke(this, GetStatusSnapshot());
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        try { _reconnectTimer?.Dispose(); } catch { }
+        _reconnectTimer = null;
+        _airDropService.PeersChanged -= OnPeersChanged;
+        _remoteDesktopService.ActivityChanged -= OnRemoteDesktopActivityChanged;
+        _settingsStore.SettingsChanged -= OnSettingsChanged;
+        Disconnect(disableAutoReconnect: false, reason: "Disposed");
+        _airDropService.KvmActivityHoldProvider = null;
+        _airDropService.AttachKvmServerHandler(null);
+        if (ReferenceEquals(_airDropService.Kvm, this))
+            _airDropService.Kvm = null;
+    }
+}

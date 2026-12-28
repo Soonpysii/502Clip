@@ -147,6 +147,7 @@ public partial class SettingsWindow : Window
             RemoteBackgroundStandbyCheckBox.IsChecked = settings.RemoteDesktopAllowBackgroundStandby;
             RemoteClipboardSyncCheckBox.IsChecked = settings.RemoteDesktopClipboardSync;
             RefreshRemoteAuthorizedList();
+            RefreshKvmAuthorizedList();
 
             RefreshDbStats();
             RefreshShotCacheStats();
@@ -172,6 +173,7 @@ public partial class SettingsWindow : Window
             RefreshGripPetList((GripPetComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? _settingsStore.Current.GripPetId);
             RefreshLocalizedHeaders();
             RefreshRemoteAuthorizedList();
+            RefreshKvmAuthorizedList();
         }
     }
 
@@ -471,6 +473,72 @@ public partial class SettingsWindow : Window
     {
         _settingsStore.Update(s => s.RemoteDesktopAuthorizedDevices.Clear());
         RefreshRemoteAuthorizedList();
+    }
+
+    private void RefreshKvmAuthorizedList()
+    {
+        KvmAuthorizedListPanel.Children.Clear();
+        var devices = _settingsStore.Current.KvmAuthorizedDevices;
+        ClearKvmAuthBtn.Visibility = devices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        if (devices.Count == 0)
+        {
+            var empty = new TextBlock
+            {
+                Text = AppLocalization.T("Str_Kvm_AuthorizedEmpty"),
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap
+            };
+            empty.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+            KvmAuthorizedListPanel.Children.Add(empty);
+            return;
+        }
+
+        foreach (var dev in devices)
+        {
+            var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var label = new TextBlock
+            {
+                Text = dev.DeviceName,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+            Grid.SetColumn(label, 0);
+
+            string capturedId = dev.DeviceId;
+            var removeBtn = new System.Windows.Controls.Button
+            {
+                Content = AppLocalization.T("Str_Kvm_BtnRevoke"),
+                MinHeight = 24,
+                Height = 24,
+                Padding = new Thickness(9, 0, 9, 0),
+                FontSize = 11,
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            removeBtn.SetResourceReference(FrameworkElement.StyleProperty, "SecondaryButtonStyle");
+            removeBtn.Click += (_, _) =>
+            {
+                _settingsStore.Update(s => s.KvmAuthorizedDevices.RemoveAll(
+                    d => string.Equals(d.DeviceId, capturedId, StringComparison.OrdinalIgnoreCase)));
+                RefreshKvmAuthorizedList();
+            };
+            Grid.SetColumn(removeBtn, 1);
+
+            row.Children.Add(label);
+            row.Children.Add(removeBtn);
+            KvmAuthorizedListPanel.Children.Add(row);
+        }
+    }
+
+    private void ClearKvmAuthorized_Click(object sender, RoutedEventArgs e)
+    {
+        _settingsStore.Update(s => s.KvmAuthorizedDevices.Clear());
+        RefreshKvmAuthorizedList();
     }
 
     private void RepoHyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)

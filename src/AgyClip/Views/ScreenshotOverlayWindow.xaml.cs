@@ -10,6 +10,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using AgyClip.Models;
 using AgyClip.Native;
+using AgyClip.Native.RemoteDesktop;
 using AgyClip.Services;
 using AgyClip.Views.Controllers;
 using Cursor = System.Windows.Input.Cursor;
@@ -27,6 +28,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private readonly Win32ScreenCapture.CapturedDesktop _desktop;
     private readonly Rectangle _virtualBoundsPx;
+    private readonly List<RemoteDisplayInfo> _displaysPx;
     private readonly Win32WindowElementDetector.WindowSnapSession? _snapSession;
     private readonly IReadOnlyList<Win32WindowElementDetector.SnapTarget> _snapTargets;
     private readonly WriteableBitmap _magnifierBitmap;
@@ -85,6 +87,7 @@ public partial class ScreenshotOverlayWindow : Window
         InitializeComponent();
         _desktop = desktop;
         _virtualBoundsPx = desktop.VirtualBoundsPx;
+        _displaysPx = RemoteDisplayEnumerator.EnumerateDisplays();
         _snapSession = snapSession;
         _snapTargets = snapSession?.FlatTargets ?? Array.Empty<Win32WindowElementDetector.SnapTarget>();
         _magnifierBitmap = new WriteableBitmap(MagnifierGridSize, MagnifierGridSize, 96, 96, PixelFormats.Bgr32, null);
@@ -258,10 +261,13 @@ public partial class ScreenshotOverlayWindow : Window
     {
         _onOverlayVisible?.Invoke();
 
-        var hwnd = new WindowInteropHelper(this).Handle;
-        Win32WindowStyles.ForceForegroundWindow(hwnd);
-        Activate();
-        Mouse.Synchronize();
+        if (_dragMode == SelectionDragMode.None && Mouse.LeftButton != MouseButtonState.Pressed)
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            Win32WindowStyles.ForceForegroundWindow(hwnd);
+            Activate();
+            Mouse.Synchronize();
+        }
 
         var ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
         DimOverlayLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(110))
@@ -420,7 +426,15 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
 
-        _dragMode = hit;
+        if (!IsActive)
+            Activate();
+
+        BeginSelectionDrag(pt, hit);
+    }
+
+    private void BeginSelectionDrag(System.Windows.Point pt, SelectionDragMode mode)
+    {
+        _dragMode = mode;
         _startDip = pt;
         _dragOrigin = _selection;
         _commitGeneration++;
@@ -464,6 +478,23 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
 
+        // Self-heal swallowed initial MouseLeftButtonDown (e.g., popup menu, elevated app, or Alt-key focus transition)
+        if (_dragMode == SelectionDragMode.None &&
+            !_hasSelection &&
+            _annotationController.ActiveTool == AnnotationTool.None &&
+            e.LeftButton == MouseButtonState.Pressed &&
+            !(ActionToolbar.IsVisible && ActionToolbar.IsMouseOver))
+        {
+            BeginSelectionDrag(cur, SelectionDragMode.NewSelection);
+            return;
+        }
+
+        if (_dragMode != SelectionDragMode.None && e.LeftButton == MouseButtonState.Released)
+        {
+            FinishSelectionDrag(cur);
+            return;
+        }
+
         if (_dragMode == SelectionDragMode.None)
         {
             UpdateHoverCursor(cur);
@@ -472,6 +503,8 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
 
+        double maxW = ActualWidth > 0 ? ActualWidth : Width;
+        double maxH = ActualHeight > 0 ? ActualHeight : Height;
         _selection = ScreenshotSelectionGeometry.ApplyDrag(
             _dragMode,
             _dragOrigin,
@@ -479,8 +512,8 @@ public partial class ScreenshotOverlayWindow : Window
             _startDip.Y,
             cur.X,
             cur.Y,
-            ActualWidth,
-            ActualHeight);
+            maxW,
+            maxH);
 
         UpdateSelectionVisuals(_selection, showCopiedSuffix: false, showHandles: _dragMode != SelectionDragMode.NewSelection);
         if (_dragMode == SelectionDragMode.NewSelection || _dragMode != SelectionDragMode.MoveSelection)
@@ -503,7 +536,26 @@ public partial class ScreenshotOverlayWindow : Window
         }
 
         if (_dragMode == SelectionDragMode.None) return;
+        FinishSelectionDrag(e.GetPosition(OverlayCanvas));
+    }
 
+    private void RootGrid_LostMouseCapture(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_annotationController.IsDrawing)
+        {
+            _annotationController.FinishDrawing(Mouse.GetPosition(OverlayCanvas));
+            return;
+        }
+
+        if (_dragMode != SelectionDragMode.None)
+            FinishSelectionDrag(Mouse.GetPosition(OverlayCanvas));
+    }
+
+    private void FinishSelectionDrag(System.Windows.Point endPt)
+    {
+        if (_dragMode == SelectionDragMode.None) return;
+
+        // Clear _dragMode BEFORE ReleaseMouseCapture to prevent LostMouseCapture reentrancy
         _dragMode = SelectionDragMode.None;
         if (RootGrid.IsMouseCaptured)
             RootGrid.ReleaseMouseCapture();
@@ -528,7 +580,7 @@ public partial class ScreenshotOverlayWindow : Window
             SetHandlesVisibility(Visibility.Collapsed);
             InitialHintPill.Visibility = Visibility.Visible;
             SetGridCursor(_crosshairCursor);
-            UpdateAimingGuides(e.GetPosition(OverlayCanvas));
+            UpdateAimingGuides(endPt);
             return;
         }
 
@@ -540,7 +592,7 @@ public partial class ScreenshotOverlayWindow : Window
         UpdateSelectionVisuals(_selection, showCopiedSuffix: false, showHandles: true);
         PositionActionToolbar(_selection);
         AnimateToolbarEntrance();
-        UpdateHoverCursor(e.GetPosition(OverlayCanvas));
+        UpdateHoverCursor(endPt);
 
         TriggerAsyncClipboardCommit();
     }
@@ -880,8 +932,8 @@ public partial class ScreenshotOverlayWindow : Window
 
         const double hudW = 142;
         const double hudH = 160;
-        double pillLeft = x + 18 + hudW <= ActualWidth - 6 ? x + 18 : Math.Max(6, x - hudW - 14);
-        double pillTop = y + 18 + hudH <= ActualHeight - 6 ? y + 18 : Math.Max(6, y - hudH - 14);
+        var (pillLeft, pillTop) = ScreenshotSelectionGeometry.ComputeHudPosition(
+            x, y, hudW, hudH, GetMonitorBoundsInDip(), ActualWidth, ActualHeight);
         Canvas.SetLeft(CursorInfoPill, pillLeft);
         Canvas.SetTop(CursorInfoPill, pillTop);
 
@@ -1012,8 +1064,8 @@ public partial class ScreenshotOverlayWindow : Window
             ? $"{r.Width} × {r.Height} · {AppLocalization.T("Str_ShotFullScreenTag")}{levelSuffix}"
             : $"{r.Width} × {r.Height}{levelSuffix}";
         SizeBadge.Visibility = Visibility.Visible;
-        double badgeTop = dipBounds.Y >= 32 ? dipBounds.Y - 30 : dipBounds.Y + 6;
-        double badgeLeft = Net48Compat.Clamp(dipBounds.X, 4, Math.Max(4, ActualWidth - 220));
+        var (badgeLeft, badgeTop) = ScreenshotSelectionGeometry.ComputeBadgePosition(
+            dipBounds, 220, 24, GetMonitorBoundsInDip(), ActualWidth, ActualHeight);
         Canvas.SetLeft(SizeBadge, badgeLeft);
         Canvas.SetTop(SizeBadge, badgeTop);
     }
@@ -1111,8 +1163,8 @@ public partial class ScreenshotOverlayWindow : Window
             : $"{pxRect.Width} × {pxRect.Height} px";
         SizeBadge.Visibility = Visibility.Visible;
 
-        double badgeTop = bounds.Y >= 32 ? bounds.Y - 30 : bounds.Y + 6;
-        double badgeLeft = Net48Compat.Clamp(bounds.X, 4, Math.Max(4, ActualWidth - 200));
+        var (badgeLeft, badgeTop) = ScreenshotSelectionGeometry.ComputeBadgePosition(
+            bounds, 200, 24, GetMonitorBoundsInDip(), ActualWidth, ActualHeight);
         Canvas.SetLeft(SizeBadge, badgeLeft);
         Canvas.SetTop(SizeBadge, badgeTop);
     }
@@ -1144,12 +1196,30 @@ public partial class ScreenshotOverlayWindow : Window
             h.Visibility = visibility;
     }
 
+    private List<SelectionBounds> GetMonitorBoundsInDip()
+    {
+        double sx = CaptureScaleX > 0 ? CaptureScaleX : 1.0;
+        double sy = CaptureScaleY > 0 ? CaptureScaleY : 1.0;
+        var list = new List<SelectionBounds>(_displaysPx.Count);
+        for (int i = 0; i < _displaysPx.Count; i++)
+        {
+            var d = _displaysPx[i];
+            list.Add(new SelectionBounds(
+                (d.Left - _virtualBoundsPx.Left) / sx,
+                (d.Top - _virtualBoundsPx.Top) / sy,
+                d.Width / sx,
+                d.Height / sy));
+        }
+        return list;
+    }
+
     private void PositionActionToolbar(SelectionBounds b)
     {
         bool wasCollapsed = ActionToolbar.Visibility == Visibility.Collapsed;
         if (wasCollapsed)
             ActionToolbar.Visibility = Visibility.Hidden;
 
+        ActionToolbar.InvalidateMeasure();
         ActionToolbar.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
         double tbWidth = ActionToolbar.DesiredSize.Width > 0 ? ActionToolbar.DesiredSize.Width : ActionToolbar.ActualWidth;
         double tbHeight = ActionToolbar.DesiredSize.Height > 0 ? ActionToolbar.DesiredSize.Height : ActionToolbar.ActualHeight;
@@ -1160,18 +1230,10 @@ public partial class ScreenshotOverlayWindow : Window
         if (tbWidth <= 0) tbWidth = 540;
         if (tbHeight <= 0) tbHeight = 42;
 
-        double preferredLeft = tbWidth <= b.Width
-            ? b.Right - tbWidth
-            : b.X + (b.Width - tbWidth) * 0.5;
-        double left = Net48Compat.Clamp(preferredLeft, 8, Math.Max(8, ActualWidth - tbWidth - 8));
-
-        double top;
-        if (b.Bottom + 10 + tbHeight <= ActualHeight - 8)
-            top = b.Bottom + 10;
-        else if (b.Y - 10 - tbHeight >= 8)
-            top = b.Y - 10 - tbHeight;
-        else
-            top = Math.Max(8, b.Bottom - tbHeight - 10);
+        double canvasW = ActualWidth > 0 ? ActualWidth : Width;
+        double canvasH = ActualHeight > 0 ? ActualHeight : Height;
+        var (left, top) = ScreenshotSelectionGeometry.ComputeToolbarPosition(
+            b, tbWidth, tbHeight, GetMonitorBoundsInDip(), canvasW, canvasH);
 
         Canvas.SetLeft(ActionToolbar, left);
         Canvas.SetTop(ActionToolbar, top);

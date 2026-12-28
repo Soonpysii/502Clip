@@ -5,6 +5,44 @@
              Background="Transparent"
              AllowDrop="True">
 
+    <UserControl.Resources>
+        <Style x:Key="KvmDirectionTileStyle" TargetType="RadioButton">
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Margin" Value="3" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="Background" Value="{DynamicResource BgPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BrandOrangeBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BrandOrangeBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BrandOrangeBrush}" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -547,6 +585,114 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Cross-Screen Software KVM Config Sub-Panel (Seamless inside Row 2) -->
+                <Border x:Name="KvmConfigCard"
+                        Visibility="Collapsed"
+                        Panel.ZIndex="12"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Margin="0">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12,10" Focusable="False" FocusVisualStyle="{x:Null}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="{DynamicResource Str_Kvm_Title}" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                <Button HorizontalAlignment="Right"
+                                        Style="{StaticResource IconButtonStyle}"
+                                        Width="24" Height="24"
+                                        ToolTip="{DynamicResource Str_Close}"
+                                        Click="CloseKvmPanel_Click">
+                                    <Path Data="{StaticResource IconCloseGeo}" Width="9" Height="9" Stretch="Uniform"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                </Button>
+                            </Grid>
+
+                            <Border CornerRadius="9" Padding="10,8" Margin="0,0,0,10"
+                                    Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse x:Name="KvmPanelStatusDot" Grid.Column="0" Width="7" Height="7"
+                                             Fill="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
+                                    <TextBlock x:Name="KvmPanelPeerText" Grid.Column="1" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="KvmPanelStateText" Grid.Column="2" FontSize="10.5"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"
+                                               Margin="6,0,0,0" />
+                                </Grid>
+                            </Border>
+
+                            <StackPanel x:Name="KvmMasterConfigPanel">
+                                <Grid Margin="0,2,0,10">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <RadioButton x:Name="KvmEdgeTopRadio" Grid.Row="0" Grid.Column="1"
+                                                 Content="{DynamicResource Str_Kvm_EdgeTop}" GroupName="KvmDirectionTiles"
+                                                 Style="{StaticResource KvmDirectionTileStyle}"
+                                                 Click="KvmDirectionTile_Click" />
+                                    <RadioButton x:Name="KvmEdgeLeftRadio" Grid.Row="1" Grid.Column="0"
+                                                 Content="{DynamicResource Str_Kvm_EdgeLeft}" GroupName="KvmDirectionTiles"
+                                                 Style="{StaticResource KvmDirectionTileStyle}"
+                                                 Click="KvmDirectionTile_Click" />
+                                    <RadioButton x:Name="KvmEdgeSelfRadio" Grid.Row="1" Grid.Column="1"
+                                                 Content="{DynamicResource Str_Kvm_SelfMonitor}" GroupName="KvmDirectionTiles"
+                                                 Style="{StaticResource KvmDirectionTileStyle}"
+                                                 IsChecked="True"
+                                                 Click="KvmDirectionTile_Click" />
+                                    <RadioButton x:Name="KvmEdgeRightRadio" Grid.Row="1" Grid.Column="2"
+                                                 Content="{DynamicResource Str_Kvm_EdgeRight}" GroupName="KvmDirectionTiles"
+                                                 Style="{StaticResource KvmDirectionTileStyle}"
+                                                 Click="KvmDirectionTile_Click" />
+                                    <RadioButton x:Name="KvmEdgeBottomRadio" Grid.Row="2" Grid.Column="1"
+                                                 Content="{DynamicResource Str_Kvm_EdgeBottom}" GroupName="KvmDirectionTiles"
+                                                 Style="{StaticResource KvmDirectionTileStyle}"
+                                                 Click="KvmDirectionTile_Click" />
+                                </Grid>
+
+                                <TextBlock x:Name="KvmHintText"
+                                           Text="{DynamicResource Str_Kvm_HintOff}"
+                                           FontSize="10.5"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           TextAlignment="Center" />
+                            </StackPanel>
+
+                            <StackPanel x:Name="KvmSecondaryInfoPanel" Visibility="Collapsed" Margin="0,6,0,0">
+                                <TextBlock x:Name="KvmSecondaryDescText"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           TextAlignment="Center"
+                                           Margin="0,0,0,12" />
+                                <UniformGrid Columns="2">
+                                    <Button Content="{DynamicResource Str_Kvm_BtnDisable}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            MinHeight="32" Height="32" Padding="8,0" FontSize="11.5" Margin="0,0,3,0"
+                                            Click="KvmDisconnect_Click" />
+                                    <Button Content="{DynamicResource Str_Kvm_BtnRevoke}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            MinHeight="32" Height="32" Padding="8,0" FontSize="11.5" Margin="3,0,0,0"
+                                            Click="KvmRevokeActive_Click" />
+                                </UniformGrid>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
                 <!-- Transfer History & Save Directory Sub-Panel (Seamless inside Row 2) -->
                 <Border x:Name="HistoryPanel"
                         Visibility="Collapsed"
@@ -616,19 +762,54 @@
                             Click="CancelTransfer_Click" />
                 </Grid>
 
-                <UniformGrid Columns="3">
+                <Border x:Name="KvmStatusStrip"
+                        Visibility="Collapsed"
+                        CornerRadius="8"
+                        Padding="8,4"
+                        Margin="0,0,0,6"
+                        Background="{DynamicResource BrandOrangeSoftBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse x:Name="KvmStripDot" Grid.Column="0" Width="6" Height="6"
+                                 Fill="{DynamicResource SuccessBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock x:Name="KvmStripText" Grid.Column="1" FontSize="10.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="2"
+                                Width="20" Height="20"
+                                Style="{StaticResource IconButtonStyle}"
+                                ToolTip="{DynamicResource Str_Kvm_BtnDisable}"
+                                Click="KvmDisconnect_Click">
+                            <Path Data="{StaticResource IconCloseGeo}" Width="8" Height="8" Stretch="Uniform"
+                                  Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <UniformGrid Columns="4">
                     <Button Content="{DynamicResource Str_AirDrop_BtnSendFiles}"
                             Style="{StaticResource PrimaryButtonStyle}"
-                            MinHeight="30" Height="30" FontSize="11.5" Padding="6,0" Margin="0,0,3,0"
+                            MinHeight="30" Height="30" FontSize="10.5" Padding="2,0" Margin="0,0,2,0"
                             Click="SendFiles_Click" />
                     <Button Content="{DynamicResource Str_AirDrop_BtnSendClipboard}"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            MinHeight="30" Height="30" FontSize="11.5" Padding="6,0" Margin="3,0,3,0"
+                            MinHeight="30" Height="30" FontSize="10.5" Padding="2,0" Margin="2,0,2,0"
                             Click="SendClipboard_Click" />
                     <Button Content="{DynamicResource Str_Remote_BtnQuickConnect}"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            MinHeight="30" Height="30" FontSize="11.5" Padding="6,0" Margin="3,0,0,0"
+                            MinHeight="30" Height="30" FontSize="10.5" Padding="2,0" Margin="2,0,2,0"
                             Click="RemoteDesktop_Click" />
+                    <Button Content="{DynamicResource Str_Kvm_BtnOpen}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="30" Height="30" FontSize="10.5" Padding="2,0" Margin="2,0,0,0"
+                            Click="ToggleKvmPanel_Click" />
                 </UniformGrid>
             </StackPanel>
         </Border>

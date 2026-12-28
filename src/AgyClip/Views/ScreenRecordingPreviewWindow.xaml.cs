@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -18,6 +19,7 @@ namespace AgyClip.Views;
 public partial class ScreenRecordingPreviewWindow : Window
 {
     private readonly ScreenRecordingResult _result;
+    private readonly bool _isSavedFile;
     private readonly DispatcherTimer _seekTimer;
     private bool _isPlaying;
     private bool _isDraggingSlider;
@@ -25,13 +27,21 @@ public partial class ScreenRecordingPreviewWindow : Window
 
     public bool WasSavedByUser { get; private set; }
 
-    public ScreenRecordingPreviewWindow(ScreenRecordingResult result)
+    public ScreenRecordingPreviewWindow(ScreenRecordingResult result, bool isSavedFile = false)
     {
         InitializeComponent();
         _result = result;
+        _isSavedFile = isSavedFile;
 
         MetaSummaryText.Text = $"{result.Width} × {result.Height} · {FormatTime(result.Duration)} · {ClipContentHelper.FormatBytes(result.FileSizeBytes)}";
         AudioTagText.Text = AppLocalization.T(result.HasAudio ? "Str_RecTagWithAudio" : "Str_RecTagMuted");
+
+        if (_isSavedFile)
+        {
+            NoticeText.Text = AppLocalization.F("Str_RecSavedPathFmt", result.FilePath);
+            NoticeText.ToolTip = result.FilePath;
+            OpenFolderBtn.Visibility = Visibility.Visible;
+        }
 
         _seekTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _seekTimer.Tick += (_, _) => UpdateSeekUi();
@@ -115,7 +125,9 @@ public partial class ScreenRecordingPreviewWindow : Window
         {
             Title = AppLocalization.T("Str_RecSaveDialogTitle"),
             Filter = "MP4 Video (*.mp4)|*.mp4",
-            FileName = $"502Clip_Record_{stamp}.mp4"
+            FileName = _isSavedFile && !string.IsNullOrWhiteSpace(_result.FilePath)
+                ? Path.GetFileName(_result.FilePath)
+                : $"502Clip_Record_{stamp}.mp4"
         };
 
         if (dialog.ShowDialog(this) == true)
@@ -146,6 +158,16 @@ public partial class ScreenRecordingPreviewWindow : Window
         {
             StatusText.Text = AppLocalization.T("Str_ToastRecSaveFailed");
         }
+    }
+
+    private void OpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (File.Exists(_result.FilePath))
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_result.FilePath}\"") { UseShellExecute = true });
+        }
+        catch { }
     }
 
     private void DiscardClose_Click(object sender, RoutedEventArgs e) => Close();

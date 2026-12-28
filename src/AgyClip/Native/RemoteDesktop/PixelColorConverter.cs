@@ -98,10 +98,77 @@ public static unsafe class PixelColorConverter
                 int u = ((-26 * rAvg - 87 * gAvg + 112 * bAvg + 128) >> 8) + 128;
                 int v = ((112 * rAvg - 102 * gAvg - 10 * bAvg + 128) >> 8) + 128;
 
+                ComputeClearTypeSafeRowUv(row0, x, evenW, out float u0, out float v0);
+                ComputeClearTypeSafeRowUv(row1, x, evenW, out float u1, out float v1);
+                if (u0 != float.MinValue && u1 != float.MinValue)
+                {
+                    u = (int)Math.Round(0.5f * (u0 + u1) + 128f);
+                    v = (int)Math.Round(0.5f * (v0 + v1) + 128f);
+                }
+
                 uvRow[x]     = ClampByte(u);
                 uvRow[x + 1] = ClampByte(v);
             }
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ComputeClearTypeSafeRowUv(byte* row, int bx, int width, out float outU, out float outV)
+    {
+        int maxX = width - 1;
+        float maxCool = 0f;
+        float maxWarm = 0f;
+        float wideSumU = 0f;
+        float wideSumV = 0f;
+        float baseU = 0f;
+        float baseV = 0f;
+
+        for (int k = -2; k <= 3; k++)
+        {
+            int sx = bx + k;
+            if (sx < 0) sx = 0;
+            else if (sx > maxX) sx = maxX;
+
+            byte* p = row + (sx << 2);
+            int b = p[0], g = p[1], r = p[2];
+            float dU = (-26 * r - 87 * g + 112 * b) * (1f / 256f);
+            float dV = (112 * r - 102 * g - 10 * b) * (1f / 256f);
+            wideSumU += dU;
+            wideSumV += dV;
+            if (k == 0 || k == 1)
+            {
+                baseU += dU;
+                baseV += dV;
+            }
+
+            if (dU > 2.55f && dV < 5.1f)
+            {
+                float cool = (dU - dV) * 0.5f;
+                if (cool > maxCool) maxCool = cool;
+            }
+            if (dU < -2.55f && dV > -5.1f)
+            {
+                float warm = (dV - dU) * 0.5f;
+                if (warm > maxWarm) maxWarm = warm;
+            }
+        }
+
+        float dipole = Math.Min(maxCool, maxWarm);
+        if (dipole <= 5.1f)
+        {
+            outU = float.MinValue;
+            outV = float.MinValue;
+            return;
+        }
+
+        float t = dipole >= 17.85f ? 1f : (dipole - 5.1f) / (17.85f - 5.1f);
+        t = t * t * (3f - 2f * t);
+        baseU *= 0.5f;
+        baseV *= 0.5f;
+        float wideU = wideSumU * (1f / 6f);
+        float wideV = wideSumV * (1f / 6f);
+        outU = baseU + (wideU - baseU) * t;
+        outV = baseV + (wideV - baseV) * t;
     }
 
     /// <summary>

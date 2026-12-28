@@ -73,12 +73,15 @@ public sealed class MediaFoundationMp4Writer : IDisposable
     public int Fps { get; }
     public bool HasAudio => _hasAudioStream;
 
-    public MediaFoundationMp4Writer(string outputMp4Path, int width, int height, int fps, bool enableAudio)
+    private readonly uint? _customBitrate;
+
+    public MediaFoundationMp4Writer(string outputMp4Path, int width, int height, int fps, bool enableAudio, uint? customBitrate = null)
     {
         // H.264 requires even dimensions >= 16
         Width = Math.Max(16, width & ~1);
         Height = Math.Max(16, height & ~1);
         Fps = Math.Max(10, Math.Min(60, fps));
+        _customBitrate = customBitrate;
 
         ThrowIfFailed(MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET), nameof(MFStartup));
         _mfStarted = true;
@@ -137,7 +140,7 @@ public sealed class MediaFoundationMp4Writer : IDisposable
             ThrowIfFailed(MFCreateMediaType(out outType), nameof(MFCreateMediaType));
             ThrowIfFailed(outType.SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video), "VideoOut.MajorType");
             ThrowIfFailed(outType.SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264), "VideoOut.SubType");
-            uint bitrate = (uint)Math.Max(2_500_000L, Math.Min(10_000_000L, (long)Width * Height * 5));
+            uint bitrate = _customBitrate ?? (uint)Math.Max(2_500_000L, Math.Min(10_000_000L, (long)Width * Height * 5));
             ThrowIfFailed(outType.SetUINT32(MF_MT_AVG_BITRATE, bitrate), "VideoOut.Bitrate");
             ThrowIfFailed(outType.SetUINT32(MF_MT_INTERLACE_MODE, 2), "VideoOut.Interlace");
             ThrowIfFailed(outType.SetUINT64(MF_MT_FRAME_SIZE, PackUInt64((uint)Width, (uint)Height)), "VideoOut.FrameSize");

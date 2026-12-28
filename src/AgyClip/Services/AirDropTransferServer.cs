@@ -602,6 +602,7 @@ public sealed class AirDropTransferServer : IDisposable
     public Func<IReadOnlyList<AirDropEndpointInfo>>? LocalEndpointsProvider { get; set; }
     public Func<Socket, Stream, int, string, CancellationToken, Task>? RemoteControlRequestHandler { get; set; }
     public Func<Socket, Stream, int, string, CancellationToken, Task>? RemoteMediaOpenHandler { get; set; }
+    public Func<Socket, Stream, int, string, CancellationToken, Task>? KvmConnectRequestHandler { get; set; }
     public int OfferTimeoutMs { get; set; } = 60000;
     public int ListeningPort => _listeningPort;
     public bool IsRunning => _cts is not null;
@@ -832,6 +833,23 @@ public sealed class AirDropTransferServer : IDisposable
                                 catch (Exception ex)
                                 {
                                     AppLogger.LogError("AirDropTransferServer.RemoteMediaOpen", ex);
+                                }
+                            }
+                            return;
+
+                        case AirDropCommand.KvmConnectRequest:
+                            if (KvmConnectRequestHandler is not null)
+                            {
+                                try
+                                {
+                                    await KvmConnectRequestHandler(socket, stream, len, remoteIp, ct).ConfigureAwait(false);
+                                }
+                                catch (OperationCanceledException) { }
+                                catch (IOException) { }
+                                catch (SocketException) { }
+                                catch (Exception ex)
+                                {
+                                    AppLogger.LogError("AirDropTransferServer.KvmConnectRequest", ex);
                                 }
                             }
                             return;

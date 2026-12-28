@@ -15,12 +15,21 @@ internal static unsafe class D3d11ShaderRuntime
     public const uint D3D11_BIND_RENDER_TARGET = 0x20;
     public const uint D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST = 4;
     public const uint D3D11_SRV_DIMENSION_TEXTURE2D = 4;
+    public const uint D3D11_RTV_DIMENSION_TEXTURE2D = 4;
     public const uint D3D11_FILTER_MIN_MAG_MIP_LINEAR = 0x15;
     public const uint D3D11_TEXTURE_ADDRESS_CLAMP = 3;
     public const uint D3D11_COMPARISON_NEVER = 1;
 
+    public const uint D3D11_BLEND_ONE = 2;
+    public const uint D3D11_BLEND_SRC_ALPHA = 5;
+    public const uint D3D11_BLEND_INV_SRC_ALPHA = 6;
+    public const uint D3D11_BLEND_OP_ADD = 1;
+    public const byte D3D11_COLOR_WRITE_ENABLE_ALL = 0x0F;
+
     public const uint DXGI_FORMAT_R16G16B16A16_FLOAT = 10;
     public const uint DXGI_FORMAT_R10G10B10A2_UNORM = 24;
+    public const uint DXGI_FORMAT_R8G8_UNORM = 49;
+    public const uint DXGI_FORMAT_R8_UNORM = 61;
     public const uint DXGI_FORMAT_B8G8R8A8_UNORM = 87;
 
     private const uint D3DCOMPILE_OPTIMIZATION_LEVEL3 = 1 << 15;
@@ -79,6 +88,16 @@ VSOut main(uint id : SV_VertexID) {
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    public struct D3D11_RENDER_TARGET_VIEW_DESC
+    {
+        public uint Format;
+        public uint ViewDimension;
+        public uint MipSlice;
+        public uint Pad0;
+        public uint Pad1;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct D3D11_SAMPLER_DESC
     {
         public uint Filter;
@@ -105,6 +124,37 @@ VSOut main(uint id : SV_VertexID) {
         public float Height;
         public float MinDepth;
         public float MaxDepth;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct D3D11_RENDER_TARGET_BLEND_DESC
+    {
+        public int BlendEnable;
+        public uint SrcBlend;
+        public uint DestBlend;
+        public uint BlendOp;
+        public uint SrcBlendAlpha;
+        public uint DestBlendAlpha;
+        public uint BlendOpAlpha;
+        public byte RenderTargetWriteMask;
+        private byte _pad0;
+        private byte _pad1;
+        private byte _pad2;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct D3D11_BLEND_DESC
+    {
+        public int AlphaToCoverageEnable;
+        public int IndependentBlendEnable;
+        public D3D11_RENDER_TARGET_BLEND_DESC RenderTarget0;
+        public D3D11_RENDER_TARGET_BLEND_DESC RenderTarget1;
+        public D3D11_RENDER_TARGET_BLEND_DESC RenderTarget2;
+        public D3D11_RENDER_TARGET_BLEND_DESC RenderTarget3;
+        public D3D11_RENDER_TARGET_BLEND_DESC RenderTarget4;
+        public D3D11_RENDER_TARGET_BLEND_DESC RenderTarget5;
+        public D3D11_RENDER_TARGET_BLEND_DESC RenderTarget6;
+        public D3D11_RENDER_TARGET_BLEND_DESC RenderTarget7;
     }
 
     [DllImport("d3dcompiler_47.dll", ExactSpelling = true)]
@@ -135,9 +185,13 @@ VSOut main(uint id : SV_VertexID) {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     public delegate int CreateRtvDel(IntPtr self, IntPtr pResource, IntPtr pDesc, out IntPtr ppRTView);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    public delegate int CreateRtvDescDel(IntPtr self, IntPtr pResource, ref D3D11_RENDER_TARGET_VIEW_DESC pDesc, out IntPtr ppRTView);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     public delegate int CreateVertexShaderDel(IntPtr self, IntPtr pShaderBytecode, UIntPtr bytecodeLength, IntPtr pClassLinkage, out IntPtr ppVertexShader);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     public delegate int CreatePixelShaderDel(IntPtr self, IntPtr pShaderBytecode, UIntPtr bytecodeLength, IntPtr pClassLinkage, out IntPtr ppPixelShader);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    public delegate int CreateBlendStateDel(IntPtr self, ref D3D11_BLEND_DESC pBlendStateDesc, out IntPtr ppBlendState);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     public delegate int CreateSamplerStateDel(IntPtr self, ref D3D11_SAMPLER_DESC pSamplerDesc, out IntPtr ppSamplerState);
 
@@ -480,11 +534,285 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         D3d11ShaderRuntime.SafeRelease(ref _device);
     }
 }
+/// <summary>
+/// GPU-only ClearType-safe BT.709 Studio BGRA8 -> NV12 shader rendering directly into R8_UNORM (Y)
+/// and R8G8_UNORM (UV) render-target views on each NV12 ring texture.
+/// Cancels opposing ClearType cool/warm subpixel dipoles across [bx-2..bx+3] so white desktop text
+/// never exhibits yellow/blue 4:2:0 halos while solid icons, photos, and CAD lines remain untouched.
+/// </summary>
+internal sealed unsafe class D3d11ClearTypeNv12Shader : IDisposable
+{
+    private const string YPsHlsl = @"
+Texture2D<float4> srcTex : register(t0);
+float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
+    float3 rgb = srcTex.Load(int3(int2(pos.xy), 0)).rgb;
+    float y = dot(rgb, float3(0.18258588, 0.61423059, 0.06200706)) + (16.0 / 255.0);
+    return float4(saturate(y), 0.0, 0.0, 1.0);
+}";
 
+    private const string UvPsHlsl = @"
+Texture2D<float4> srcTex : register(t0);
+cbuffer Params : register(b0) {
+    int width;
+    int height;
+    int pad0;
+    int pad1;
+};
+
+float2 SampleRowUv(int bx, int y) {
+    int maxX = max(0, width - 1);
+    float2 uvs[6];
+    float maxCool = 0.0;
+    float maxWarm = 0.0;
+    float2 wideSum = float2(0.0, 0.0);
+
+    [unroll]
+    for (int k = -2; k <= 3; k++) {
+        int sx = clamp(bx + k, 0, maxX);
+        float3 rgb = srcTex.Load(int3(sx, y, 0)).rgb;
+        float dU = dot(rgb, float3(-0.10064373, -0.33857195, 0.43921569));
+        float dV = dot(rgb, float3(0.43921569, -0.39894216, -0.04027352));
+        float2 uvVal = float2(dU, dV);
+        uvs[k + 2] = uvVal;
+        wideSum += uvVal;
+
+        float cool = (dU > 0.01 && dV < 0.02) ? max(0.0, (dU - dV) * 0.5) : 0.0;
+        float warm = (dU < -0.01 && dV > -0.02) ? max(0.0, (dV - dU) * 0.5) : 0.0;
+        maxCool = max(maxCool, cool);
+        maxWarm = max(maxWarm, warm);
+    }
+
+    float2 baseUv = 0.5 * (uvs[2] + uvs[3]);
+    float2 wideUv = wideSum * (1.0 / 6.0);
+    float dipole = min(maxCool, maxWarm);
+    float t = smoothstep(0.02, 0.07, dipole);
+    return lerp(baseUv, wideUv, t);
+}
+
+float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
+    int bx = int(pos.x) * 2;
+    int by = int(pos.y) * 2;
+    int y0 = clamp(by, 0, max(0, height - 1));
+    int y1 = clamp(by + 1, 0, max(0, height - 1));
+    float2 uv0 = SampleRowUv(bx, y0);
+    float2 uv1 = SampleRowUv(bx, y1);
+    float2 outUv = 0.5 * (uv0 + uv1) + (128.0 / 255.0);
+    return float4(saturate(outUv), 0.0, 1.0);
+}";
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SizeParams
+    {
+        public int Width;
+        public int Height;
+        public int Pad0;
+        public int Pad1;
+    }
+
+    private IntPtr _device;
+    private IntPtr _context;
+    private IntPtr _vs;
+    private IntPtr _yPs;
+    private IntPtr _uvPs;
+    private IntPtr _cb;
+    private readonly IntPtr[] _yRtvs;
+    private readonly IntPtr[] _uvRtvs;
+    private readonly int _width;
+    private readonly int _height;
+    private bool _disposed;
+
+    private D3d11ClearTypeNv12Shader(
+        IntPtr device, IntPtr context, IntPtr vs, IntPtr yPs, IntPtr uvPs, IntPtr cb,
+        IntPtr[] yRtvs, IntPtr[] uvRtvs, int width, int height)
+    {
+        _device = device;
+        _context = context;
+        _vs = vs;
+        _yPs = yPs;
+        _uvPs = uvPs;
+        _cb = cb;
+        _yRtvs = yRtvs;
+        _uvRtvs = uvRtvs;
+        _width = width;
+        _height = height;
+    }
+
+    public static D3d11ClearTypeNv12Shader? TryCreate(IntPtr d3dDevice, IntPtr d3dContext, IntPtr[] nv12Ring, int width, int height)
+    {
+        if (d3dDevice == IntPtr.Zero || d3dContext == IntPtr.Zero || nv12Ring is null || nv12Ring.Length == 0 ||
+            width < 16 || height < 16)
+            return null;
+
+        IntPtr dev = IntPtr.Zero, ctx = IntPtr.Zero, vsBlob = IntPtr.Zero, yPsBlob = IntPtr.Zero, uvPsBlob = IntPtr.Zero;
+        IntPtr vs = IntPtr.Zero, yPs = IntPtr.Zero, uvPs = IntPtr.Zero, cb = IntPtr.Zero;
+        var yRtvs = new IntPtr[nv12Ring.Length];
+        var uvRtvs = new IntPtr[nv12Ring.Length];
+
+        try
+        {
+            if (!D3d11ShaderRuntime.TryCompileShader(D3d11ShaderRuntime.FullscreenVsHlsl, "main", "vs_5_0", out vsBlob))
+                return null;
+            if (!D3d11ShaderRuntime.TryCompileShader(YPsHlsl, "main", "ps_5_0", out yPsBlob))
+                return null;
+            if (!D3d11ShaderRuntime.TryCompileShader(UvPsHlsl, "main", "ps_5_0", out uvPsBlob))
+                return null;
+
+            Marshal.AddRef(d3dDevice); dev = d3dDevice;
+            Marshal.AddRef(d3dContext); ctx = d3dContext;
+
+            vs = D3d11ShaderRuntime.CreateVertexShaderFromBlob(dev, vsBlob);
+            yPs = D3d11ShaderRuntime.CreatePixelShaderFromBlob(dev, yPsBlob);
+            uvPs = D3d11ShaderRuntime.CreatePixelShaderFromBlob(dev, uvPsBlob);
+            if (vs == IntPtr.Zero || yPs == IntPtr.Zero || uvPs == IntPtr.Zero) return null;
+
+            var cbDesc = new D3d11ShaderRuntime.D3D11_BUFFER_DESC
+            {
+                ByteWidth = 16,
+                Usage = D3d11ShaderRuntime.D3D11_USAGE_DEFAULT,
+                BindFlags = D3d11ShaderRuntime.D3D11_BIND_CONSTANT_BUFFER
+            };
+            if (D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.CreateBufferDel>(dev, 3)(dev, ref cbDesc, IntPtr.Zero, out cb) < 0 ||
+                cb == IntPtr.Zero)
+                return null;
+
+            var sz = new SizeParams { Width = width, Height = height };
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.UpdateSubresourceDel>(ctx, 48)(ctx, cb, 0, IntPtr.Zero, (IntPtr)(&sz), 0, 0);
+
+            var createRtv = D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.CreateRtvDescDel>(dev, 9);
+            var yRtvDesc = new D3d11ShaderRuntime.D3D11_RENDER_TARGET_VIEW_DESC
+            {
+                Format = D3d11ShaderRuntime.DXGI_FORMAT_R8_UNORM,
+                ViewDimension = D3d11ShaderRuntime.D3D11_RTV_DIMENSION_TEXTURE2D,
+                MipSlice = 0
+            };
+            var uvRtvDesc = new D3d11ShaderRuntime.D3D11_RENDER_TARGET_VIEW_DESC
+            {
+                Format = D3d11ShaderRuntime.DXGI_FORMAT_R8G8_UNORM,
+                ViewDimension = D3d11ShaderRuntime.D3D11_RTV_DIMENSION_TEXTURE2D,
+                MipSlice = 0
+            };
+
+            for (int i = 0; i < nv12Ring.Length; i++)
+            {
+                if (nv12Ring[i] == IntPtr.Zero) return null;
+                if (createRtv(dev, nv12Ring[i], ref yRtvDesc, out yRtvs[i]) < 0 || yRtvs[i] == IntPtr.Zero)
+                    return null;
+                if (createRtv(dev, nv12Ring[i], ref uvRtvDesc, out uvRtvs[i]) < 0 || uvRtvs[i] == IntPtr.Zero)
+                    return null;
+            }
+
+            var result = new D3d11ClearTypeNv12Shader(dev, ctx, vs, yPs, uvPs, cb, yRtvs, uvRtvs, width, height);
+            dev = ctx = vs = yPs = uvPs = cb = IntPtr.Zero;
+            yRtvs = Array.Empty<IntPtr>();
+            uvRtvs = Array.Empty<IntPtr>();
+            return result;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            for (int i = 0; i < yRtvs.Length; i++) D3d11ShaderRuntime.SafeRelease(ref yRtvs[i]);
+            for (int i = 0; i < uvRtvs.Length; i++) D3d11ShaderRuntime.SafeRelease(ref uvRtvs[i]);
+            D3d11ShaderRuntime.SafeRelease(ref vsBlob);
+            D3d11ShaderRuntime.SafeRelease(ref yPsBlob);
+            D3d11ShaderRuntime.SafeRelease(ref uvPsBlob);
+            D3d11ShaderRuntime.SafeRelease(ref cb);
+            D3d11ShaderRuntime.SafeRelease(ref uvPs);
+            D3d11ShaderRuntime.SafeRelease(ref yPs);
+            D3d11ShaderRuntime.SafeRelease(ref vs);
+            D3d11ShaderRuntime.SafeRelease(ref ctx);
+            D3d11ShaderRuntime.SafeRelease(ref dev);
+        }
+    }
+
+    public bool TryConvert(IntPtr srcBgraTex, int slot)
+    {
+        if (_disposed || srcBgraTex == IntPtr.Zero || (uint)slot >= (uint)_yRtvs.Length)
+            return false;
+
+        IntPtr srv = IntPtr.Zero;
+        try
+        {
+            var srvDesc = new D3d11ShaderRuntime.D3D11_SHADER_RESOURCE_VIEW_DESC
+            {
+                Format = D3d11ShaderRuntime.DXGI_FORMAT_B8G8R8A8_UNORM,
+                ViewDimension = D3d11ShaderRuntime.D3D11_SRV_DIMENSION_TEXTURE2D,
+                MostDetailedMip = 0,
+                MipLevels = 1
+            };
+            if (D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.CreateSrvDel>(_device, 7)(_device, srcBgraTex, ref srvDesc, out srv) < 0 ||
+                srv == IntPtr.Zero)
+                return false;
+
+            IntPtr srvLocal = srv;
+            IntPtr cbLocal = _cb;
+            IntPtr yRtv = _yRtvs[slot];
+            IntPtr uvRtv = _uvRtvs[slot];
+
+            var setRtvs = D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.OMSetRenderTargetsDel>(_context, 33);
+            var setVp = D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.RSSetViewportsDel>(_context, 44);
+            var setPs = D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.PSSetShaderDel>(_context, 9);
+            var setSrvs = D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.PSSetShaderResourcesDel>(_context, 8);
+            var draw = D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.DrawDel>(_context, 13);
+
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.IASetInputLayoutDel>(_context, 17)(_context, IntPtr.Zero);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.IASetPrimitiveTopologyDel>(_context, 24)(_context, D3d11ShaderRuntime.D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.VSSetShaderDel>(_context, 11)(_context, _vs, IntPtr.Zero, 0);
+            setSrvs(_context, 0, 1, &srvLocal);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.PSSetConstantBuffersDel>(_context, 16)(_context, 0, 1, &cbLocal);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.OMSetBlendStateDel>(_context, 35)(_context, IntPtr.Zero, IntPtr.Zero, 0xFFFFFFFF);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.RSSetStateDel>(_context, 43)(_context, IntPtr.Zero);
+
+            // Pass 1: Y plane (full W x H)
+            var vpY = new D3d11ShaderRuntime.D3D11_VIEWPORT { TopLeftX = 0, TopLeftY = 0, Width = _width, Height = _height, MinDepth = 0, MaxDepth = 1 };
+            setRtvs(_context, 1, &yRtv, IntPtr.Zero);
+            setVp(_context, 1, ref vpY);
+            setPs(_context, _yPs, IntPtr.Zero, 0);
+            draw(_context, 3, 0);
+
+            // Pass 2: UV plane (half W/2 x H/2 with ClearType opposing dipole cancellation)
+            var vpUv = new D3d11ShaderRuntime.D3D11_VIEWPORT { TopLeftX = 0, TopLeftY = 0, Width = Math.Max(1, _width / 2), Height = Math.Max(1, _height / 2), MinDepth = 0, MaxDepth = 1 };
+            setRtvs(_context, 1, &uvRtv, IntPtr.Zero);
+            setVp(_context, 1, ref vpUv);
+            setPs(_context, _uvPs, IntPtr.Zero, 0);
+            draw(_context, 3, 0);
+
+            IntPtr nullPtr = IntPtr.Zero;
+            setSrvs(_context, 0, 1, &nullPtr);
+            setRtvs(_context, 0, null, IntPtr.Zero);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            D3d11ShaderRuntime.SafeRelease(ref srv);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        for (int i = 0; i < _yRtvs.Length; i++) D3d11ShaderRuntime.SafeRelease(ref _yRtvs[i]);
+        for (int i = 0; i < _uvRtvs.Length; i++) D3d11ShaderRuntime.SafeRelease(ref _uvRtvs[i]);
+        D3d11ShaderRuntime.SafeRelease(ref _cb);
+        D3d11ShaderRuntime.SafeRelease(ref _uvPs);
+        D3d11ShaderRuntime.SafeRelease(ref _yPs);
+        D3d11ShaderRuntime.SafeRelease(ref _vs);
+        D3d11ShaderRuntime.SafeRelease(ref _context);
+        D3d11ShaderRuntime.SafeRelease(ref _device);
+    }
+}
 /// <summary>
 /// GPU desktop-text scaler:
-/// - Downscale (e.g. 3440x1440 -> 1600x670): stratified 4x4 bilinear area integration (never drops 1px strokes!).
-/// - Upscale / near 1:1: 16-tap Catmull-Rom bicubic interpolation for crisp text edges without ringing.
+/// - Downscale (scale &gt; 1.005): stratified 4x4 bilinear area integration (never drops 1px strokes!).
+/// - Near 1:1: exact center tap (zero blur, zero ringing).
+/// - Upscale: 16-tap Mitchell-Netravali (B=1/3, C=1/3) cubic filter eliminating text-edge color ringing.
 /// </summary>
 internal sealed unsafe class D3d11CrispScaler : IDisposable
 {
@@ -497,25 +825,22 @@ cbuffer Params : register(b0) {
     float2 dstRectSize;
 };
 
-float4 CubicWeight(float x) {
-    float x2 = x * x;
-    float x3 = x2 * x;
-    float w0 = (-x3 + 2.0 * x2 - x) * 0.5;
-    float w1 = (3.0 * x3 - 5.0 * x2 + 2.0) * 0.5;
-    float w2 = (-3.0 * x3 + 4.0 * x2 + x) * 0.5;
-    float w3 = (x3 - x2) * 0.5;
-    return float4(w0, w1, w2, w3);
+float MitchellWeight(float d) {
+    d = abs(d);
+    if (d < 1.0)
+        return ((7.0 * d - 12.0) * d * d + (16.0 / 3.0)) * (1.0 / 6.0);
+    if (d < 2.0)
+        return ((((-7.0 / 3.0) * d + 12.0) * d - 20.0) * d + (32.0 / 3.0)) * (1.0 / 6.0);
+    return 0.0;
 }
 
-float4 SampleCatmullRom(float2 uv, float2 texel) {
+float4 SampleMitchell(float2 uv, float2 texel) {
     float2 coord = uv * srcTexSize - 0.5;
     float2 baseIdx = floor(coord);
     float2 f = coord - baseIdx;
-    float4 wx = CubicWeight(f.x);
-    float4 wy = CubicWeight(f.y);
+    float wxArr[4] = { MitchellWeight(f.x + 1.0), MitchellWeight(f.x), MitchellWeight(1.0 - f.x), MitchellWeight(2.0 - f.x) };
+    float wyArr[4] = { MitchellWeight(f.y + 1.0), MitchellWeight(f.y), MitchellWeight(1.0 - f.y), MitchellWeight(2.0 - f.y) };
     float2 uv0 = (baseIdx + 0.5) * texel;
-    float wxArr[4] = { wx.x, wx.y, wx.z, wx.w };
-    float wyArr[4] = { wy.x, wy.y, wy.z, wy.w };
     float3 acc = float3(0.0, 0.0, 0.0);
     float wSum = 0.0;
     [unroll]
@@ -536,7 +861,7 @@ float4 main(float4 pos : SV_POSITION, float2 inputUv : TEXCOORD0) : SV_TARGET {
     float2 texel = 1.0 / max(srcTexSize, float2(1.0, 1.0));
     float2 srcCropPx = srcUvRect.zw * srcTexSize;
     float2 scale = srcCropPx / max(dstRectSize, float2(1.0, 1.0));
-    if (scale.x > 1.05 || scale.y > 1.05) {
+    if (scale.x > 1.005 || scale.y > 1.005) {
         float2 foot = scale * texel;
         float2 minUv = srcUvRect.xy + 0.5 * texel;
         float2 maxUv = srcUvRect.xy + srcUvRect.zw - 0.5 * texel;
@@ -553,7 +878,9 @@ float4 main(float4 pos : SV_POSITION, float2 inputUv : TEXCOORD0) : SV_TARGET {
         }
         return float4(saturate(acc * (1.0 / 16.0)), 1.0);
     }
-    return SampleCatmullRom(uv, texel);
+    if (abs(scale.x - 1.0) <= 0.005 && abs(scale.y - 1.0) <= 0.005)
+        return float4(saturate(srcTex.SampleLevel(linClamp, uv, 0.0).rgb), 1.0);
+    return SampleMitchell(uv, texel);
 }";
 
     [StructLayout(LayoutKind.Sequential)]
@@ -721,6 +1048,417 @@ float4 main(float4 pos : SV_POSITION, float2 inputUv : TEXCOORD0) : SV_TARGET {
     {
         if (_disposed) return;
         _disposed = true;
+        D3d11ShaderRuntime.SafeRelease(ref _cb);
+        D3d11ShaderRuntime.SafeRelease(ref _sampler);
+        D3d11ShaderRuntime.SafeRelease(ref _ps);
+        D3d11ShaderRuntime.SafeRelease(ref _vs);
+        D3d11ShaderRuntime.SafeRelease(ref _context);
+        D3d11ShaderRuntime.SafeRelease(ref _device);
+    }
+}
+
+/// <summary>
+/// Alpha-blended, clip-safe D3D11 cursor overlay rendered directly onto the SwapChain backbuffer
+/// so the remote Host's live cursor shows smoothly when Host moves the mouse, local mouse leaves,
+/// or ViewOnly mode is active — without mutating cached cursor-free video frames.
+/// </summary>
+internal sealed unsafe class D3d11CursorOverlay : IDisposable
+{
+    private const string CursorPsHlsl = @"
+Texture2D<float4> curTex : register(t0);
+SamplerState linClamp : register(s0);
+cbuffer Params : register(b0) {
+    float4 clipRect;
+    float4 rainbowParams;
+};
+
+float3 HsvToRgb(float h, float s, float v) {
+    float3 k = frac(h + float3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0;
+    float3 p = abs(k - 3.0);
+    return v * lerp(float3(1.0, 1.0, 1.0), saturate(p - 1.0), s);
+}
+
+float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
+    if (pos.x < clipRect.x || pos.x >= clipRect.z || pos.y < clipRect.y || pos.y >= clipRect.w)
+        discard;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
+        discard;
+    float4 c = curTex.SampleLevel(linClamp, uv, 0.0);
+    if (rainbowParams.x > 0.5 && c.a > 0.01) {
+        float lum = dot(c.rgb, float3(0.299, 0.587, 0.114));
+        float2 maxUv = max(rainbowParams.yz, float2(0.15, 0.15));
+        float2 nUv = saturate(uv / maxUv);
+        float hue = frac(nUv.x * 0.45 + nUv.y * 0.85);
+        float3 rainbow = HsvToRgb(hue, 0.92, 1.0);
+        float fillMask = smoothstep(0.18, 0.52, lum);
+        c.rgb = lerp(c.rgb, rainbow * saturate(lum * 1.05 + 0.05), fillMask);
+    }
+    return c;
+}";
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorOverlayParams
+    {
+        public float ClipLeft;
+        public float ClipTop;
+        public float ClipRight;
+        public float ClipBottom;
+        public float RainbowEnabled;
+        public float ContentMaxU;
+        public float ContentMaxV;
+        public float Pad;
+    }
+
+    private static readonly string[] DefaultArrowRows =
+    {
+        "B...............",
+        "BB..............",
+        "BWB.............",
+        "BWWB............",
+        "BWWWB...........",
+        "BWWWWB..........",
+        "BWWWWWB.........",
+        "BWWWWWWB........",
+        "BWWWWWWWB.......",
+        "BWWWWWWWWB......",
+        "BWWWWWWWWWB.....",
+        "BWWWWWWWWWWB....",
+        "BWWWWWWBBBBBB...",
+        "BWWBWWB.........",
+        "BWB.BWWB........",
+        "BB..BWWB........",
+        "B....BWWB.......",
+        ".....BWWB.......",
+        "......BWWB......",
+        "......BWWB......",
+        ".......BB.......",
+        "................"
+    };
+
+    private IntPtr _device;
+    private IntPtr _context;
+    private IntPtr _vs;
+    private IntPtr _ps;
+    private IntPtr _sampler;
+    private IntPtr _cb;
+    private IntPtr _blendState;
+    private IntPtr _tex;
+    private IntPtr _srv;
+    private int _texW;
+    private int _texH;
+    private float _contentMaxU = 1.0f;
+    private float _contentMaxV = 1.0f;
+    private ulong _uploadedHash;
+    private bool _hasUploaded;
+    private bool _disposed;
+
+    private D3d11CursorOverlay(IntPtr device, IntPtr context, IntPtr vs, IntPtr ps, IntPtr sampler, IntPtr cb, IntPtr blendState)
+    {
+        _device = device;
+        _context = context;
+        _vs = vs;
+        _ps = ps;
+        _sampler = sampler;
+        _cb = cb;
+        _blendState = blendState;
+    }
+
+    public static D3d11CursorOverlay? TryCreate(IntPtr d3dDevice, IntPtr d3dContext)
+    {
+        if (d3dDevice == IntPtr.Zero || d3dContext == IntPtr.Zero) return null;
+
+        IntPtr dev = IntPtr.Zero, ctx = IntPtr.Zero, vsBlob = IntPtr.Zero, psBlob = IntPtr.Zero;
+        IntPtr vs = IntPtr.Zero, ps = IntPtr.Zero, sampler = IntPtr.Zero, cb = IntPtr.Zero, blend = IntPtr.Zero;
+        try
+        {
+            if (!D3d11ShaderRuntime.TryCompileShader(D3d11ShaderRuntime.FullscreenVsHlsl, "main", "vs_5_0", out vsBlob))
+                return null;
+            if (!D3d11ShaderRuntime.TryCompileShader(CursorPsHlsl, "main", "ps_5_0", out psBlob))
+                return null;
+
+            Marshal.AddRef(d3dDevice); dev = d3dDevice;
+            Marshal.AddRef(d3dContext); ctx = d3dContext;
+
+            vs = D3d11ShaderRuntime.CreateVertexShaderFromBlob(dev, vsBlob);
+            ps = D3d11ShaderRuntime.CreatePixelShaderFromBlob(dev, psBlob);
+            if (vs == IntPtr.Zero || ps == IntPtr.Zero) return null;
+
+            var sDesc = new D3d11ShaderRuntime.D3D11_SAMPLER_DESC
+            {
+                Filter = D3d11ShaderRuntime.D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                AddressU = D3d11ShaderRuntime.D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressV = D3d11ShaderRuntime.D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressW = D3d11ShaderRuntime.D3D11_TEXTURE_ADDRESS_CLAMP,
+                ComparisonFunc = D3d11ShaderRuntime.D3D11_COMPARISON_NEVER,
+                MinLOD = 0,
+                MaxLOD = 3.402823466e+38f
+            };
+            if (D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.CreateSamplerStateDel>(dev, 23)(dev, ref sDesc, out sampler) < 0 ||
+                sampler == IntPtr.Zero)
+                return null;
+
+            var cbDesc = new D3d11ShaderRuntime.D3D11_BUFFER_DESC
+            {
+                ByteWidth = 32,
+                Usage = D3d11ShaderRuntime.D3D11_USAGE_DEFAULT,
+                BindFlags = D3d11ShaderRuntime.D3D11_BIND_CONSTANT_BUFFER
+            };
+            if (D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.CreateBufferDel>(dev, 3)(dev, ref cbDesc, IntPtr.Zero, out cb) < 0 ||
+                cb == IntPtr.Zero)
+                return null;
+
+            var blendDesc = new D3d11ShaderRuntime.D3D11_BLEND_DESC
+            {
+                AlphaToCoverageEnable = 0,
+                IndependentBlendEnable = 0,
+                RenderTarget0 = new D3d11ShaderRuntime.D3D11_RENDER_TARGET_BLEND_DESC
+                {
+                    BlendEnable = 1,
+                    SrcBlend = D3d11ShaderRuntime.D3D11_BLEND_SRC_ALPHA,
+                    DestBlend = D3d11ShaderRuntime.D3D11_BLEND_INV_SRC_ALPHA,
+                    BlendOp = D3d11ShaderRuntime.D3D11_BLEND_OP_ADD,
+                    SrcBlendAlpha = D3d11ShaderRuntime.D3D11_BLEND_ONE,
+                    DestBlendAlpha = D3d11ShaderRuntime.D3D11_BLEND_INV_SRC_ALPHA,
+                    BlendOpAlpha = D3d11ShaderRuntime.D3D11_BLEND_OP_ADD,
+                    RenderTargetWriteMask = D3d11ShaderRuntime.D3D11_COLOR_WRITE_ENABLE_ALL
+                }
+            };
+            if (D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.CreateBlendStateDel>(dev, 20)(dev, ref blendDesc, out blend) < 0 ||
+                blend == IntPtr.Zero)
+                return null;
+
+            var result = new D3d11CursorOverlay(dev, ctx, vs, ps, sampler, cb, blend);
+            dev = ctx = vs = ps = sampler = cb = blend = IntPtr.Zero;
+            return result;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            D3d11ShaderRuntime.SafeRelease(ref vsBlob);
+            D3d11ShaderRuntime.SafeRelease(ref psBlob);
+            D3d11ShaderRuntime.SafeRelease(ref blend);
+            D3d11ShaderRuntime.SafeRelease(ref cb);
+            D3d11ShaderRuntime.SafeRelease(ref sampler);
+            D3d11ShaderRuntime.SafeRelease(ref ps);
+            D3d11ShaderRuntime.SafeRelease(ref vs);
+            D3d11ShaderRuntime.SafeRelease(ref ctx);
+            D3d11ShaderRuntime.SafeRelease(ref dev);
+        }
+    }
+
+    public static (byte[] Bgra, int Width, int Height, int HotX, int HotY) BuildDefaultArrowCursorBgra()
+    {
+        const int w = 16;
+        const int h = 22;
+        var bgra = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+        {
+            string row = DefaultArrowRows[y];
+            for (int x = 0; x < w; x++)
+            {
+                char c = row[x];
+                int off = (y * w + x) * 4;
+                if (c == 'B')
+                {
+                    bgra[off] = 0; bgra[off + 1] = 0; bgra[off + 2] = 0; bgra[off + 3] = 255;
+                }
+                else if (c == 'W')
+                {
+                    bgra[off] = 255; bgra[off + 1] = 255; bgra[off + 2] = 255; bgra[off + 3] = 255;
+                }
+            }
+        }
+        return (bgra, w, h, 0, 0);
+    }
+
+    public bool UploadShape(ulong shapeHash, byte[] bgra, int width, int height)
+    {
+        if (_disposed || bgra is null || width <= 0 || height <= 0 || width > 256 || height > 256)
+            return false;
+        if (bgra.Length < width * height * 4)
+            return false;
+
+        if (_hasUploaded && _srv != IntPtr.Zero && _uploadedHash == shapeHash && _texW == width && _texH == height)
+            return true;
+
+        try
+        {
+            if (_tex == IntPtr.Zero || _srv == IntPtr.Zero || _texW != width || _texH != height)
+            {
+                D3d11ShaderRuntime.SafeRelease(ref _srv);
+                D3d11ShaderRuntime.SafeRelease(ref _tex);
+                _texW = _texH = 0;
+
+                var tDesc = new D3d11ShaderRuntime.D3D11_TEXTURE2D_DESC
+                {
+                    Width = (uint)width,
+                    Height = (uint)height,
+                    MipLevels = 1,
+                    ArraySize = 1,
+                    Format = D3d11ShaderRuntime.DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc = new D3d11ShaderRuntime.DXGI_SAMPLE_DESC { Count = 1 },
+                    Usage = D3d11ShaderRuntime.D3D11_USAGE_DEFAULT,
+                    BindFlags = D3d11ShaderRuntime.D3D11_BIND_SHADER_RESOURCE
+                };
+                if (D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.CreateTexture2DDel>(_device, 5)(_device, ref tDesc, IntPtr.Zero, out _tex) < 0 ||
+                    _tex == IntPtr.Zero)
+                    return false;
+
+                var srvDesc = new D3d11ShaderRuntime.D3D11_SHADER_RESOURCE_VIEW_DESC
+                {
+                    Format = D3d11ShaderRuntime.DXGI_FORMAT_B8G8R8A8_UNORM,
+                    ViewDimension = D3d11ShaderRuntime.D3D11_SRV_DIMENSION_TEXTURE2D,
+                    MostDetailedMip = 0,
+                    MipLevels = 1
+                };
+                if (D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.CreateSrvDel>(_device, 7)(_device, _tex, ref srvDesc, out _srv) < 0 ||
+                    _srv == IntPtr.Zero)
+                {
+                    D3d11ShaderRuntime.SafeRelease(ref _tex);
+                    return false;
+                }
+
+                _texW = width;
+                _texH = height;
+            }
+
+            int maxX = 0;
+            int maxY = 0;
+            for (int y = 0; y < height; y++)
+            {
+                int rowOff = y * width * 4;
+                for (int x = 0; x < width; x++)
+                {
+                    if (bgra[rowOff + (x << 2) + 3] >= 128)
+                    {
+                        if (x > maxX) maxX = x;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            _contentMaxU = Math.Max(0.15f, (maxX + 1f) / width);
+            _contentMaxV = Math.Max(0.15f, (maxY + 1f) / height);
+
+            fixed (byte* pData = bgra)
+            {
+                D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.UpdateSubresourceDel>(_context, 48)(
+                    _context, _tex, 0, IntPtr.Zero, (IntPtr)pData, (uint)(width * 4), 0);
+            }
+
+            _uploadedHash = shapeHash;
+            _hasUploaded = true;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public bool DrawToRtv(
+        IntPtr dstRtv,
+        Rectangle videoDestRect,
+        int srcVideoW,
+        int srcVideoH,
+        int cursorX,
+        int cursorY,
+        int hotX,
+        int hotY,
+        bool rainbowTint = true)
+    {
+        if (_disposed || dstRtv == IntPtr.Zero ||
+            videoDestRect.Width <= 0 || videoDestRect.Height <= 0 ||
+            srcVideoW <= 0 || srcVideoH <= 0)
+            return false;
+
+        if (_srv == IntPtr.Zero)
+        {
+            var arrow = BuildDefaultArrowCursorBgra();
+            if (!UploadShape(0xDEFA017A00000001UL, arrow.Bgra, arrow.Width, arrow.Height))
+                return false;
+            hotX = arrow.HotX;
+            hotY = arrow.HotY;
+        }
+
+        float scaleX = videoDestRect.Width / (float)srcVideoW;
+        float scaleY = videoDestRect.Height / (float)srcVideoH;
+        float dstX = videoDestRect.Left + (cursorX - hotX) * scaleX;
+        float dstY = videoDestRect.Top + (cursorY - hotY) * scaleY;
+        float dstW = Math.Max(1f, _texW * scaleX);
+        float dstH = Math.Max(1f, _texH * scaleY);
+
+        if (dstX + dstW <= videoDestRect.Left || dstX >= videoDestRect.Right ||
+            dstY + dstH <= videoDestRect.Top || dstY >= videoDestRect.Bottom)
+            return false;
+
+        try
+        {
+            var overlayParams = new CursorOverlayParams
+            {
+                ClipLeft = videoDestRect.Left,
+                ClipTop = videoDestRect.Top,
+                ClipRight = videoDestRect.Right,
+                ClipBottom = videoDestRect.Bottom,
+                RainbowEnabled = rainbowTint ? 1.0f : 0.0f,
+                ContentMaxU = _contentMaxU,
+                ContentMaxV = _contentMaxV
+            };
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.UpdateSubresourceDel>(_context, 48)(
+                _context, _cb, 0, IntPtr.Zero, (IntPtr)(&overlayParams), 0, 0);
+
+            var vp = new D3d11ShaderRuntime.D3D11_VIEWPORT
+            {
+                TopLeftX = dstX,
+                TopLeftY = dstY,
+                Width = dstW,
+                Height = dstH,
+                MinDepth = 0,
+                MaxDepth = 1
+            };
+            IntPtr rtvLocal = dstRtv;
+            IntPtr srvLocal = _srv;
+            IntPtr sampLocal = _sampler;
+            IntPtr cbLocal = _cb;
+
+            var setRtvs = D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.OMSetRenderTargetsDel>(_context, 33);
+            var setSrvs = D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.PSSetShaderResourcesDel>(_context, 8);
+            var setBlend = D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.OMSetBlendStateDel>(_context, 35);
+
+            setRtvs(_context, 1, &rtvLocal, IntPtr.Zero);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.RSSetViewportsDel>(_context, 44)(_context, 1, ref vp);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.IASetInputLayoutDel>(_context, 17)(_context, IntPtr.Zero);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.IASetPrimitiveTopologyDel>(_context, 24)(_context, D3d11ShaderRuntime.D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.VSSetShaderDel>(_context, 11)(_context, _vs, IntPtr.Zero, 0);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.PSSetShaderDel>(_context, 9)(_context, _ps, IntPtr.Zero, 0);
+            setSrvs(_context, 0, 1, &srvLocal);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.PSSetSamplersDel>(_context, 10)(_context, 0, 1, &sampLocal);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.PSSetConstantBuffersDel>(_context, 16)(_context, 0, 1, &cbLocal);
+            setBlend(_context, _blendState, IntPtr.Zero, 0xFFFFFFFF);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.RSSetStateDel>(_context, 43)(_context, IntPtr.Zero);
+            D3d11ShaderRuntime.GetVtbl<D3d11ShaderRuntime.DrawDel>(_context, 13)(_context, 3, 0);
+
+            IntPtr nullPtr = IntPtr.Zero;
+            setBlend(_context, IntPtr.Zero, IntPtr.Zero, 0xFFFFFFFF);
+            setSrvs(_context, 0, 1, &nullPtr);
+            setRtvs(_context, 0, null, IntPtr.Zero);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        D3d11ShaderRuntime.SafeRelease(ref _srv);
+        D3d11ShaderRuntime.SafeRelease(ref _tex);
+        D3d11ShaderRuntime.SafeRelease(ref _blendState);
         D3d11ShaderRuntime.SafeRelease(ref _cb);
         D3d11ShaderRuntime.SafeRelease(ref _sampler);
         D3d11ShaderRuntime.SafeRelease(ref _ps);

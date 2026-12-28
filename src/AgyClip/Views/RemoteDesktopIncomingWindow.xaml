@@ -58,7 +58,8 @@
                     </Border>
 
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="{DynamicResource Str_Remote_IncomingTitle}"
+                        <TextBlock x:Name="IncomingTitleText"
+                                   Text="{DynamicResource Str_Remote_IncomingTitle}"
                                    FontSize="12.5"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" />
@@ -98,12 +99,14 @@
                             MinHeight="30" Height="30" Padding="12,0" FontSize="12"
                             Margin="0,0,6,0"
                             Click="Reject_Click" />
-                    <Button Content="{DynamicResource Str_Remote_BtnAllowView}"
+                    <Button x:Name="AllowViewBtn"
+                            Content="{DynamicResource Str_Remote_BtnAllowView}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             MinHeight="30" Height="30" Padding="12,0" FontSize="12"
                             Margin="0,0,6,0"
                             Click="AllowView_Click" />
-                    <Button Content="{DynamicResource Str_Remote_BtnAllowControl}"
+                    <Button x:Name="AllowControlBtn"
+                            Content="{DynamicResource Str_Remote_BtnAllowControl}"
                             Style="{StaticResource PrimaryButtonStyle}"
                             MinHeight="30" Height="30" Padding="14,0" FontSize="12"
                             Click="AllowControl_Click" />

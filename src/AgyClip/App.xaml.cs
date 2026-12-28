@@ -7,6 +7,7 @@ using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
+using AgyClip.Services.Kvm;
 using AgyClip.Services.RemoteDesktop;
 using AgyClip.Storage;
 using AgyClip.Views;
@@ -29,6 +30,7 @@ public partial class App : System.Windows.Application
     private AppIconCoordinator? _appIconCoordinator;
     private AirDropService? _airDropService;
     private RemoteDesktopService? _remoteDesktopService;
+    private CrossScreenKvmService? _kvmService;
     private ForegroundTrackerService? _foregroundTracker;
     private ClipboardCoordinatorService? _clipboardCoordinator;
     private TrayIconController? _trayController;
@@ -77,6 +79,7 @@ public partial class App : System.Windows.Application
         _appIconCoordinator = new AppIconCoordinator(_gripPetCatalog, _gripPetGrowth, _settingsStore);
         _airDropService = new AirDropService(_settingsStore);
         _remoteDesktopService = new RemoteDesktopService(_settingsStore, _airDropService);
+        _kvmService = new CrossScreenKvmService(_settingsStore, _airDropService, _remoteDesktopService);
         _foregroundTracker = new ForegroundTrackerService(_libraryService, _settingsStore);
         _clipboardCoordinator = new ClipboardCoordinatorService(_libraryService, _foregroundTracker, _settingsStore);
         var windowPinService = new WindowPinService(new Win32TopmostWindow());
@@ -94,7 +97,11 @@ public partial class App : System.Windows.Application
             onShowOrExpand: () => Dispatcher.BeginInvoke(() => _mainWindow.ShowAndExpand()),
             onToggleShow: () => Dispatcher.BeginInvoke(() => _mainWindow.ToggleShowOrExpand()),
             onQuickSave: () => Dispatcher.BeginInvoke(() => _mainWindow.CaptureCurrentClipboardIntoActiveView()),
-            onScreenshot: () => Dispatcher.BeginInvoke(async () => await _mainWindow.StartScreenshotAsync()),
+            onScreenshot: () => Dispatcher.BeginInvoke(async () =>
+            {
+                await Task.Delay(45);
+                await _mainWindow.StartScreenshotAsync();
+            }),
             onTranslate: () => Dispatcher.BeginInvoke(() => _mainWindow.OpenQuickTranslate()),
             onOpenAirDrop: () => Dispatcher.BeginInvoke(() => _mainWindow.OpenAirDropTab()),
             onToggleAirDrop: enabled => _airDropService.SetEnabled(enabled),
@@ -108,12 +115,22 @@ public partial class App : System.Windows.Application
             onToggleAutoCapture: enabled => _clipboardCoordinator.IsAutoCaptureEnabled = enabled,
             onToggleAutoPaste: enabled => _settingsStore.Update(s => s.AutoPasteOnClick = enabled),
             onOpenSettings: () => Dispatcher.BeginInvoke(() => _mainWindow.OpenSettingsDialog()),
-            onExit: () => Dispatcher.BeginInvoke(ExitApplication));
+            onExit: () => Dispatcher.BeginInvoke(ExitApplication),
+            onDisconnectRemote: () => _remoteDesktopService?.DisconnectActiveHostSession("HostEnded"),
+            onDisconnectKvm: () => _kvmService?.Disconnect(disableAutoReconnect: true),
+            getCurrentDisplayMode: () => _settingsStore.Current.DisplayMode,
+            getOnlineAirDropPeers: () => _airDropService.GetPeers().Count,
+            buildContextMenu: TrayContextMenuBuilder.Build);
 
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => _trayController.SyncAutoCaptureChecked(enabled);
         _settingsStore.SettingsChanged += (_, s) => { _trayController.SyncAutoPasteChecked(s.AutoPasteOnClick); _trayController.SyncAirDropEnabledChecked(s.AirDropEnabled); _trayController.SyncTranslateHotkey(WindowHotkeyController.FormatTranslateHotkey(s)); };
         _airDropService.EnabledChanged += (_, enabled) => Dispatcher.BeginInvoke(() => _trayController.SyncAirDropEnabledChecked(enabled));
         _mainWindow.KeepAwakeChanged += (_, enabled) => Dispatcher.BeginInvoke(() => _trayController.SyncKeepAwakeChecked(enabled));
+        _remoteDesktopService.HostSessionStarted += (_, info) => Dispatcher.BeginInvoke(() => _trayController?.SyncRemoteHostSession(info));
+        _remoteDesktopService.HostSessionEnded += (_, _) => Dispatcher.BeginInvoke(() => _trayController?.SyncRemoteHostSession(null));
+        _kvmService.StateChanged += (_, snap) => Dispatcher.BeginInvoke(() => _trayController?.SyncKvmStatus(snap));
+        _trayController.SyncKvmStatus(_kvmService.GetStatusSnapshot());
+        _kvmService.StartBackgroundReconnectIfEnabled();
         _appIconCoordinator.AttachTrayController(_trayController);
         SessionEnding += OnSessionEnding;
 
@@ -174,6 +191,7 @@ public partial class App : System.Windows.Application
         try
         {
             _mainWindow?.PrepareForSystemShutdown();
+            _kvmService?.Disconnect(disableAutoReconnect: false, reason: "Shutdown");
             _airDropService?.StopWifiHotspot();
             if (_settingsStore?.Current.UnpinWindowsOnExit == true)
                 _mainWindow?.UnpinAllExternalWindows();
@@ -191,6 +209,7 @@ public partial class App : System.Windows.Application
         {
             PetSparkleOverlayWindow.Shutdown();
             RapidOcrProcessService.Shutdown();
+            _kvmService?.Dispose();
             _remoteDesktopService?.Dispose();
             _airDropService?.Dispose();
             _gripPetGrowth?.Flush();

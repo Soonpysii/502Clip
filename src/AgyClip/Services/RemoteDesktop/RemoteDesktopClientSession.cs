@@ -8,6 +8,16 @@ using AgyClip.Native.RemoteDesktop;
 
 namespace AgyClip.Services.RemoteDesktop;
 
+public readonly record struct RemoteCursorSnapshot(
+    int X,
+    int Y,
+    bool Visible,
+    int HotX,
+    int HotY,
+    int Width,
+    int Height,
+    byte[] BgraPixels);
+
 public sealed class RemoteDecodedFrameEventArgs : EventArgs
 {
     public int Width { get; }
@@ -53,6 +63,10 @@ public sealed class RemoteDesktopClientSession : IDisposable
     private readonly SemaphoreSlim _controlSendSignal = new(0);
 
     private readonly RemoteClipboardFileReceiver _clipFileReceiver = new();
+    private readonly object _cursorLock = new();
+    private readonly Dictionary<ulong, RemoteCursorShapeMessage> _cursorShapes = new();
+    private RemoteCursorMoveMessage _lastCursorMove;
+    private ulong _activeCursorShapeHash;
     private CancellationTokenSource? _clipFileSendCts;
     private RemoteD3d11VideoRenderer? _gpuRenderer;
     private byte[] _frameBgra = Array.Empty<byte>();
@@ -95,6 +109,7 @@ public sealed class RemoteDesktopClientSession : IDisposable
     public string HostName { get; }
     public RemoteAccessPermission GrantedPermission { get; private set; }
     public RemoteDisplayTopologyPayload Topology { get; private set; }
+    public bool IsPrivacyScreenActive { get; private set; }
 
     public event EventHandler<RemoteDecodedFrameEventArgs>? FrameUpdated;
     public event EventHandler<RemoteDisplayTopologyPayload>? TopologyChanged;
@@ -102,6 +117,7 @@ public sealed class RemoteDesktopClientSession : IDisposable
     public event EventHandler<RemoteCursorMoveMessage>? CursorMoved;
     public event EventHandler<RemoteClipboardPayload>? ClipboardReceived;
     public event EventHandler<RemoteClipboardFilesReadyEventArgs>? ClipboardFilesReceived;
+    public event EventHandler<RemotePrivacyScreenStatePayload>? PrivacyScreenStateChanged;
     public event EventHandler<RemoteSessionTelemetry>? TelemetryUpdated;
     public event EventHandler? GpuRendererFallbackRequested;
     public event EventHandler<string>? Disconnected;
@@ -202,6 +218,73 @@ public sealed class RemoteDesktopClientSession : IDisposable
             }
             return true;
         }
+    }
+
+    public unsafe bool TryCopyLatestFrameBottomUpBgra(
+        byte[] dstBottomUpBgra,
+        int targetWidth,
+        int targetHeight,
+        out Rectangle destRect,
+        out int srcWidth,
+        out int srcHeight)
+    {
+        destRect = Rectangle.Empty;
+        srcWidth = 0;
+        srcHeight = 0;
+        lock (_frameLock)
+        {
+            if (!_hasValidDecodedFrame || _frameWidth < 16 || _frameHeight < 16 ||
+                _frameBgra.Length < _frameWidth * _frameHeight * 4)
+                return false;
+
+            srcWidth = _frameWidth;
+            srcHeight = _frameHeight;
+            fixed (byte* srcPtr = _frameBgra)
+            {
+                RemoteDesktopSessionRecorder.BlitTopDownBgraToBottomUp(
+                    (IntPtr)srcPtr,
+                    _frameWidth * 4,
+                    _frameWidth,
+                    _frameHeight,
+                    dstBottomUpBgra,
+                    targetWidth,
+                    targetHeight,
+                    out destRect);
+            }
+            return !destRect.IsEmpty;
+        }
+    }
+
+    public bool TryGetLatestCursorSnapshot(out RemoteCursorSnapshot snapshot)
+    {
+        lock (_cursorLock)
+        {
+            if (!_lastCursorMove.Visible || _activeCursorShapeHash == 0 ||
+                !_cursorShapes.TryGetValue(_activeCursorShapeHash, out var shape) ||
+                shape.Width == 0 || shape.Height == 0 ||
+                shape.BgraPixels.Length < shape.Width * shape.Height * 4)
+            {
+                snapshot = default;
+                return false;
+            }
+
+            snapshot = new RemoteCursorSnapshot(
+                _lastCursorMove.X,
+                _lastCursorMove.Y,
+                _lastCursorMove.Visible,
+                shape.HotX,
+                shape.HotY,
+                shape.Width,
+                shape.Height,
+                shape.BgraPixels);
+            return true;
+        }
+    }
+
+    public void SetPrivacyScreen(bool enable)
+    {
+        if (GrantedPermission != RemoteAccessPermission.Control || _disposed) return;
+        EnqueueHighControl(RemoteFrameType.PrivacyScreenControl, RemoteWireProtocol.EncodePrivacyScreenControl(enable));
     }
 
     public void EnqueueMouseMove(ushort normX, ushort normY, byte monitorIndex)
@@ -463,12 +546,34 @@ public sealed class RemoteDesktopClientSession : IDisposable
 
                     case RemoteFrameType.CursorShape:
                         var shape = RemoteWireProtocol.DecodeCursorShape(frame.Value.Payload, frame.Value.Length);
+                        lock (_cursorLock)
+                        {
+                            if (_cursorShapes.Count >= 64)
+                                _cursorShapes.Clear();
+                            _cursorShapes[shape.ShapeHash] = shape;
+                            _activeCursorShapeHash = shape.ShapeHash;
+                        }
                         CursorShapeUpdated?.Invoke(this, shape);
                         break;
 
                     case RemoteFrameType.CursorMove:
                         var move = RemoteWireProtocol.DecodeCursorMove(frame.Value.Payload, frame.Value.Length);
+                        lock (_cursorLock)
+                        {
+                            _lastCursorMove = move;
+                            if (move.ShapeHash != 0 && _cursorShapes.ContainsKey(move.ShapeHash))
+                                _activeCursorShapeHash = move.ShapeHash;
+                        }
                         CursorMoved?.Invoke(this, move);
+                        break;
+
+                    case RemoteFrameType.PrivacyScreenState:
+                        var privacyState = RemoteWireProtocol.DeserializeJson<RemotePrivacyScreenStatePayload>(frame.Value.Payload, frame.Value.Length);
+                        if (privacyState is not null)
+                        {
+                            IsPrivacyScreenActive = privacyState.IsActive;
+                            PrivacyScreenStateChanged?.Invoke(this, privacyState);
+                        }
                         break;
 
                     case RemoteFrameType.ClipboardSync:

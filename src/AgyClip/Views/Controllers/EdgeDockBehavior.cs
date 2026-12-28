@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -218,6 +219,19 @@ public sealed class EdgeDockBehavior : IDisposable
         _hoverPollTimer.Start();
     }
 
+    public void CollapseToPetEdgeImmediately()
+    {
+        if (_isDisposed || !_window.IsVisible || _isPetCapsuleCollapsed)
+            return;
+
+        _expandTimer.Stop();
+        _hoverPollTimer.Stop();
+        CancelPendingPetTransition();
+        SyncPolling(animateSnap: false, usePersistedPetAnchor: true, suppressStateNotify: true);
+        if (IsCompactPetDocking)
+            Collapse(animate: false);
+    }
+
     public void SyncPolling(bool animateSnap = true, bool usePersistedPetAnchor = false, bool suppressStateNotify = false)
     {
         if (_isCompactStripMode())
@@ -254,6 +268,7 @@ public sealed class EdgeDockBehavior : IDisposable
                 Rect wa;
                 double anchorLeft;
                 double anchorTop;
+                bool usedSavedAnchor = false;
 
                 if (usePersistedPetAnchor && _settingsStore.Current.CompactPetDockEdge is DockEdge savedEdge and (DockEdge.Left or DockEdge.Right or DockEdge.Top))
                 {
@@ -265,6 +280,7 @@ public sealed class EdgeDockBehavior : IDisposable
                         new System.Windows.Point(anchorLeft + bounds.Width / 2, anchorTop + bounds.Height / 2),
                         dpi.DpiScaleX, dpi.DpiScaleY);
                     _compactEdge = savedEdge;
+                    usedSavedAnchor = true;
                 }
                 else
                 {
@@ -287,7 +303,7 @@ public sealed class EdgeDockBehavior : IDisposable
                 if (Math.Abs(dockedPos.X - _window.Left) > 0.5 || Math.Abs(dockedPos.Y - _window.Top) > 0.5)
                     AnimatePosition(dockedPos, animate: animateSnap, durationMs: 180);
 
-                if (!usePersistedPetAnchor)
+                if (!usedSavedAnchor)
                     PersistCompactPetDockAnchor(_compactEdge, dockedPos.X, dockedPos.Y);
             }
 
@@ -333,8 +349,11 @@ public sealed class EdgeDockBehavior : IDisposable
     public void SnapAfterDrag()
     {
         var dpi = VisualTreeHelper.GetDpi(_window);
-        var center = new System.Windows.Point(_window.Left + _window.Width / 2, _window.Top + _window.Height / 2);
-        var wa = EdgeDockController.GetWorkAreaDipForPoint(center, dpi.DpiScaleX, dpi.DpiScaleY);
+        var wa = Win32WindowStyles.GetCursorPos(out var cursorPx)
+            ? EdgeDockController.GetWorkAreaDipForPhysicalPoint(cursorPx.X, cursorPx.Y, dpi.DpiScaleX, dpi.DpiScaleY)
+            : EdgeDockController.GetWorkAreaDipForPoint(
+                new System.Windows.Point(_window.Left + _window.Width / 2, _window.Top + _window.Height / 2),
+                dpi.DpiScaleX, dpi.DpiScaleY);
         var bounds = new Rect(_window.Left, _window.Top, _window.Width, _window.Height);
 
         if (_isCompactStripMode())
@@ -678,7 +697,7 @@ public sealed class EdgeDockBehavior : IDisposable
     private void OnHoverPollTick(object? sender, EventArgs e)
     {
         bool autoHideEnabled = IsCompactPetDocking || (IsStandardDocking && _settingsStore.Current.AutoHideWhenDocked);
-        if (!autoHideEnabled || IsCollapsed || _isInteractionBusy())
+        if (!_window.IsVisible || !autoHideEnabled || IsCollapsed || _isInteractionBusy())
         {
             _cursorLeftSinceTick = 0;
             return;
@@ -711,6 +730,15 @@ public sealed class EdgeDockBehavior : IDisposable
     {
         if (!_window.IsVisible || !Win32WindowStyles.GetCursorPos(out var pt))
             return false;
+
+        var hwnd = new WindowInteropHelper(_window).Handle;
+        if (hwnd != IntPtr.Zero && Win32WindowStyles.GetWindowRect(hwnd, out var rc))
+        {
+            return pt.X >= rc.Left - marginPx &&
+                   pt.X <= rc.Right + marginPx &&
+                   pt.Y >= rc.Top - marginPx &&
+                   pt.Y <= rc.Bottom + marginPx;
+        }
 
         var dpi = VisualTreeHelper.GetDpi(_window);
         double leftPx = _window.Left * dpi.DpiScaleX;

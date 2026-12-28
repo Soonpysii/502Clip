@@ -59,6 +59,54 @@
                           ToolTip="{DynamicResource Str_Remote_PinToolbarTip}"
                           Content="📌" />
 
+            <Button x:Name="PrivacyScreenBtn"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    MinHeight="24" Height="24" Padding="9,0" FontSize="11"
+                    Margin="0,0,6,0"
+                    Focusable="False"
+                    ToolTip="{DynamicResource Str_Remote_PrivacyScreenTip}"
+                    Click="PrivacyScreen_Click">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="PrivacyDot"
+                             Width="6" Height="6"
+                             Fill="{DynamicResource BrandOrangeBrush}"
+                             Margin="0,0,5,0"
+                             Visibility="Collapsed"
+                             VerticalAlignment="Center" />
+                    <TextBlock x:Name="PrivacyBtnText"
+                               Text="{DynamicResource Str_Remote_BtnPrivacyScreen}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+
+            <Button x:Name="RecordPauseBtn"
+                    Visibility="Collapsed"
+                    Content="{DynamicResource Str_RecPauseBtn}"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    MinHeight="24" Height="24" Padding="8,0" FontSize="11"
+                    Margin="0,0,6,0"
+                    Focusable="False"
+                    Click="RecordPause_Click" />
+
+            <Button x:Name="RecordBtn"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    MinHeight="24" Height="24" Padding="9,0" FontSize="11"
+                    Margin="0,0,6,0"
+                    Focusable="False"
+                    ToolTip="{DynamicResource Str_Remote_RecordTip}"
+                    Click="Record_Click">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="RecordDot"
+                             Width="6" Height="6"
+                             Fill="#FF3B30"
+                             Margin="0,0,5,0"
+                             VerticalAlignment="Center" />
+                    <TextBlock x:Name="RecordBtnText"
+                               Text="{DynamicResource Str_Remote_BtnRecord}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+
             <Button Content="{DynamicResource Str_Remote_BtnExitFullscreen}"
                     Style="{StaticResource SecondaryButtonStyle}"
                     MinHeight="24" Height="24" Padding="10,0" FontSize="11"

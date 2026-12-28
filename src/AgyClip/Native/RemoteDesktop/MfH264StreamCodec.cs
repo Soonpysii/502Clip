@@ -712,6 +712,7 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
     private readonly IntPtr[] _outViewRing = new IntPtr[RingSize];
     private IntPtr _uploadBgraTex;
     private D3d11HdrToneMapper? _hdrToneMapper;
+    private D3d11ClearTypeNv12Shader? _clearTypeShader;
     private bool _hdrToneMapperFailed;
     private readonly int _width;
     private readonly int _height;
@@ -720,10 +721,12 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
     private bool _disposed;
 
     public int LastValidSlot { get { lock (_convLock) return _lastValidSlot; } }
+    public bool UsesClearTypeShader { get { lock (_convLock) return _clearTypeShader is not null; } }
 
     private D3d11BgraToNv12Converter(
         IntPtr device, IntPtr context, IntPtr videoDevice, IntPtr videoContext,
-        IntPtr vpEnum, IntPtr vp, IntPtr[] nv12Ring, IntPtr[] outViewRing, int width, int height)
+        IntPtr vpEnum, IntPtr vp, IntPtr[] nv12Ring, IntPtr[] outViewRing,
+        D3d11ClearTypeNv12Shader? clearTypeShader, int width, int height)
     {
         _device = device;
         _context = context;
@@ -733,6 +736,7 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
         _vp = vp;
         Array.Copy(nv12Ring, _nv12Ring, RingSize);
         Array.Copy(outViewRing, _outViewRing, RingSize);
+        _clearTypeShader = clearTypeShader;
         _width = width;
         _height = height;
     }
@@ -804,7 +808,8 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
                     return null;
             }
 
-            var conv = new D3d11BgraToNv12Converter(dev, ctx, vd, vc, vpEnum, vp, nv12Ring, outViewRing, width, height);
+            var clearTypeShader = D3d11ClearTypeNv12Shader.TryCreate(dev, ctx, nv12Ring, width, height);
+            var conv = new D3d11BgraToNv12Converter(dev, ctx, vd, vc, vpEnum, vp, nv12Ring, outViewRing, clearTypeShader, width, height);
             dev = ctx = vd = vc = vpEnum = vp = IntPtr.Zero;
             Array.Clear(nv12Ring, 0, RingSize);
             Array.Clear(outViewRing, 0, RingSize);
@@ -878,6 +883,15 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
         {
             if (_disposed) return -1;
             int slot = _nextSlot;
+
+            if (_clearTypeShader is not null && _clearTypeShader.TryConvert(srcBgraTex, slot))
+            {
+                GetVtbl<ContextFlushDel>(_context, 111)(_context);
+                _nextSlot = (slot + 1) & (RingSize - 1);
+                _lastValidSlot = slot;
+                return slot;
+            }
+
             IntPtr inView = IntPtr.Zero;
             try
             {
@@ -923,7 +937,7 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
                     Format = DXGI_FORMAT_B8G8R8A8_UNORM,
                     SampleDesc = new DXGI_SAMPLE_DESC { Count = 1 },
                     Usage = D3D11_USAGE_DEFAULT,
-                    BindFlags = D3D11_BIND_RENDER_TARGET
+                    BindFlags = D3D11_BIND_RENDER_TARGET | D3d11ShaderRuntime.D3D11_BIND_SHADER_RESOURCE
                 };
                 if (GetVtbl<CreateTexture2DDel>(_device, 5)(_device, ref desc, IntPtr.Zero, out _uploadBgraTex) < 0 ||
                     _uploadBgraTex == IntPtr.Zero)
@@ -934,6 +948,14 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
                 GetVtbl<UpdateSubresourceDel>(_context, 48)(_context, _uploadBgraTex, 0, IntPtr.Zero, (IntPtr)pSrc, (uint)bgraStride, 0);
 
             int slot = _nextSlot;
+            if (_clearTypeShader is not null && _clearTypeShader.TryConvert(_uploadBgraTex, slot))
+            {
+                GetVtbl<ContextFlushDel>(_context, 111)(_context);
+                _nextSlot = (slot + 1) & (RingSize - 1);
+                _lastValidSlot = slot;
+                return slot;
+            }
+
             IntPtr inView = IntPtr.Zero;
             try
             {
@@ -983,6 +1005,8 @@ internal sealed unsafe class D3d11BgraToNv12Converter : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            _clearTypeShader?.Dispose();
+            _clearTypeShader = null;
             _hdrToneMapper?.Dispose();
             _hdrToneMapper = null;
             MfCodecGuids.ReleasePtr(ref _uploadBgraTex);

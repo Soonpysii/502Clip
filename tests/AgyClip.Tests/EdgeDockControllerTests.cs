@@ -145,6 +145,160 @@ public sealed class EdgeDockControllerTests
     }
 
     [Fact]
+    public void DetectSnapEdge_AndNearestEdge_PreferLeftRightWhenOvershootingOrInTopCorners()
+    {
+        var wa = new Rect(0, 0, 1536, 832);
+
+        // Wide 520x46 bar dragged past Right edge near top -> MUST snap Right, never Top
+        Assert.Equal(DockEdge.Right, EdgeDockController.DetectSnapEdge(new Rect(1400, 10, 520, 46), wa));
+        // Dragged past Left edge near top -> MUST snap Left, never Top
+        Assert.Equal(DockEdge.Left, EdgeDockController.DetectSnapEdge(new Rect(-80, 5, 520, 46), wa));
+        // Top-Right & Top-Left corners (including slight upward overhang) -> prefer Left/Right
+        Assert.Equal(DockEdge.Right, EdgeDockController.DetectSnapEdge(new Rect(1010, 0, 520, 46), wa));
+        Assert.Equal(DockEdge.Left, EdgeDockController.DetectSnapEdge(new Rect(10, 0, 520, 46), wa));
+        Assert.Equal(DockEdge.Right, EdgeDockController.DetectSnapEdge(new Rect(1010, -3, 520, 46), wa));
+        Assert.Equal(DockEdge.Left, EdgeDockController.DetectSnapEdge(new Rect(5, -3, 520, 46), wa));
+        // True Top-Center (both inside and overhanging) -> Top
+        Assert.Equal(DockEdge.Top, EdgeDockController.DetectSnapEdge(new Rect(500, 8, 520, 46), wa));
+        Assert.Equal(DockEdge.Top, EdgeDockController.DetectSnapEdge(new Rect(500, -15, 520, 46), wa));
+        // Standard 320x566 dragged past Right edge at mid-screen -> Right (never None)
+        Assert.Equal(DockEdge.Right, EdgeDockController.DetectSnapEdge(new Rect(1450, 180, 320, 566), wa));
+        // Nearest edge near Top-Right -> Right, never Top
+        Assert.Equal(DockEdge.Right, EdgeDockController.DetectNearestEdge(new Rect(950, 35, 520, 46), wa));
+
+        // Live Win32 MonitorFromPoint work area must be non-empty
+        var liveWa = EdgeDockController.GetWorkAreaDipForPoint(new System.Windows.Point(100, 100), 1.0, 1.0);
+        Assert.True(liveWa.Width > 0 && liveWa.Height > 0);
+    }
+
+    [Fact]
+    public void CompactHorizontal_DefaultPlacementAndModeSwitch_DockToRightNotTop()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "502Clip_sta_h_dock_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            Window? window = null;
+            EdgeDockBehavior? edgeDock = null;
+            WindowLayoutController? layout = null;
+            SqliteClipRepository? repo = null;
+
+            try
+            {
+                repo = new SqliteClipRepository(Path.Combine(tempDir, "hdock.db"));
+                repo.Initialize();
+                var store = new AppSettingsStore(repo);
+                store.Update(s =>
+                {
+                    s.DisplayMode = WindowDisplayMode.CompactHorizontal;
+                    s.CompactStripAutoHideAsPet = true;
+                    s.DefaultDockEdge = DockEdge.Right;
+                    s.CompactHorizontalLeft = null;
+                    s.CompactHorizontalTop = null;
+                    s.CompactPetDockEdge = null;
+                    s.CompactPetDockLeft = null;
+                    s.CompactPetDockTop = null;
+                });
+
+                window = new Window
+                {
+                    Width = 520,
+                    Height = WindowLayoutController.CompactHorizontalHeight,
+                    Opacity = 0,
+                    ShowInTaskbar = false,
+                    WindowStyle = WindowStyle.None,
+                    AllowsTransparency = true,
+                    Background = System.Windows.Media.Brushes.Transparent
+                };
+
+                layout = new WindowLayoutController(window, store);
+                edgeDock = new EdgeDockBehavior(
+                    window,
+                    store,
+                    canDockAndAutoHide: () => false,
+                    isInteractionBusy: () => false,
+                    isCompactStripMode: () => true);
+
+                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+                window.Loaded += (_, _) =>
+                {
+                    try
+                    {
+                        var dpi = VisualTreeHelper.GetDpi(window);
+                        var wa = EdgeDockController.GetWorkAreaDipForPoint(new System.Windows.Point(100, 100), dpi.DpiScaleX, dpi.DpiScaleY);
+
+                        // 1) Fresh CompactHorizontal with no saved coordinates MUST dock to Right, never Top
+                        layout.ApplyDimensions(WindowDisplayMode.CompactHorizontal);
+                        layout.PositionForMode(WindowDisplayMode.CompactHorizontal, DockEdge.Right);
+                        edgeDock.SyncPolling(animateSnap: false, usePersistedPetAnchor: true);
+                        Assert.Equal(DockEdge.Right, store.Current.CompactPetDockEdge);
+
+                        edgeDock.Collapse(animate: false);
+                        Assert.True(edgeDock.IsPetCapsuleCollapsed);
+                        Assert.True(Math.Abs((window.Left + window.Width) - wa.Right) <= 1.5,
+                            $"Expected fresh horizontal pet flush on Right edge, got Left={window.Left}, Width={window.Width}, wa.Right={wa.Right}.");
+                        Assert.True(window.Top > wa.Top + 10,
+                            $"Expected fresh horizontal pet below top edge, got Top={window.Top}, wa.Top={wa.Top}.");
+
+                        // 2) Switching from CompactVertical (persisted Left edge) to CompactHorizontal MUST preserve Left edge
+                        edgeDock.ExitCollapsedStateForModeSwitch();
+                        store.Update(s =>
+                        {
+                            s.CompactPetDockEdge = DockEdge.Left;
+                            s.CompactPetDockLeft = wa.Left;
+                            s.CompactPetDockTop = wa.Top + 200;
+                        });
+                        layout.ApplyDimensions(WindowDisplayMode.CompactHorizontal);
+                        layout.PositionForMode(WindowDisplayMode.CompactHorizontal, DockEdge.Right);
+                        edgeDock.SyncPolling(animateSnap: false, usePersistedPetAnchor: true);
+                        Assert.Equal(DockEdge.Left, store.Current.CompactPetDockEdge);
+
+                        edgeDock.Collapse(animate: false);
+                        Assert.True(Math.Abs(window.Left - wa.Left) <= 1.5,
+                            $"Expected switched horizontal pet flush on Left edge, got Left={window.Left}, wa.Left={wa.Left}.");
+                    }
+                    catch (Exception ex)
+                    {
+                        failure = ex;
+                    }
+                    timer.Start();
+                };
+
+                timer.Tick += (_, _) =>
+                {
+                    timer.Stop();
+                    window.Close();
+                    Dispatcher.CurrentDispatcher.InvokeShutdown();
+                };
+
+                window.Show();
+                Dispatcher.Run();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+            finally
+            {
+                edgeDock?.Dispose();
+                layout?.Dispose();
+                if (window is not null && window.IsLoaded)
+                    window.Close();
+                repo?.Dispose();
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "STA CompactHorizontal dock test timed out.");
+        if (failure is not null)
+            throw new Xunit.Sdk.XunitException(failure.ToString());
+    }
+
+    [Fact]
     public void EdgeDockBehavior_StartupPetCollapse_StaysFlushAgainstEdgeWithoutStaleAnimationDrift()
     {
         RunPetCollapseStaScenario(useStartupInit: true);

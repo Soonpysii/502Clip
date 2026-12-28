@@ -47,6 +47,7 @@ public sealed class KvmConnectRequestPayload
     public KvmScreenEdge RequesterEdgeOfPeer { get; set; } = KvmScreenEdge.Right;
     public string PublicKeyBase64 { get; set; } = string.Empty;
     public string ClientNonceBase64 { get; set; } = string.Empty;
+    public int UdpMousePort { get; set; }
 }
 
 public sealed class KvmConnectAcceptPayload
@@ -57,6 +58,7 @@ public sealed class KvmConnectAcceptPayload
     public string AccepterName { get; set; } = string.Empty;
     public string PublicKeyBase64 { get; set; } = string.Empty;
     public string ServerNonceBase64 { get; set; } = string.Empty;
+    public int UdpMousePort { get; set; }
 }
 
 public sealed class KvmConnectRejectPayload

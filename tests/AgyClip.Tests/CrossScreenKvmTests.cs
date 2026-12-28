@@ -558,6 +558,122 @@ public sealed class CrossScreenKvmTests : IDisposable
             kvmB.State == KvmConnectionState.ConnectedIdle, 1500);
     }
 
+    [Fact]
+    public void KvmUdpMouseChannel_EncryptDecrypt_TamperReject_AndLossRecovery()
+    {
+        var keys = RemoteSessionKeys.Derive(
+            new byte[32],
+            Enumerable.Range(1, 16).Select(i => (byte)i).ToArray(),
+            Enumerable.Range(17, 16).Select(i => (byte)i).ToArray(),
+            "kvm-udp");
+        var wrongKeys = RemoteSessionKeys.Derive(
+            Enumerable.Repeat((byte)0x55, 32).ToArray(),
+            Enumerable.Range(1, 16).Select(i => (byte)i).ToArray(),
+            Enumerable.Range(17, 16).Select(i => (byte)i).ToArray(),
+            "kvm-udp");
+
+        using var master = new KvmUdpMouseChannel(System.Net.IPAddress.Loopback, null, keys, isSecondary: false);
+        using var secondary = new KvmUdpMouseChannel(System.Net.IPAddress.Loopback, null, keys, isSecondary: true);
+        using var attacker = new KvmUdpMouseChannel(System.Net.IPAddress.Loopback, null, wrongKeys, isSecondary: true);
+
+        var buf = new byte[KvmUdpMouseChannel.PacketSize];
+        var pkt = new KvmUdpPacket(KvmUdpPacketType.MouseDelta, Epoch: 7, Seq: 42, Dx: -12, Dy: 34, AccX: -120, AccY: 560, TimestampMs: 987654);
+        Assert.True(master.TryEncodePacket(pkt, buf));
+        Assert.Equal(57, buf.Length);
+
+        // Exact authenticated round-trip
+        Assert.True(secondary.TryDecodePacket(buf, buf.Length, out var decoded));
+        Assert.Equal(pkt, decoded);
+
+        // KeepAwake packet round-trips cleanly from Secondary to Master
+        var keepAwake = new KvmUdpPacket(KvmUdpPacketType.KeepAwake, Epoch: 7, Seq: 99, Dx: 0, Dy: 0, AccX: 0, AccY: 0, TimestampMs: 0);
+        Assert.True(secondary.TryEncodePacket(keepAwake, buf));
+        Assert.True(master.TryDecodePacket(buf, buf.Length, out var decodedKeepAwake));
+        Assert.Equal(keepAwake, decodedKeepAwake);
+
+        // Wrong session key fails MAC verification
+        Assert.True(master.TryEncodePacket(pkt, buf));
+        Assert.False(attacker.TryDecodePacket(buf, buf.Length, out _));
+
+        // Tampering any byte fails MAC verification
+        buf[30] ^= 0x01;
+        Assert.False(secondary.TryDecodePacket(buf, buf.Length, out _));
+
+        // Loss recovery splitting always sums to exact missing displacement in <= 4 steps
+        var parts = CrossScreenKvmService.SplitRecoveredDelta(19, -11, 6);
+        Assert.Equal(4, parts.Length);
+        Assert.Equal(19, parts.Sum(p => p.Dx));
+        Assert.Equal(-11, parts.Sum(p => p.Dy));
+    }
+
+    [Fact]
+    public async Task Loopback_CrossScreenKvm_UdpFastPath_ActivatesAndFallsBackCleanly()
+    {
+        var displays = new List<RemoteDisplayInfo>
+        {
+            new() { Index = 0, Left = 0, Top = 0, Width = 1920, Height = 1080, IsPrimary = true }
+        };
+
+        using var repoA = new SqliteClipRepository(Path.Combine(_tempDir, "udp_a.db"));
+        using var repoB = new SqliteClipRepository(Path.Combine(_tempDir, "udp_b.db"));
+        repoA.Initialize();
+        repoB.Initialize();
+
+        var setA = new AppSettingsStore(repoA);
+        var setB = new AppSettingsStore(repoB);
+        setA.Update(s => { s.AirDropDeviceId = "dev-udp-a"; s.AirDropDeviceName = "PC-A"; });
+        setB.Update(s => { s.AirDropDeviceId = "dev-udp-b"; s.AirDropDeviceName = "PC-B"; });
+
+        var injA = new FakeKvmInjector();
+        var injB = new FakeKvmInjector();
+        using var airA = new AirDropService(setA);
+        using var airB = new AirDropService(setB);
+        using var remA = new RemoteDesktopService(setA, airA, () => injA, () => displays);
+        using var remB = new RemoteDesktopService(setB, airB, () => injB, () => displays);
+        using var kvmA = new CrossScreenKvmService(setA, airA, remA, () => injA, () => displays, enableInputHooks: false, enableUdpFastPath: true);
+        using var kvmB = new CrossScreenKvmService(setB, airB, remB, () => injB, () => displays, enableInputHooks: false, enableUdpFastPath: true);
+
+        airA.Activate();
+        airB.Activate();
+        kvmB.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+
+        var peerB = new AirDropPeerNode { InstanceId = "ib", DeviceId = "dev-udp-b", DeviceName = "PC-B", BestIp = "127.0.0.1", TcpPort = airB.ListeningPort };
+        Assert.True((await kvmA.ConnectToPeerAsync(peerB, KvmScreenEdge.Right, CancellationToken.None)).Success);
+        await WaitUntilAsync(() => kvmA.IsUdpFastPathActive && kvmB.IsUdpFastPathActive, 2000);
+
+        Assert.True(kvmA.TryTriggerEdgeCrossingForTest(0.5f));
+        await WaitUntilAsync(() => kvmB.State == KvmConnectionState.ControlledByPeer, 2000);
+
+        kvmA.SendMouseDeltaForTest(8, 3);
+        kvmA.SendMouseDeltaForTest(8, 3);
+        kvmA.SendMouseDeltaForTest(8, 3);
+        await WaitUntilAsync(() => injB.RelativeMoves.Count >= 3, 1500);
+        Assert.Equal(24, injB.RelativeMoves.Take(3).Sum(m => m.Dx));
+        Assert.Equal(9, injB.RelativeMoves.Take(3).Sum(m => m.Dy));
+
+        // Reliable TCP return still works seamlessly
+        await Task.Delay(320);
+        injB.LiveCursorPosition = (0, 540);
+        kvmA.SendMouseDeltaForTest(-25, 0);
+        await WaitUntilAsync(() => kvmA.State == KvmConnectionState.ConnectedIdle && kvmB.State == KvmConnectionState.ConnectedIdle, 1500);
+
+        kvmA.Disconnect(disableAutoReconnect: true);
+        await WaitUntilAsync(() => !kvmA.IsConnected && !kvmB.IsConnected, 2000);
+
+        // Fallback to pure TCP when UDP is disabled/blocked
+        using var kvmAFallback = new CrossScreenKvmService(setA, airA, remA, () => injA, () => displays, enableInputHooks: false, enableUdpFastPath: false);
+        Assert.True((await kvmAFallback.ConnectToPeerAsync(peerB, KvmScreenEdge.Right, CancellationToken.None)).Success);
+        await WaitUntilAsync(() => kvmAFallback.State == KvmConnectionState.ConnectedIdle && kvmB.State == KvmConnectionState.ConnectedIdle, 2000);
+        Assert.False(kvmAFallback.IsUdpFastPathActive);
+
+        injB.RelativeMoves.Clear();
+        Assert.True(kvmAFallback.TryTriggerEdgeCrossingForTest(0.5f));
+        await WaitUntilAsync(() => kvmB.State == KvmConnectionState.ControlledByPeer, 2000);
+        kvmAFallback.SendMouseDeltaForTest(14, -5);
+        await WaitUntilAsync(() => injB.RelativeMoves.Count == 1, 1500);
+        Assert.Equal((14, -5), injB.RelativeMoves[0]);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);

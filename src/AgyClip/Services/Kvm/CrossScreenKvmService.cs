@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Native.Kvm;
@@ -30,6 +31,13 @@ public sealed class CrossScreenKvmService : IDisposable
     private const int PingIntervalMs = 1_000;
     private const int ActiveHeartbeatTimeoutMs = 4_500;
     private const int IdleHeartbeatTimeoutMs = 6_500;
+    private const int DscpEfTos = 0xB8;
+
+    [DllImport("winmm.dll")]
+    private static extern uint timeBeginPeriod(uint uPeriod);
+
+    [DllImport("winmm.dll")]
+    private static extern uint timeEndPeriod(uint uPeriod);
 
     private sealed class ActiveKvmSession : IDisposable
     {
@@ -39,6 +47,22 @@ public sealed class CrossScreenKvmService : IDisposable
         public readonly string PeerName;
         public readonly Socket Socket;
         public readonly RemoteCryptoChannel Channel;
+        public readonly KvmUdpMouseChannel? UdpChannel;
+        public int UdpVerified;
+        public bool IsUdpActive => UdpChannel is not null && Volatile.Read(ref UdpVerified) != 0;
+        public readonly AutoResetEvent UdpSendEvent = new(false);
+        public Thread? UdpSendThread;
+        public uint UdpTxEpoch;
+        public uint UdpTxSeq;
+        public int UdpTxAccX;
+        public int UdpTxAccY;
+        public uint LastUdpRxSeq;
+        public int LastUdpAccX;
+        public int LastUdpAccY;
+        public uint LastUdpSenderTsMs;
+        public long LastUdpInjectClockMs;
+        public readonly ManualResetEventSlim SecondaryControlledEvent = new(false);
+        public Task? SecondaryKeepAwakeTask;
         public readonly CancellationTokenSource Cts = new();
         public readonly ConcurrentQueue<(RemoteFrameType Type, byte[] Payload)> HighQueue = new();
         public readonly ConcurrentQueue<(RemoteFrameType Type, byte[] Payload)> LowQueue = new();
@@ -64,7 +88,7 @@ public sealed class CrossScreenKvmService : IDisposable
         public int RttMs;
         public int ClosedFlag;
 
-        public ActiveKvmSession(string sessionId, KvmRole role, string peerDeviceId, string peerName, Socket socket, RemoteCryptoChannel channel, long initialClockMs)
+        public ActiveKvmSession(string sessionId, KvmRole role, string peerDeviceId, string peerName, Socket socket, RemoteCryptoChannel channel, long initialClockMs, KvmUdpMouseChannel? udpChannel = null)
         {
             SessionId = sessionId;
             Role = role;
@@ -73,6 +97,7 @@ public sealed class CrossScreenKvmService : IDisposable
             Socket = socket;
             Channel = channel;
             LastActivityClockMs = initialClockMs;
+            UdpChannel = udpChannel;
         }
 
         private void SignalSend()
@@ -121,7 +146,10 @@ public sealed class CrossScreenKvmService : IDisposable
                     _deltaRing[last].Dy += dy;
                 }
             }
-            SignalSend();
+            if (IsUdpActive)
+                try { UdpSendEvent.Set(); } catch { }
+            else
+                SignalSend();
         }
 
         public bool TryDequeueDelta(out int dx, out int dy, out uint epoch)
@@ -146,6 +174,19 @@ public sealed class CrossScreenKvmService : IDisposable
             }
         }
 
+        public void ResetUdpTxEpoch(uint epoch)
+        {
+            lock (DeltaLock)
+            {
+                _deltaHead = 0;
+                _deltaCount = 0;
+                UdpTxEpoch = epoch;
+                UdpTxSeq = 0;
+                UdpTxAccX = 0;
+                UdpTxAccY = 0;
+            }
+        }
+
         public void ClearPendingDelta()
         {
             lock (DeltaLock)
@@ -160,7 +201,14 @@ public sealed class CrossScreenKvmService : IDisposable
             if (Interlocked.Exchange(ref ClosedFlag, 1) != 0) return;
             try { Cts.Cancel(); } catch { }
             try { ClipFileSendCts?.Cancel(); ClipFileSendCts?.Dispose(); } catch { }
+            try { SecondaryControlledEvent.Reset(); } catch { }
+            try { UdpSendEvent.Set(); } catch { }
             try { SendSignal.Release(); } catch { }
+            try { UdpSendThread?.Join(200); } catch { }
+            try { SecondaryKeepAwakeTask?.Wait(200); } catch { }
+            try { UdpChannel?.Dispose(); } catch { }
+            try { UdpSendEvent.Dispose(); } catch { }
+            try { SecondaryControlledEvent.Dispose(); } catch { }
             try { Socket.Close(); } catch { }
             try { ClipFileReceiver.Dispose(); } catch { }
             try { Channel.Dispose(); } catch { }
@@ -175,11 +223,14 @@ public sealed class CrossScreenKvmService : IDisposable
     private readonly Func<IRemoteInputInjector> _injectorFactory;
     private readonly Func<List<RemoteDisplayInfo>> _displayEnumerator;
     private readonly bool _enableInputHooks;
+    private readonly bool _enableUdpFastPath;
     private readonly KvmEdgeCrossingEngine _edgeEngine = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
     private readonly object _sessionLock = new();
+    private readonly object _secondaryInputLock = new();
     private readonly object _displayCacheLock = new();
+    private int _highResTimerActive;
     private readonly ConcurrentDictionary<string, byte> _connectingPeers = new(StringComparer.OrdinalIgnoreCase);
 
     private ActiveKvmSession? _session;
@@ -204,6 +255,7 @@ public sealed class CrossScreenKvmService : IDisposable
     private bool _disposed;
 
     public bool IsConnected => _session is not null;
+    public bool IsUdpFastPathActive => _session?.IsUdpActive == true;
     public bool IsPaused => _isPaused;
     public bool IsSuspendedByRemoteDesktop => _isSuspendedByRemoteDesktop;
     public KvmRole Role => _role;
@@ -232,7 +284,8 @@ public sealed class CrossScreenKvmService : IDisposable
         RemoteDesktopService remoteDesktopService,
         Func<IRemoteInputInjector>? injectorFactory = null,
         Func<List<RemoteDisplayInfo>>? displayEnumerator = null,
-        bool enableInputHooks = true)
+        bool enableInputHooks = true,
+        bool enableUdpFastPath = true)
     {
         _settingsStore = settingsStore;
         _airDropService = airDropService;
@@ -240,6 +293,7 @@ public sealed class CrossScreenKvmService : IDisposable
         _injectorFactory = injectorFactory ?? (() => new Win32RemoteInputInjector());
         _displayEnumerator = displayEnumerator ?? RemoteDisplayEnumerator.EnumerateDisplays;
         _enableInputHooks = enableInputHooks;
+        _enableUdpFastPath = enableUdpFastPath;
         _peerEdge = settingsStore.Current.KvmPeerEdge;
 
         _airDropService.Kvm = this;
@@ -382,6 +436,7 @@ public sealed class CrossScreenKvmService : IDisposable
             return new KvmConnectResult { Success = false, ErrorCode = "AlreadyConnecting" };
 
         Socket? socket = null;
+        Socket? masterUdpSocket = null;
         RemoteCryptoChannel? crypto = null;
         try
         {
@@ -427,6 +482,23 @@ public sealed class CrossScreenKvmService : IDisposable
                 await socket.ConnectAsync(targetAddr, peer.TcpPort).ConfigureAwait(false);
             }
 
+            int masterUdpPort = 0;
+            if (_enableUdpFastPath)
+            {
+                try
+                {
+                    var bindAddr = (socket.LocalEndPoint as IPEndPoint)?.Address ?? IPAddress.Any;
+                    masterUdpSocket = KvmUdpMouseChannel.CreateBoundUdpSocket(bindAddr);
+                    masterUdpPort = ((IPEndPoint)masterUdpSocket.LocalEndPoint!).Port;
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.LogError("CrossScreenKvmService.PreBindMasterUdp", ex);
+                    try { masterUdpSocket?.Close(); } catch { }
+                    masterUdpSocket = null;
+                }
+            }
+
             var stream = new NetworkStream(socket, ownsSocket: false);
             var req = new KvmConnectRequestPayload
             {
@@ -438,7 +510,8 @@ public sealed class CrossScreenKvmService : IDisposable
                 RequesterPetHash = localId.PetHash,
                 RequesterEdgeOfPeer = peerEdge,
                 PublicKeyBase64 = ecdh.PublicKeyBase64,
-                ClientNonceBase64 = Convert.ToBase64String(clientNonce)
+                ClientNonceBase64 = Convert.ToBase64String(clientNonce),
+                UdpMousePort = masterUdpPort
             };
 
             await AirDropFraming.WriteJsonFrameAsync(stream, AirDropCommand.KvmConnectRequest, req, ct).ConfigureAwait(false);
@@ -467,6 +540,23 @@ public sealed class CrossScreenKvmService : IDisposable
             var keys = RemoteSessionKeys.Derive(shared, clientNonce, serverNonce, "kvm");
             crypto = new RemoteCryptoChannel(stream, keys, isHost: false);
 
+            KvmUdpMouseChannel? udpChannel = null;
+            if (_enableUdpFastPath && masterUdpSocket is not null && accept.UdpMousePort > 0)
+            {
+                try
+                {
+                    var udpKeys = RemoteSessionKeys.Derive(shared, clientNonce, serverNonce, "kvm-udp");
+                    udpChannel = new KvmUdpMouseChannel(masterUdpSocket, new IPEndPoint(targetAddr, accept.UdpMousePort), udpKeys, isSecondary: false);
+                    masterUdpSocket = null;
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.LogError("CrossScreenKvmService.InitMasterUdp", ex);
+                    try { udpChannel?.Dispose(); } catch { }
+                    udpChannel = null;
+                }
+            }
+
             string peerName = string.IsNullOrWhiteSpace(accept.AccepterName) ? peer.DeviceName : accept.AccepterName;
             var session = new ActiveKvmSession(
                 accept.SessionId,
@@ -475,7 +565,8 @@ public sealed class CrossScreenKvmService : IDisposable
                 peerName,
                 socket,
                 crypto,
-                _clock.ElapsedMilliseconds);
+                _clock.ElapsedMilliseconds,
+                udpChannel);
             socket = null;
             crypto = null;
 
@@ -505,6 +596,7 @@ public sealed class CrossScreenKvmService : IDisposable
         finally
         {
             _connectingPeers.TryRemove(peer.DeviceId, out _);
+            try { masterUdpSocket?.Close(); } catch { }
             try { crypto?.Dispose(); } catch { }
             try { socket?.Close(); } catch { }
 
@@ -624,6 +716,7 @@ public sealed class CrossScreenKvmService : IDisposable
         if (wasControlling)
             _hook?.ExitControllingPeer();
 
+        SetHighResolutionTimer(false);
         try { _hook?.Dispose(); } catch { }
         _hook = null;
 
@@ -746,6 +839,33 @@ public sealed class CrossScreenKvmService : IDisposable
         var keys = RemoteSessionKeys.Derive(shared, clientNonce, serverNonce, "kvm");
         var crypto = new RemoteCryptoChannel(stream, keys, isHost: true);
 
+        KvmUdpMouseChannel? udpChannel = null;
+        int udpPort = 0;
+        if (_enableUdpFastPath)
+        {
+            try
+            {
+                var bindAddr = (socket.LocalEndPoint as IPEndPoint)?.Address ?? IPAddress.Any;
+                IPEndPoint? peerUdpEp = null;
+                if (req.UdpMousePort > 0 && IPAddress.TryParse(remoteIp, out var remAddr))
+                {
+                    if (remAddr.IsIPv4MappedToIPv6) remAddr = remAddr.MapToIPv4();
+                    if (remAddr.AddressFamily == AddressFamily.InterNetwork)
+                        peerUdpEp = new IPEndPoint(remAddr, req.UdpMousePort);
+                }
+                var udpKeys = RemoteSessionKeys.Derive(shared, clientNonce, serverNonce, "kvm-udp");
+                udpChannel = new KvmUdpMouseChannel(bindAddr, peerUdpEp, udpKeys, isSecondary: true);
+                udpPort = udpChannel.LocalPort;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("CrossScreenKvmService.InitSecondaryUdp", ex);
+                try { udpChannel?.Dispose(); } catch { }
+                udpChannel = null;
+                udpPort = 0;
+            }
+        }
+
         // Secondary NEVER writes KvmEnabled / KvmPairedDeviceId / KvmPeerEdge into AppSettings!
         _peerEdge = KvmEdgeHelper.Opposite(req.RequesterEdgeOfPeer);
         string peerName = string.IsNullOrWhiteSpace(req.RequesterName) ? remoteIp : req.RequesterName;
@@ -757,11 +877,12 @@ public sealed class CrossScreenKvmService : IDisposable
             AccepterDeviceId = _airDropService.DeviceId,
             AccepterName = _airDropService.GetEffectiveDeviceName(),
             PublicKeyBase64 = ecdh.PublicKeyBase64,
-            ServerNonceBase64 = Convert.ToBase64String(serverNonce)
+            ServerNonceBase64 = Convert.ToBase64String(serverNonce),
+            UdpMousePort = udpPort
         };
         await AirDropFraming.WriteJsonFrameAsync(stream, AirDropCommand.KvmConnectAccept, accept, ct).ConfigureAwait(false);
 
-        var session = new ActiveKvmSession(req.SessionId, KvmRole.Secondary, req.RequesterDeviceId, peerName, socket, crypto, _clock.ElapsedMilliseconds);
+        var session = new ActiveKvmSession(req.SessionId, KvmRole.Secondary, req.RequesterDeviceId, peerName, socket, crypto, _clock.ElapsedMilliseconds, udpChannel);
         StartSession(session);
 
         try
@@ -803,6 +924,40 @@ public sealed class CrossScreenKvmService : IDisposable
             _hook = hook;
         }
 
+        if (session.UdpChannel is not null)
+        {
+            session.UdpChannel.StartReceiving((pkt, ep) => HandleUdpPacket(session, pkt, ep));
+            if (session.Role == KvmRole.Master)
+            {
+                var udpThread = new Thread(() => UdpMouseSendLoop(session))
+                {
+                    IsBackground = true,
+                    Name = "502Clip-KvmUdpTx",
+                    Priority = ThreadPriority.AboveNormal
+                };
+                session.UdpSendThread = udpThread;
+                udpThread.Start();
+            }
+            else if (session.Role == KvmRole.Secondary)
+            {
+                session.SecondaryKeepAwakeTask = Task.Run(() => SecondaryUdpKeepAwakeLoopAsync(session));
+            }
+
+            // Bidirectional UDP hole-punching: both Master and Secondary send outbound probes.
+            _ = Task.Run(async () =>
+            {
+                int[] delaysMs = { 20, 20, 40, 70, 0 }; // cumulative 0, 20, 40, 80, 150ms
+                for (uint i = 1; i <= 5 && !session.Cts.IsCancellationRequested && !session.IsUdpActive; i++)
+                {
+                    session.UdpChannel.SendProbe(i);
+                    int waitMs = delaysMs[i - 1];
+                    if (waitMs <= 0) break;
+                    try { await Task.Delay(waitMs, session.Cts.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { break; }
+                }
+            });
+        }
+
         _ = Task.Run(() => SendLoopAsync(session));
         _ = Task.Run(() => ReceiveLoopAsync(session));
         _ = Task.Run(() => HeartbeatLoopAsync(session));
@@ -829,7 +984,7 @@ public sealed class CrossScreenKvmService : IDisposable
                         continue;
                     }
 
-                    if (session.TryDequeueDelta(out int dx, out int dy, out uint deltaEpoch) && (dx != 0 || dy != 0))
+                    if (!session.IsUdpActive && session.TryDequeueDelta(out int dx, out int dy, out uint deltaEpoch) && (dx != 0 || dy != 0))
                     {
                         short sdx = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, dx));
                         short sdy = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, dy));
@@ -923,14 +1078,24 @@ public sealed class CrossScreenKvmService : IDisposable
                 var msg = KvmWireProtocol.DecodeEnter(frame.Payload, frame.Length);
                 var displays = RefreshDisplaysIfNeeded(force: true);
                 var (sx, sy) = KvmEdgeCrossingEngine.ComputeEntryLandingPoint(displays, msg.EntryEdge, msg.EntryRatio);
-                _activeEpoch = msg.Epoch;
-                _remoteReturnEdge = msg.EntryEdge;
-                _remoteVirtualX = sx;
-                _remoteVirtualY = sy;
-                _edgeEngine.ResetRemotePush(_clock.ElapsedMilliseconds);
-                _activeInjector?.InjectAbsolutePixelMove(sx, sy);
-                _activeInjector?.WakeCursorVisibility();
-                _state = KvmConnectionState.ControlledByPeer;
+                lock (_secondaryInputLock)
+                {
+                    _activeEpoch = msg.Epoch;
+                    _remoteReturnEdge = msg.EntryEdge;
+                    _remoteVirtualX = sx;
+                    _remoteVirtualY = sy;
+                    session.LastUdpRxSeq = 0;
+                    session.LastUdpAccX = 0;
+                    session.LastUdpAccY = 0;
+                    session.LastUdpSenderTsMs = 0;
+                    session.LastUdpInjectClockMs = 0;
+                    _edgeEngine.ResetRemotePush(_clock.ElapsedMilliseconds);
+                    _activeInjector?.InjectAbsolutePixelMove(sx, sy);
+                    _activeInjector?.WakeCursorVisibility();
+                    _state = KvmConnectionState.ControlledByPeer;
+                }
+                try { session.SecondaryControlledEvent.Set(); } catch (ObjectDisposedException) { }
+                SetHighResolutionTimer(true);
                 RaiseStateChanged();
                 break;
             }
@@ -948,14 +1113,28 @@ public sealed class CrossScreenKvmService : IDisposable
                     session.ClearPendingDelta();
                     _hook?.ExitControllingPeer(rx, ry);
                     _state = KvmConnectionState.ConnectedIdle;
+                    SetHighResolutionTimer(false);
                     ReturnedFromPeer?.Invoke(this, session.PeerName);
                     RaiseStateChanged();
                 }
-                else if (session.Role == KvmRole.Secondary && _state == KvmConnectionState.ControlledByPeer)
+                else if (session.Role == KvmRole.Secondary)
                 {
-                    try { _activeInjector?.ReleaseAllInputs(); } catch { }
-                    _state = KvmConnectionState.ConnectedIdle;
-                    RaiseStateChanged();
+                    bool changed = false;
+                    lock (_secondaryInputLock)
+                    {
+                        if (_state == KvmConnectionState.ControlledByPeer && msg.Epoch == _activeEpoch)
+                        {
+                            try { _activeInjector?.ReleaseAllInputs(); } catch { }
+                            _state = KvmConnectionState.ConnectedIdle;
+                            changed = true;
+                        }
+                    }
+                    if (changed)
+                    {
+                        try { session.SecondaryControlledEvent.Reset(); } catch (ObjectDisposedException) { }
+                        SetHighResolutionTimer(false);
+                        RaiseStateChanged();
+                    }
                 }
                 break;
             }
@@ -963,43 +1142,17 @@ public sealed class CrossScreenKvmService : IDisposable
             case RemoteFrameType.KvmMouseDelta:
             {
                 var msg = KvmWireProtocol.DecodeMouseDelta(frame.Payload, frame.Length);
-                if (session.Role != KvmRole.Secondary || _state != KvmConnectionState.ControlledByPeer || msg.Epoch != _activeEpoch)
-                    break;
-
-                var displays = RefreshDisplaysIfNeeded(force: false);
-                double curX = _remoteVirtualX;
-                double curY = _remoteVirtualY;
-                if (_activeInjector is not null && _activeInjector.TryGetCursorPosition(out int liveX, out int liveY))
+                bool returned;
+                lock (_secondaryInputLock)
                 {
-                    curX = liveX;
-                    curY = liveY;
+                    if (session.Role != KvmRole.Secondary || _state != KvmConnectionState.ControlledByPeer || msg.Epoch != _activeEpoch)
+                        break;
+                    returned = !HandleIncomingMouseDeltaLocked(session, msg.Dx, msg.Dy);
                 }
-
-                _edgeEngine.EvaluateRemoteMoveAndReturn(
-                    curX,
-                    curY,
-                    msg.Dx,
-                    msg.Dy,
-                    _remoteReturnEdge,
-                    displays,
-                    _clock.ElapsedMilliseconds,
-                    out double cx,
-                    out double cy,
-                    out bool shouldReturn,
-                    out float exitRatio);
-
-                if (shouldReturn)
+                if (returned)
                 {
-                    try { _activeInjector?.ReleaseAllInputs(); } catch { }
-                    _state = KvmConnectionState.ConnectedIdle;
-                    session.EnqueueHigh(RemoteFrameType.KvmLeave, KvmWireProtocol.EncodeLeave(new KvmLeaveMessage(exitRatio, _activeEpoch)));
+                    SetHighResolutionTimer(false);
                     RaiseStateChanged();
-                }
-                else
-                {
-                    _remoteVirtualX = cx;
-                    _remoteVirtualY = cy;
-                    _activeInjector?.InjectRelativeMouseMove(msg.Dx, msg.Dy);
                 }
                 break;
             }
@@ -1151,7 +1304,8 @@ public sealed class CrossScreenKvmService : IDisposable
 
         uint epoch = ++_activeEpoch;
         _state = KvmConnectionState.ControllingPeer;
-        session.ClearPendingDelta();
+        session.ResetUdpTxEpoch(epoch);
+        SetHighResolutionTimer(true);
         var entryEdge = KvmEdgeHelper.Opposite(_peerEdge);
         session.EnqueueHigh(RemoteFrameType.KvmEnter, KvmWireProtocol.EncodeEnter(new KvmEnterMessage(entryEdge, entryRatio, epoch)));
         _hook?.EnterControllingPeer(parkX, parkY);
@@ -1177,6 +1331,7 @@ public sealed class CrossScreenKvmService : IDisposable
         _hook?.ExitControllingPeer(cx, cy);
         _edgeEngine.StartReturnCooldown(_clock.ElapsedMilliseconds);
         _state = s is not null ? KvmConnectionState.ConnectedIdle : KvmConnectionState.Disconnected;
+        SetHighResolutionTimer(false);
 
         if (sendLeave && s is not null)
         {
@@ -1270,6 +1425,7 @@ public sealed class CrossScreenKvmService : IDisposable
         if (wasControlling)
             _hook?.ExitControllingPeer();
 
+        SetHighResolutionTimer(false);
         try { _hook?.Dispose(); } catch { }
         _hook = null;
 
@@ -1405,6 +1561,239 @@ public sealed class CrossScreenKvmService : IDisposable
         }
     }
 
+    private void UdpMouseSendLoop(ActiveKvmSession session)
+    {
+        var ct = session.Cts.Token;
+        while (!ct.IsCancellationRequested && Volatile.Read(ref session.ClosedFlag) == 0)
+        {
+            try
+            {
+                session.UdpSendEvent.WaitOne(100);
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+            if (ct.IsCancellationRequested || !session.IsUdpActive)
+                continue;
+
+            while (!ct.IsCancellationRequested && session.IsUdpActive && session.TryDequeueDelta(out int dx, out int dy, out uint epoch))
+            {
+                if (dx == 0 && dy == 0) continue;
+                uint seq;
+                int accX, accY;
+                lock (session.DeltaLock)
+                {
+                    if (epoch != session.UdpTxEpoch) continue;
+                    seq = ++session.UdpTxSeq;
+                    session.UdpTxAccX += dx;
+                    session.UdpTxAccY += dy;
+                    accX = session.UdpTxAccX;
+                    accY = session.UdpTxAccY;
+                }
+
+                short sdx = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, dx));
+                short sdy = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, dy));
+                session.UdpChannel!.SendMouseDelta(epoch, seq, sdx, sdy, accX, accY, unchecked((uint)_clock.ElapsedMilliseconds));
+            }
+        }
+    }
+
+    private async Task SecondaryUdpKeepAwakeLoopAsync(ActiveKvmSession session)
+    {
+        var ct = session.Cts.Token;
+        uint seq = 0;
+        try
+        {
+            while (!ct.IsCancellationRequested && Volatile.Read(ref session.ClosedFlag) == 0)
+            {
+                session.SecondaryControlledEvent.Wait(ct);
+                while (!ct.IsCancellationRequested &&
+                       Volatile.Read(ref session.ClosedFlag) == 0 &&
+                       session.SecondaryControlledEvent.IsSet)
+                {
+                    if (session.IsUdpActive)
+                        session.UdpChannel!.SendKeepAwake(_activeEpoch, ++seq);
+                    await Task.Delay(40, ct).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void HandleUdpPacket(ActiveKvmSession session, KvmUdpPacket pkt, IPEndPoint remoteEp)
+    {
+        if (Volatile.Read(ref session.ClosedFlag) != 0) return;
+
+        switch (pkt.Type)
+        {
+            case KvmUdpPacketType.Probe:
+                session.UdpChannel?.UpdateRemoteEndPoint(remoteEp);
+                session.UdpChannel?.SendProbeAck(remoteEp, pkt.Seq);
+                break;
+
+            case KvmUdpPacketType.ProbeAck:
+                session.UdpChannel?.UpdateRemoteEndPoint(remoteEp);
+                Interlocked.Exchange(ref session.UdpVerified, 1);
+                if (session.Role == KvmRole.Master)
+                    try { session.UdpSendEvent.Set(); } catch { }
+                break;
+
+            case KvmUdpPacketType.KeepAwake:
+                if (session.Role == KvmRole.Master)
+                {
+                    Interlocked.Exchange(ref session.LastActivityClockMs, _clock.ElapsedMilliseconds);
+                    Interlocked.Exchange(ref session.UdpVerified, 1);
+                }
+                break;
+
+            case KvmUdpPacketType.MouseDelta:
+            {
+                bool returned = false;
+                lock (_secondaryInputLock)
+                {
+                    if (session.Role != KvmRole.Secondary || _state != KvmConnectionState.ControlledByPeer || pkt.Epoch != _activeEpoch)
+                        return;
+
+                    long nowMs = _clock.ElapsedMilliseconds;
+                    Interlocked.Exchange(ref session.LastActivityClockMs, nowMs);
+                    if (pkt.Seq <= session.LastUdpRxSeq)
+                        return;
+
+                    uint prevTs = session.LastUdpSenderTsMs;
+                    long prevInjectMs = session.LastUdpInjectClockMs;
+                    int senderGap = prevTs == 0 ? 0 : unchecked((int)(pkt.TimestampMs - prevTs));
+                    if (prevInjectMs != 0 &&
+                        senderGap >= 5 && senderGap <= 80 &&
+                        (nowMs - prevInjectMs) < 2 &&
+                        session.UdpChannel!.AvailableBytes < 300)
+                    {
+                        Thread.Sleep(3);
+                    }
+
+                    uint missed = pkt.Seq - session.LastUdpRxSeq - 1;
+                    session.LastUdpRxSeq = pkt.Seq;
+                    if (missed == 0)
+                    {
+                        session.LastUdpAccX = pkt.AccX;
+                        session.LastUdpAccY = pkt.AccY;
+                        returned = !HandleIncomingMouseDeltaLocked(session, pkt.Dx, pkt.Dy);
+                    }
+                    else
+                    {
+                        int remDx = pkt.AccX - session.LastUdpAccX;
+                        int remDy = pkt.AccY - session.LastUdpAccY;
+                        session.LastUdpAccX = pkt.AccX;
+                        session.LastUdpAccY = pkt.AccY;
+                        int steps = (int)Math.Min(missed + 1, 4);
+                        var parts = SplitRecoveredDelta(remDx, remDy, steps);
+                        for (int i = 0; i < parts.Length; i++)
+                        {
+                            if (i > 0)
+                                Thread.Sleep(2);
+                            if (!HandleIncomingMouseDeltaLocked(session, parts[i].Dx, parts[i].Dy))
+                            {
+                                returned = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    session.LastUdpSenderTsMs = pkt.TimestampMs;
+                    session.LastUdpInjectClockMs = _clock.ElapsedMilliseconds;
+                }
+                if (returned)
+                {
+                    SetHighResolutionTimer(false);
+                    RaiseStateChanged();
+                }
+                break;
+            }
+        }
+    }
+
+    private bool HandleIncomingMouseDeltaLocked(ActiveKvmSession session, int dx, int dy)
+    {
+        var displays = RefreshDisplaysIfNeeded(force: false);
+        double curX = _remoteVirtualX;
+        double curY = _remoteVirtualY;
+        if (_activeInjector is not null && _activeInjector.TryGetCursorPosition(out int liveX, out int liveY))
+        {
+            curX = liveX;
+            curY = liveY;
+        }
+
+        _edgeEngine.EvaluateRemoteMoveAndReturn(
+            curX,
+            curY,
+            dx,
+            dy,
+            _remoteReturnEdge,
+            displays,
+            _clock.ElapsedMilliseconds,
+            out double cx,
+            out double cy,
+            out bool shouldReturn,
+            out float exitRatio);
+
+        if (shouldReturn)
+        {
+            try { _activeInjector?.ReleaseAllInputs(); } catch { }
+            _state = KvmConnectionState.ConnectedIdle;
+            try { session.SecondaryControlledEvent.Reset(); } catch (ObjectDisposedException) { }
+            session.EnqueueHigh(RemoteFrameType.KvmLeave, KvmWireProtocol.EncodeLeave(new KvmLeaveMessage(exitRatio, _activeEpoch)));
+            return false;
+        }
+
+        _remoteVirtualX = cx;
+        _remoteVirtualY = cy;
+        _activeInjector?.InjectRelativeMouseMove(dx, dy);
+        return true;
+    }
+
+    public static (int Dx, int Dy)[] SplitRecoveredDelta(int totalDx, int totalDy, int steps)
+    {
+        int n = Math.Max(1, Math.Min(4, steps));
+        var result = new (int Dx, int Dy)[n];
+        int remX = totalDx;
+        int remY = totalDy;
+        for (int i = 0; i < n; i++)
+        {
+            if (i == n - 1)
+            {
+                result[i] = (remX, remY);
+            }
+            else
+            {
+                int sx = totalDx / n;
+                int sy = totalDy / n;
+                result[i] = (sx, sy);
+                remX -= sx;
+                remY -= sy;
+            }
+        }
+        return result;
+    }
+
+    private void SetHighResolutionTimer(bool enable)
+    {
+        if (enable)
+        {
+            if (Interlocked.CompareExchange(ref _highResTimerActive, 1, 0) == 0)
+            {
+                try { _ = timeBeginPeriod(1); } catch { }
+            }
+        }
+        else
+        {
+            if (Interlocked.Exchange(ref _highResTimerActive, 0) == 1)
+            {
+                try { _ = timeEndPeriod(1); } catch { }
+            }
+        }
+    }
+
     private static void ConfigureSocket(Socket socket)
     {
         try { socket.NoDelay = true; } catch { }
@@ -1412,6 +1801,7 @@ public sealed class CrossScreenKvmService : IDisposable
         try { socket.ReceiveBufferSize = 64 * 1024; } catch { }
         try { socket.SendTimeout = 10_000; } catch { }
         try { socket.ReceiveTimeout = 15_000; } catch { }
+        try { socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.TypeOfService, DscpEfTos); } catch { }
         try
         {
             // Enable Win32 TCP KeepAlive: probe after 3s idle, retry every 1s.
@@ -1449,6 +1839,7 @@ public sealed class CrossScreenKvmService : IDisposable
         _remoteDesktopService.ActivityChanged -= OnRemoteDesktopActivityChanged;
         _settingsStore.SettingsChanged -= OnSettingsChanged;
         Disconnect(disableAutoReconnect: false, reason: "Disposed");
+        SetHighResolutionTimer(false);
         _airDropService.KvmActivityHoldProvider = null;
         _airDropService.AttachKvmServerHandler(null);
         if (ReferenceEquals(_airDropService.Kvm, this))

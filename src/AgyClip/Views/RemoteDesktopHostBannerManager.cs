@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Media;
 using System.Windows.Threading;
 using AgyClip.Infrastructure;
 using AgyClip.Models;
@@ -32,7 +30,7 @@ namespace AgyClip.Views;
 /// Pure Win32 multi-monitor Host top-center status pill shown during non-blackout Remote Desktop sessions.
 /// Uses CreateWindowExW WS_POPUP with WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
 /// WS_EX_LAYERED | WS_EX_TRANSPARENT (0x080800A8) and kernel-verifies WDA_EXCLUDEFROMCAPTURE before
-/// raising alpha from 0 to 242 so it is visible on the controlled PC, completely invisible to the
+/// raising alpha from 0 to 192 so it is visible on the controlled PC, completely invisible to the
 /// remote viewer on both Win10 (2004+) and Win11, and 100% click-through at the top edge.
 /// </summary>
 public sealed class RemoteDesktopHostBannerManager : IDisposable
@@ -49,7 +47,7 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
     private const int BannerExStyle = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
 
     private const uint LWA_ALPHA = 0x00000002;
-    private const byte VisibleAlpha = 242;
+    private const byte VisibleAlpha = 192;
     private const int SW_SHOWNOACTIVATE = 8;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
@@ -486,7 +484,7 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
 
     private static void ApplyRoundedBottomRegion(IntPtr hwnd, int w, int h, float scale)
     {
-        int r = Math.Max(4, (int)Math.Round(11 * scale));
+        int r = Math.Max(4, (int)Math.Round(8 * scale));
         IntPtr hrgn = CreateRoundRectRgn(0, -r, w + 1, h + 1, r * 2, r * 2);
         if (hrgn == IntPtr.Zero)
             return;
@@ -516,7 +514,7 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
             : AppLocalization.F("Str_Remote_HostViewingFmt", info.ViewerName);
 
         bool showElev = info.IsForegroundElevated && !info.IsHostProcessElevated;
-        string secondary = AppLocalization.T(showElev ? "Str_Remote_ElevatedBannerHost" : "Str_Remote_HostBannerTrayHint");
+        string secondary = showElev ? AppLocalization.T("Str_Remote_ElevatedBannerHost") : string.Empty;
         return (primary, secondary, showElev);
     }
 
@@ -526,64 +524,53 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
         string primaryText,
         string secondaryText)
     {
-        int h = Math.Max(24, (int)Math.Round(30 * scale));
-        int minW = (int)Math.Round(180 * scale);
+        int h = Math.Max(20, (int)Math.Round(22 * scale));
+        int minW = (int)Math.Round(110 * scale);
         int maxW = Math.Max(minW, display.Width - (int)Math.Round(32 * scale));
 
-        float padLeft = 14f * scale;
-        float dotSize = 7f * scale;
-        float dotGap = 7f * scale;
-        float sepPad = 12f * scale;
-        float padRight = 14f * scale;
+        float padLeft = 10f * scale;
+        float dotSize = 5.5f * scale;
+        float dotGap = 5.5f * scale;
+        float sepGap = 5f * scale;
+        float padRight = 10f * scale;
 
         try
         {
             using var scratch = new DrawingBitmap(1, 1, DrawingPixelFormat.Format32bppPArgb);
             using var g = DrawingGraphics.FromImage(scratch);
-            using var primaryFont = new DrawingFont("Microsoft YaHei UI", 12.5f * scale, DrawingFontStyle.Bold, GraphicsUnit.Pixel);
-            using var secondaryFont = new DrawingFont("Microsoft YaHei UI", 11.5f * scale, DrawingFontStyle.Regular, GraphicsUnit.Pixel);
+            using var primaryFont = new DrawingFont("Microsoft YaHei UI", 11f * scale, DrawingFontStyle.Bold, GraphicsUnit.Pixel);
+            using var secondaryFont = new DrawingFont("Microsoft YaHei UI", 10.5f * scale, DrawingFontStyle.Regular, GraphicsUnit.Pixel);
             using var fmt = new DrawingStringFormat(DrawingStringFormat.GenericTypographic)
             {
                 FormatFlags = DrawingStringFormatFlags.NoWrap | DrawingStringFormatFlags.MeasureTrailingSpaces
             };
 
             float primaryW = g.MeasureString(primaryText, primaryFont, int.MaxValue, fmt).Width;
-            float sepW = g.MeasureString("·", secondaryFont, int.MaxValue, fmt).Width;
-            float secondaryW = g.MeasureString(secondaryText, secondaryFont, int.MaxValue, fmt).Width;
-            int contentW = (int)Math.Ceiling(padLeft + dotSize + dotGap + primaryW + sepPad + sepW + secondaryW + padRight);
+            float extraW = 0f;
+            if (!string.IsNullOrEmpty(secondaryText))
+            {
+                float sepW = g.MeasureString("·", secondaryFont, int.MaxValue, fmt).Width;
+                float secondaryW = g.MeasureString(secondaryText, secondaryFont, int.MaxValue, fmt).Width;
+                extraW = sepGap + sepW + sepGap + secondaryW;
+            }
+            int contentW = (int)Math.Ceiling(padLeft + dotSize + dotGap + primaryW + extraW + padRight);
             int w = Math.Max(minW, Math.Min(maxW, contentW));
             return (w, h);
         }
         catch
         {
-            return (Math.Min(maxW, (int)Math.Round(280 * scale)), h);
+            return (Math.Min(maxW, (int)Math.Round(180 * scale)), h);
         }
     }
 
     private static BannerPalette ResolvePalette()
     {
-        var surface = TryResolveBrushColor("ShellSurfaceBrush", DrawingColor.FromArgb(255, 0x1C, 0x1F, 0x24));
-        var accent = TryResolveBrushColor("BrandOrangeBrush", DrawingColor.FromArgb(255, 0xF9, 0x73, 0x16));
-        var textPrimary = TryResolveBrushColor("TextPrimaryBrush", DrawingColor.FromArgb(255, 0xF3, 0xF4, 0xF6));
-        var textMuted = TryResolveBrushColor("TextMutedBrush", DrawingColor.FromArgb(255, 0x9C, 0xA3, 0xAF));
-
-        // Ensure opaque surface fill inside the layered window so alpha stays uniform at VisibleAlpha.
-        surface = DrawingColor.FromArgb(255, surface.R, surface.G, surface.B);
-        return new BannerPalette(surface, accent, textPrimary, textMuted);
-    }
-
-    private static DrawingColor TryResolveBrushColor(string resourceKey, DrawingColor fallback)
-    {
-        try
-        {
-            if (System.Windows.Application.Current?.TryFindResource(resourceKey) is SolidColorBrush brush)
-            {
-                var c = brush.Color;
-                return DrawingColor.FromArgb(c.A == 0 ? (byte)255 : c.A, c.R, c.G, c.B);
-            }
-        }
-        catch { }
-        return fallback;
+        // High-contrast translucent orange wireframe palette independent of theme dark/light brushes.
+        var surface = DrawingColor.FromArgb(255, 0xFF, 0xF5, 0xEB);
+        var accent = DrawingColor.FromArgb(255, 0xEA, 0x58, 0x0C);
+        var primaryText = DrawingColor.FromArgb(255, 0xD9, 0x4E, 0x07);
+        var secondaryText = DrawingColor.FromArgb(255, 0xC2, 0x41, 0x0C);
+        return new BannerPalette(surface, accent, primaryText, secondaryText);
     }
 
     private static IntPtr BannerWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -638,15 +625,15 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
         g.TextRenderingHint = DrawingTextRenderingHint.ClearTypeGridFit;
         g.Clear(state.SurfaceColor);
 
-        // Clean pure-2D rounded-bottom outline flush with the top edge (zero DropShadowEffect).
-        float stroke = Math.Max(1.0f, 1.5f * scale);
+        // Clean pure-2D rounded-bottom orange wireframe outline flush with the top edge (zero DropShadowEffect).
+        float stroke = Math.Max(1.0f, 1.35f * scale);
         float half = stroke / 2f;
-        float r = Math.Max(4f, 11f * scale);
+        float r = Math.Max(4f, 8f * scale);
         float maxR = Math.Min((w - stroke) / 2f, h - stroke);
         if (r > maxR) r = Math.Max(1f, maxR);
         float d = r * 2f;
 
-        var borderColor = DrawingColor.FromArgb(190, state.AccentColor.R, state.AccentColor.G, state.AccentColor.B);
+        var borderColor = DrawingColor.FromArgb(255, state.AccentColor.R, state.AccentColor.G, state.AccentColor.B);
         using (var pen = new DrawingPen(borderColor, stroke))
         using (var path = new DrawingGraphicsPath())
         {
@@ -658,10 +645,10 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
             g.DrawPath(pen, path);
         }
 
-        float padLeft = 14f * scale;
-        float padRight = 14f * scale;
-        float dotSize = 7f * scale;
-        float dotGap = 7f * scale;
+        float padLeft = 10f * scale;
+        float padRight = 10f * scale;
+        float dotSize = 5.5f * scale;
+        float dotGap = 5.5f * scale;
         float dotX = padLeft;
         float dotY = (h - dotSize) / 2f;
 
@@ -673,11 +660,10 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
         float textX = dotX + dotSize + dotGap;
         float availW = Math.Max(20f, w - textX - padRight);
 
-        using var primaryFont = new DrawingFont("Microsoft YaHei UI", 12.5f * scale, DrawingFontStyle.Bold, GraphicsUnit.Pixel);
-        using var secondaryFont = new DrawingFont("Microsoft YaHei UI", 11.5f * scale, DrawingFontStyle.Regular, GraphicsUnit.Pixel);
+        using var primaryFont = new DrawingFont("Microsoft YaHei UI", 11f * scale, DrawingFontStyle.Bold, GraphicsUnit.Pixel);
+        using var secondaryFont = new DrawingFont("Microsoft YaHei UI", 10.5f * scale, DrawingFontStyle.Regular, GraphicsUnit.Pixel);
         using var primaryBrush = new DrawingSolidBrush(state.PrimaryTextColor);
-        using var secondaryBrush = new DrawingSolidBrush(state.IsElevatedWarning ? state.AccentColor : state.MutedTextColor);
-        using var sepBrush = new DrawingSolidBrush(state.MutedTextColor);
+        using var secondaryBrush = new DrawingSolidBrush(state.MutedTextColor);
         using var measureFmt = new DrawingStringFormat(DrawingStringFormat.GenericTypographic)
         {
             FormatFlags = DrawingStringFormatFlags.NoWrap | DrawingStringFormatFlags.MeasureTrailingSpaces
@@ -691,7 +677,17 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
         };
 
         float primaryNaturalW = g.MeasureString(state.PrimaryText, primaryFont, int.MaxValue, measureFmt).Width;
-        float sepGap = 6f * scale;
+        if (string.IsNullOrEmpty(state.SecondaryText))
+        {
+            float startX = primaryNaturalW <= availW
+                ? textX + (availW - primaryNaturalW) / 2f
+                : textX;
+            var primaryRect = new RectangleF(startX, 0f, Math.Max(10f, w - padRight - startX), h);
+            g.DrawString(state.PrimaryText, primaryFont, primaryBrush, primaryRect, drawFmt);
+            return;
+        }
+
+        float sepGap = 5f * scale;
         float sepW = g.MeasureString("·", secondaryFont, int.MaxValue, measureFmt).Width;
         float secondaryNaturalW = g.MeasureString(state.SecondaryText, secondaryFont, int.MaxValue, measureFmt).Width;
 
@@ -704,7 +700,7 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
 
             float sepX = startX + primaryNaturalW + sepGap;
             var sepRect = new RectangleF(sepX, 0f, sepW + 2f, h);
-            g.DrawString("·", secondaryFont, sepBrush, sepRect, drawFmt);
+            g.DrawString("·", secondaryFont, secondaryBrush, sepRect, drawFmt);
 
             float secX = sepX + sepW + sepGap;
             var secRect = new RectangleF(secX, 0f, Math.Max(10f, w - padRight - secX), h);

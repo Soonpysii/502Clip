@@ -199,6 +199,8 @@ public sealed class RemoteDesktopWindowController : IDisposable
 
     public bool IsDeviceAuthorized(string? deviceId) => _remoteService.IsDeviceAuthorized(deviceId);
 
+    public void DisconnectActiveHostSession() => _remoteService.DisconnectActiveHostSession("HostEnded");
+
     public void RevokeDevice(AirDropPeerNode peer)
     {
         if (_remoteService.RevokeDevice(peer.DeviceId))

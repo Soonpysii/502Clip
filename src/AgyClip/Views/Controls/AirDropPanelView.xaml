@@ -762,6 +762,35 @@
                             Click="CancelTransfer_Click" />
                 </Grid>
 
+                <Border x:Name="RemoteHostStatusStrip"
+                        Visibility="Collapsed"
+                        CornerRadius="8"
+                        Padding="8,4"
+                        Margin="0,0,0,6"
+                        Background="{DynamicResource BrandOrangeSoftBrush}"
+                        BorderBrush="{DynamicResource BrandOrangeBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse Grid.Column="0" Width="6" Height="6"
+                                 Fill="{DynamicResource BrandOrangeBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock x:Name="RemoteHostStripText" Grid.Column="1" FontSize="10.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <Button x:Name="RemoteHostDisconnectBtn"
+                                Grid.Column="2"
+                                Content="{DynamicResource Str_Remote_BtnDisconnect}"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                MinHeight="22" Height="22" Padding="9,0" FontSize="10.5"
+                                Margin="6,0,0,0"
+                                Click="RemoteHostDisconnect_Click" />
+                    </Grid>
+                </Border>
+
                 <Border x:Name="KvmStatusStrip"
                         Visibility="Collapsed"
                         CornerRadius="8"

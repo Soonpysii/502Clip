@@ -89,6 +89,7 @@ public partial class AirDropPanelView : UserControl
     private bool _isLoadingName;
     private bool _isUpdatingKvmUi;
     private KvmStatusSnapshot _kvmStatus = new();
+    private RemoteHostSessionInfo? _remoteHostSession;
     private double _ripplePhase;
     private double _linkPhase;
     private PeerOrbVisual? _linkVisual;
@@ -105,6 +106,7 @@ public partial class AirDropPanelView : UserControl
     public event EventHandler<AirDropPeerNode>? SendCurrentClipboardRequested;
     public event EventHandler<(AirDropPeerNode Peer, RemoteAccessPermission Permission)>? RemoteControlRequested;
     public event EventHandler<AirDropPeerNode>? RemoteRevokeAuthRequested;
+    public event EventHandler? RemoteHostDisconnectRequested;
     public event EventHandler<(AirDropPeerNode Peer, KvmScreenEdge Edge)>? KvmConnectRequested;
     public event EventHandler? KvmDisconnectRequested;
     public event EventHandler<KvmScreenEdge>? KvmEdgeChangedRequested;
@@ -220,6 +222,7 @@ public partial class AirDropPanelView : UserControl
             SelfIpText.Text = eps.Count > 0 ? eps[0].Ip : "127.0.0.1";
         }
         finally { _isLoadingName = false; }
+        UpdateRemoteHostStatusUi();
     }
 
     private void UpdateTimerState()
@@ -390,13 +393,24 @@ public partial class AirDropPanelView : UserControl
 
         menu.Items.Add(new Separator());
 
-        var remoteCtrl = new MenuItem { Header = AppLocalization.T("Str_Remote_MenuControl") };
-        remoteCtrl.Click += (_, _) => RemoteControlRequested?.Invoke(this, (peer, RemoteAccessPermission.Control));
-        menu.Items.Add(remoteCtrl);
+        bool isRemoteHostPeer = _remoteHostSession is not null &&
+                                string.Equals(_remoteHostSession.ViewerDeviceId, peer.DeviceId, StringComparison.OrdinalIgnoreCase);
+        if (isRemoteHostPeer)
+        {
+            var disconnectRemote = new MenuItem { Header = AppLocalization.T("Str_Remote_MenuDisconnectHost") };
+            disconnectRemote.Click += (_, _) => RemoteHostDisconnectRequested?.Invoke(this, EventArgs.Empty);
+            menu.Items.Add(disconnectRemote);
+        }
+        else
+        {
+            var remoteCtrl = new MenuItem { Header = AppLocalization.T("Str_Remote_MenuControl") };
+            remoteCtrl.Click += (_, _) => RemoteControlRequested?.Invoke(this, (peer, RemoteAccessPermission.Control));
+            menu.Items.Add(remoteCtrl);
 
-        var remoteView = new MenuItem { Header = AppLocalization.T("Str_Remote_MenuViewOnly") };
-        remoteView.Click += (_, _) => RemoteControlRequested?.Invoke(this, (peer, RemoteAccessPermission.ViewOnly));
-        menu.Items.Add(remoteView);
+            var remoteView = new MenuItem { Header = AppLocalization.T("Str_Remote_MenuViewOnly") };
+            remoteView.Click += (_, _) => RemoteControlRequested?.Invoke(this, (peer, RemoteAccessPermission.ViewOnly));
+            menu.Items.Add(remoteView);
+        }
 
         if (IsRemoteAuthorizedProvider?.Invoke(peer.DeviceId) == true)
         {
@@ -893,6 +907,30 @@ public partial class AirDropPanelView : UserControl
         OrbCanvas.Visibility = overlayOpen ? Visibility.Collapsed : Visibility.Visible;
         EmptyHintText.Visibility = !overlayOpen && _orbs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    public void UpdateRemoteHostStatus(RemoteHostSessionInfo? info)
+    {
+        _remoteHostSession = info;
+        UpdateRemoteHostStatusUi();
+    }
+
+    private void UpdateRemoteHostStatusUi()
+    {
+        if (_remoteHostSession is null)
+        {
+            RemoteHostStatusStrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        string viewerName = string.IsNullOrWhiteSpace(_remoteHostSession.ViewerName) ? "PC" : _remoteHostSession.ViewerName;
+        RemoteHostStripText.Text = _remoteHostSession.Permission == RemoteAccessPermission.Control
+            ? AppLocalization.F("Str_Remote_HostControllingFmt", viewerName)
+            : AppLocalization.F("Str_Remote_HostViewingFmt", viewerName);
+        RemoteHostStatusStrip.Visibility = Visibility.Visible;
+    }
+
+    private void RemoteHostDisconnect_Click(object sender, RoutedEventArgs e) =>
+        RemoteHostDisconnectRequested?.Invoke(this, EventArgs.Empty);
 
     public void UpdateKvmStatus(KvmStatusSnapshot status)
     {

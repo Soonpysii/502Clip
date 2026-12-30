@@ -96,6 +96,11 @@ public sealed class AirDropWindowController : IDisposable
             _panelView.IsRemoteAuthorizedProvider = _remoteDesktopController.IsDeviceAuthorized;
             _panelView.RemoteControlRequested += OnRemoteControlRequested;
             _panelView.RemoteRevokeAuthRequested += OnRemoteRevokeAuthRequested;
+            _panelView.RemoteHostDisconnectRequested += OnRemoteHostDisconnectRequested;
+            _airDropService.RemoteDesktop.HostSessionStarted += OnRemoteHostSessionStarted;
+            _airDropService.RemoteDesktop.HostSessionUpdated += OnRemoteHostSessionUpdated;
+            _airDropService.RemoteDesktop.HostSessionEnded += OnRemoteHostSessionEnded;
+            _panelView.UpdateRemoteHostStatus(_airDropService.RemoteDesktop.ActiveHostSessionInfo);
         }
         if (_airDropService.Kvm is not null)
         {
@@ -304,6 +309,18 @@ public sealed class AirDropWindowController : IDisposable
 
     private void OnRemoteRevokeAuthRequested(object? sender, AirDropPeerNode peer) =>
         _remoteDesktopController?.RevokeDevice(peer);
+
+    private void OnRemoteHostDisconnectRequested(object? sender, EventArgs e) =>
+        _remoteDesktopController?.DisconnectActiveHostSession();
+
+    private void OnRemoteHostSessionStarted(object? sender, RemoteHostSessionInfo info) =>
+        _dispatcher.BeginInvoke(() => _panelView.UpdateRemoteHostStatus(info));
+
+    private void OnRemoteHostSessionUpdated(object? sender, RemoteHostSessionInfo info) =>
+        _dispatcher.BeginInvoke(() => _panelView.UpdateRemoteHostStatus(info));
+
+    private void OnRemoteHostSessionEnded(object? sender, string reason) =>
+        _dispatcher.BeginInvoke(() => _panelView.UpdateRemoteHostStatus(null));
 
     private void OnKvmConnectRequested(object? sender, (AirDropPeerNode Peer, KvmScreenEdge Edge) args)
     {
@@ -647,6 +664,13 @@ public sealed class AirDropWindowController : IDisposable
         _panelView.SendCurrentClipboardRequested -= OnSendCurrentClipboardRequested;
         _panelView.RemoteControlRequested -= OnRemoteControlRequested;
         _panelView.RemoteRevokeAuthRequested -= OnRemoteRevokeAuthRequested;
+        _panelView.RemoteHostDisconnectRequested -= OnRemoteHostDisconnectRequested;
+        if (_airDropService.RemoteDesktop is not null)
+        {
+            _airDropService.RemoteDesktop.HostSessionStarted -= OnRemoteHostSessionStarted;
+            _airDropService.RemoteDesktop.HostSessionUpdated -= OnRemoteHostSessionUpdated;
+            _airDropService.RemoteDesktop.HostSessionEnded -= OnRemoteHostSessionEnded;
+        }
         _panelView.KvmConnectRequested -= OnKvmConnectRequested;
         _panelView.KvmDisconnectRequested -= OnKvmDisconnectRequested;
         _panelView.KvmEdgeChangedRequested -= OnKvmEdgeChangedRequested;

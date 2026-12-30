@@ -1614,7 +1614,7 @@ public sealed class RemoteDesktopTests : IDisposable
 
                 Assert.True(AgyClip.Native.Win32WindowStyles.GetWindowRect(hwnd, out var rc));
                 int h = rc.Bottom - rc.Top;
-                Assert.InRange(h, 20, 120);
+                Assert.InRange(h, 18, 96);
                 int centerX = (rc.Left + rc.Right) / 2;
                 Assert.Contains(displays, d =>
                     Math.Abs(rc.Top - d.Top) <= 1 &&
@@ -1672,6 +1672,67 @@ public sealed class RemoteDesktopTests : IDisposable
         sta.SetApartmentState(ApartmentState.STA);
         sta.Start();
         Assert.True(sta.Join(10_000), "STA host banner live verification test timed out.");
+        if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+    }
+
+    [Fact]
+    public void AirDropPanelView_RemoteHostStatusStrip_ShowsUpdatesAndTriggersDisconnect()
+    {
+        Exception? failure = null;
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var app = System.Windows.Application.Current ?? new System.Windows.Application
+                {
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown
+                };
+                if (!app.Resources.Contains("CompactTogglePillStyle"))
+                {
+                    app.Resources.MergedDictionaries.Add(new ResourceDictionary
+                    {
+                        Source = new Uri("pack://application:,,,/502Clip;component/Resources/DesignTokens.xaml", UriKind.Absolute)
+                    });
+                    app.Resources.MergedDictionaries.Add(new ResourceDictionary
+                    {
+                        Source = new Uri("pack://application:,,,/502Clip;component/Resources/Styles.xaml", UriKind.Absolute)
+                    });
+                }
+
+                var panel = new AgyClip.Views.Controls.AirDropPanelView();
+                var strip = (System.Windows.Controls.Border)panel.FindName("RemoteHostStatusStrip");
+                var text = (System.Windows.Controls.TextBlock)panel.FindName("RemoteHostStripText");
+                var btn = (System.Windows.Controls.Button)panel.FindName("RemoteHostDisconnectBtn");
+
+                Assert.Equal(Visibility.Collapsed, strip.Visibility);
+
+                int disconnectClicks = 0;
+                panel.RemoteHostDisconnectRequested += (_, _) => disconnectClicks++;
+
+                panel.UpdateRemoteHostStatus(new RemoteHostSessionInfo
+                {
+                    SessionId = "s1",
+                    ViewerDeviceId = "v1",
+                    ViewerName = "NZT48",
+                    Permission = RemoteAccessPermission.Control
+                });
+                Assert.Equal(Visibility.Visible, strip.Visibility);
+                Assert.Contains("NZT48", text.Text);
+
+                btn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Assert.Equal(1, disconnectClicks);
+
+                panel.UpdateRemoteHostStatus(null);
+                Assert.Equal(Visibility.Collapsed, strip.Visibility);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(10_000), "STA AirDropPanelView host disconnect test timed out.");
         if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
     }
 

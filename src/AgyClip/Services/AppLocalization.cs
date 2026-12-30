@@ -682,6 +682,7 @@ public static class AppLocalization
         ["Str_Remote_BtnReject"] = ("拒绝", "Decline"),
         ["Str_Remote_HostControllingFmt"] = ("正在被 {0} 控制", "Controlled by {0}"),
         ["Str_Remote_HostViewingFmt"] = ("正在被 {0} 观看", "Viewed by {0}"),
+        ["Str_Remote_HostBannerTrayHint"] = ("托盘可断开", "Disconnect in tray"),
         ["Str_TrayDisconnectRemoteFmt"] = ("断开远程控制（{0}）", "Disconnect remote ({0})"),
         ["Str_Remote_BtnDisconnect"] = ("断开", "Disconnect"),
         ["Str_Remote_BtnRevokeDisconnect"] = ("移除授权", "Revoke"),

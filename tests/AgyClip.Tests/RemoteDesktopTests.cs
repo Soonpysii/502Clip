@@ -1544,60 +1544,34 @@ public sealed class RemoteDesktopTests : IDisposable
     }
 
     [Fact]
-    public void RemoteDesktopHostBannerWindow_RequiresVerifiedCaptureExclusion_AndPositionsBottomRight()
+    public void RemoteDesktopHostBannerManager_FailsSafelyWhenExclusionUnsupported()
     {
-        Assert.False(AgyClip.Views.RemoteDesktopHostBannerWindow.ShouldDisplayBanner(false));
-        Assert.True(AgyClip.Views.RemoteDesktopHostBannerWindow.ShouldDisplayBanner(true));
+        Assert.False(AgyClip.Views.RemoteDesktopHostBannerManager.ShouldDisplayBanner(false, false));
+        Assert.False(AgyClip.Views.RemoteDesktopHostBannerManager.ShouldDisplayBanner(true, true));
+        Assert.True(AgyClip.Views.RemoteDesktopHostBannerManager.ShouldDisplayBanner(true, false));
 
         Exception? failure = null;
-        bool excludeVerified = false;
-        double actualLeft = 0;
-        double actualTop = 0;
-        var wa = SystemParameters.WorkArea;
+        bool osUnsupportedShown = true;
+        bool exclFailedShown = true;
+        bool visibleAfter = true;
+        int handleCountAfter = -1;
 
         var sta = new Thread(() =>
         {
             try
             {
-                var app = System.Windows.Application.Current ?? new System.Windows.Application
+                var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                using var manager = new AgyClip.Views.RemoteDesktopHostBannerManager(dispatcher);
+                var info = new RemoteHostSessionInfo
                 {
-                    ShutdownMode = ShutdownMode.OnExplicitShutdown
+                    SessionId = "banner-fail-test",
+                    ViewerName = "TestViewer",
+                    Permission = RemoteAccessPermission.Control
                 };
-                if (!app.Resources.Contains("SecondaryButtonStyle"))
-                    app.Resources["SecondaryButtonStyle"] = new Style(typeof(System.Windows.Controls.Button));
-                if (!app.Resources.Contains("PrimaryButtonStyle"))
-                    app.Resources["PrimaryButtonStyle"] = new Style(typeof(System.Windows.Controls.Button));
-
-                var banner = new AgyClip.Views.RemoteDesktopHostBannerWindow(
-                    new RemoteHostSessionInfo
-                    {
-                        SessionId = "banner-test",
-                        ViewerName = "TestViewer",
-                        Permission = RemoteAccessPermission.Control
-                    },
-                    onDisconnect: () => { },
-                    onRestartElevated: () => { });
-
-                banner.Loaded += (_, _) =>
-                {
-                    try
-                    {
-                        var hwnd = new System.Windows.Interop.WindowInteropHelper(banner).Handle;
-                        excludeVerified = AgyClip.Native.Win32ScreenCapture.TrySetExcludeFromCapture(hwnd, true);
-                        actualLeft = banner.Left;
-                        actualTop = banner.Top;
-                    }
-                    catch (Exception ex)
-                    {
-                        failure = ex;
-                    }
-                    finally
-                    {
-                        banner.Close();
-                    }
-                };
-
-                banner.ShowDialog();
+                osUnsupportedShown = manager.Show(info, osSupportCheck: () => false, exclusionApplier: _ => true);
+                exclFailedShown = manager.Show(info, osSupportCheck: () => true, exclusionApplier: _ => false);
+                visibleAfter = manager.IsVisible;
+                handleCountAfter = manager.ActiveBannerHandles.Count;
             }
             catch (Exception ex)
             {
@@ -1606,12 +1580,99 @@ public sealed class RemoteDesktopTests : IDisposable
         });
         sta.SetApartmentState(ApartmentState.STA);
         sta.Start();
-        Assert.True(sta.Join(10_000), "STA host banner test timed out.");
+        Assert.True(sta.Join(10_000), "STA host banner fail-safe test timed out.");
         if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
 
-        Assert.True(excludeVerified, "Expected WDA_EXCLUDEFROMCAPTURE to be kernel-verified on this OS.");
-        Assert.True(actualLeft > wa.Left + wa.Width / 2.0, $"Expected banner Left ({actualLeft}) in right half of work area ({wa}).");
-        Assert.True(actualTop > wa.Top + wa.Height / 2.0, $"Expected banner Top ({actualTop}) in bottom half of work area ({wa}).");
+        Assert.False(osUnsupportedShown);
+        Assert.False(exclFailedShown);
+        Assert.False(visibleAfter);
+        Assert.Equal(0, handleCountAfter);
+    }
+
+    [Fact]
+    public void RemoteDesktopHostBannerManager_ShowsTopCenterClickThrough_ExcludesFromCapture_AndRestoresAfterPrivacyBlackout()
+    {
+        if (!AgyClip.Native.Win32ScreenCapture.IsCaptureExclusionOsSupported())
+            return;
+
+        const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+        const long ExpectedExStyle = 0x080800A8L; // TOPMOST | TOOLWINDOW | NOACTIVATE | LAYERED | TRANSPARENT
+
+        static void AssertHandlesValid(
+            IReadOnlyList<IntPtr> handles,
+            IReadOnlyList<RemoteDisplayInfo> displays)
+        {
+            Assert.NotEmpty(handles);
+            foreach (var hwnd in handles)
+            {
+                Assert.True(
+                    GetWindowDisplayAffinity(hwnd, out uint affinity) && affinity == WDA_EXCLUDEFROMCAPTURE,
+                    $"Expected WDA_EXCLUDEFROMCAPTURE (0x11) on host banner HWND 0x{hwnd.ToInt64():X}, got 0x{affinity:X}.");
+
+                long exStyle = AgyClip.Native.Win32WindowStyles.GetWindowLongPtr(hwnd, AgyClip.Native.Win32WindowStyles.GWL_EXSTYLE).ToInt64();
+                Assert.Equal(ExpectedExStyle, exStyle & ExpectedExStyle);
+
+                Assert.True(AgyClip.Native.Win32WindowStyles.GetWindowRect(hwnd, out var rc));
+                int h = rc.Bottom - rc.Top;
+                Assert.InRange(h, 20, 120);
+                int centerX = (rc.Left + rc.Right) / 2;
+                Assert.Contains(displays, d =>
+                    Math.Abs(rc.Top - d.Top) <= 1 &&
+                    Math.Abs(centerX - (d.Left + d.Width / 2)) <= 2);
+            }
+        }
+
+        Exception? failure = null;
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var displays = AgyClip.Native.RemoteDesktop.RemoteDisplayEnumerator.EnumerateDisplays();
+                var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                using var manager = new AgyClip.Views.RemoteDesktopHostBannerManager(dispatcher);
+                var info = new RemoteHostSessionInfo
+                {
+                    SessionId = "banner-live-test",
+                    ViewerName = "TestViewer",
+                    Permission = RemoteAccessPermission.Control
+                };
+
+                Assert.True(manager.Show(info));
+                Assert.True(manager.IsVisible);
+                AssertHandlesValid(manager.ActiveBannerHandles.ToArray(), displays);
+
+                manager.SetSuppressedByPrivacyScreen(true);
+                Assert.False(manager.IsVisible);
+                Assert.Empty(manager.ActiveBannerHandles);
+
+                manager.SetSuppressedByPrivacyScreen(false);
+                Assert.True(manager.IsVisible);
+                AssertHandlesValid(manager.ActiveBannerHandles.ToArray(), displays);
+
+                manager.UpdateSessionInfo(new RemoteHostSessionInfo
+                {
+                    SessionId = "banner-live-test",
+                    ViewerName = "TestViewer",
+                    Permission = RemoteAccessPermission.Control,
+                    IsForegroundElevated = true,
+                    IsHostProcessElevated = false
+                });
+                Assert.True(manager.IsVisible);
+                AssertHandlesValid(manager.ActiveBannerHandles.ToArray(), displays);
+
+                manager.Dispose();
+                Assert.False(manager.IsVisible);
+                Assert.Empty(manager.ActiveBannerHandles);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(10_000), "STA host banner live verification test timed out.");
+        if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
     }
 
     [Fact]
@@ -2585,6 +2646,10 @@ public sealed class RemoteDesktopTests : IDisposable
 
         public void Dispose() { }
     }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowDisplayAffinity(IntPtr hWnd, out uint dwAffinity);
 
     public void Dispose()
     {

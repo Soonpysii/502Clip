@@ -126,7 +126,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
     private SharedClipboardSnapshot? _cachedClipSnapshot;
     private string? _cachedClipHash;
     private string? _activeHostSessionKey;
-    private RemoteDesktopHostBannerWindow? _hostBanner;
+    private RemoteDesktopHostBannerManager? _hostBanner;
     private RemoteDesktopPrivacyOverlayManager? _privacyOverlay;
     private string? _lastReceivedStagingDir;
     private bool _disposed;
@@ -291,11 +291,8 @@ public sealed class RemoteDesktopWindowController : IDisposable
         {
             CloseHostBanner();
             _activeHostSessionKey = "host:" + info.SessionId;
-            _hostBanner = new RemoteDesktopHostBannerWindow(
-                info,
-                onDisconnect: () => _remoteService.DisconnectActiveHostSession("HostEnded"),
-                onRestartElevated: RestartElevated);
-            _hostBanner.Show();
+            _hostBanner = new RemoteDesktopHostBannerManager(_dispatcher);
+            _hostBanner.Show(info);
             try { _onRemoteSessionStarted?.Invoke(true); } catch { }
 
             // Record baseline WITHOUT overwriting the viewer's clipboard on connect!
@@ -335,15 +332,15 @@ public sealed class RemoteDesktopWindowController : IDisposable
             {
                 _privacyOverlay = new RemoteDesktopPrivacyOverlayManager(_dispatcher);
                 _privacyOverlay.LocalEscapeTriggered += (_, _) =>
+                {
                     _remoteService.NotifyHostPrivacyScreenState(false, "LocalEscape");
+                    if (_remoteService.ActiveHostSessionInfo is not null)
+                        _hostBanner?.SetSuppressedByPrivacyScreen(false);
+                };
             }
 
             var (active, reason) = _privacyOverlay.SetEnabled(e.Enable);
-            if (active && _hostBanner is not null)
-            {
-                _hostBanner.Opacity = 0;
-                _hostBanner.Hide();
-            }
+            _hostBanner?.SetSuppressedByPrivacyScreen(active);
             e.Complete(active, reason);
         });
 
@@ -353,6 +350,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
             if (_disposed) return;
             _lastObservedClipSeq = Win32Clipboard.GetClipboardSequenceNumber();
             UpdateClipboardPollTimer();
+            _hostBanner?.RefreshVisuals();
         });
 
     private void UpdateClipboardPollTimer()
@@ -685,30 +683,11 @@ public sealed class RemoteDesktopWindowController : IDisposable
         }, "RemoteDesktopWindowController.ApplyClipboardFiles", onCompleted);
     }
 
-    private void RestartElevated()
-    {
-        try
-        {
-            string exePath = Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty;
-            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return;
-
-            _remoteService.DisconnectAllSessions("RestartAdmin");
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = exePath,
-                UseShellExecute = true,
-                Verb = "runas"
-            });
-            System.Windows.Application.Current?.Shutdown();
-        }
-        catch { }
-    }
-
     private void CloseHostBanner()
     {
         if (_hostBanner is not null)
         {
-            try { _hostBanner.Close(); } catch { }
+            try { _hostBanner.Dispose(); } catch { }
             _hostBanner = null;
         }
     }

@@ -36,6 +36,14 @@ public static class TrayContextMenuBuilder
             menu.Items.Add(item);
             hasActiveSession = true;
         }
+        if (!string.IsNullOrWhiteSpace(state.ActiveRemoteControlledPeerName))
+        {
+            var item = BuildActiveSessionItem(
+                AppLocalization.F("Str_TrayDisconnectViewerFmt", state.ActiveRemoteControlledPeerName!),
+                () => callbacks.OnDisconnectRemoteViewer?.Invoke());
+            menu.Items.Add(item);
+            hasActiveSession = true;
+        }
         if (!string.IsNullOrWhiteSpace(state.ActiveKvmPeerName))
         {
             var item = BuildActiveSessionItem(

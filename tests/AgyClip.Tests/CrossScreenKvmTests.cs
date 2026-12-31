@@ -11,6 +11,7 @@ using Xunit;
 
 namespace AgyClip.Tests;
 
+[Collection("LanLoopback")]
 public sealed class CrossScreenKvmTests : IDisposable
 {
     private readonly string _tempDir;
@@ -674,6 +675,59 @@ public sealed class CrossScreenKvmTests : IDisposable
         Assert.Equal((14, -5), injB.RelativeMoves[0]);
     }
 
+    [Fact]
+    public async Task Loopback_CrossScreenKvm_FrozenUipiCursor_StillReturnsCleanlyToMaster()
+    {
+        var displays = new List<RemoteDisplayInfo>
+        {
+            new() { Index = 0, Left = 0, Top = 0, Width = 1920, Height = 1080, IsPrimary = true }
+        };
+
+        using var repoA = new SqliteClipRepository(Path.Combine(_tempDir, "uipi_a.db"));
+        using var repoB = new SqliteClipRepository(Path.Combine(_tempDir, "uipi_b.db"));
+        repoA.Initialize();
+        repoB.Initialize();
+
+        var setA = new AppSettingsStore(repoA);
+        var setB = new AppSettingsStore(repoB);
+        setA.Update(s => { s.AirDropDeviceId = "dev-uipi-a"; s.AirDropDeviceName = "PC-A"; });
+        setB.Update(s => { s.AirDropDeviceId = "dev-uipi-b"; s.AirDropDeviceName = "PC-B"; });
+
+        var injA = new FakeKvmInjector();
+        var injB = new FakeKvmInjector();
+        using var airA = new AirDropService(setA);
+        using var airB = new AirDropService(setB);
+        using var remA = new RemoteDesktopService(setA, airA, () => injA, () => displays);
+        using var remB = new RemoteDesktopService(setB, airB, () => injB, () => displays);
+        using var kvmA = new CrossScreenKvmService(setA, airA, remA, () => injA, () => displays, enableInputHooks: false, enableUdpFastPath: false);
+        using var kvmB = new CrossScreenKvmService(setB, airB, remB, () => injB, () => displays, enableInputHooks: false, enableUdpFastPath: false);
+
+        airA.Activate();
+        airB.Activate();
+        kvmB.IncomingAuthPromptRequired += (_, e) => e.Complete(RemoteAuthDecision.Grant(RemoteAccessPermission.Control));
+
+        var peerB = new AirDropPeerNode { InstanceId = "ib", DeviceId = "dev-uipi-b", DeviceName = "PC-B", BestIp = "127.0.0.1", TcpPort = airB.ListeningPort };
+        Assert.True((await kvmA.ConnectToPeerAsync(peerB, KvmScreenEdge.Right, CancellationToken.None)).Success);
+        await WaitUntilAsync(() => kvmA.State == KvmConnectionState.ConnectedIdle && kvmB.State == KvmConnectionState.ConnectedIdle, 2500);
+
+        Assert.True(kvmA.TryTriggerEdgeCrossingForTest(0.5f));
+        await WaitUntilAsync(() => kvmB.State == KvmConnectionState.ControlledByPeer, 2000);
+        await Task.Delay(320); // past remote grace period
+
+        // Simulate UIPI freezing Secondary's real OS cursor at screen center (960, 540).
+        // Each leftward push of -200px would stay trapped forever without frozen-cursor virtual fallback!
+        injB.LiveCursorPosition = (960, 540);
+        for (int i = 0; i < 10 && kvmA.State == KvmConnectionState.ControllingPeer; i++)
+        {
+            kvmA.SendMouseDeltaForTest(-200, 0);
+            await Task.Delay(25);
+        }
+
+        await WaitUntilAsync(() =>
+            kvmA.State == KvmConnectionState.ConnectedIdle &&
+            kvmB.State == KvmConnectionState.ConnectedIdle, 2000);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
@@ -726,5 +780,9 @@ public sealed class CrossScreenKvmTests : IDisposable
         public void ReleaseAllInputs() => Interlocked.Increment(ref ReleaseCount);
         public bool IsForegroundWindowElevated() => false;
         public bool IsCurrentProcessElevated() => false;
+        public bool SecureDesktopActive;
+        public bool SystemElevationActive;
+        public bool IsSecureDesktopActive() => SecureDesktopActive;
+        public bool IsSystemElevationActive() => SystemElevationActive;
     }
 }

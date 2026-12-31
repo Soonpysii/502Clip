@@ -29,8 +29,8 @@ public sealed class CrossScreenKvmService : IDisposable
 {
     private const int AuthPromptTimeoutMs = 45_000;
     private const int PingIntervalMs = 1_000;
-    private const int ActiveHeartbeatTimeoutMs = 4_500;
-    private const int IdleHeartbeatTimeoutMs = 6_500;
+    private const int ActiveHeartbeatTimeoutMs = 12_000;
+    private const int IdleHeartbeatTimeoutMs = 15_000;
     private const int DscpEfTos = 0xB8;
 
     [DllImport("winmm.dll")]
@@ -250,6 +250,11 @@ public sealed class CrossScreenKvmService : IDisposable
     private KvmScreenEdge _remoteReturnEdge;
     private double _remoteVirtualX;
     private double _remoteVirtualY;
+    private int _lastLiveCursorX;
+    private int _lastLiveCursorY;
+    private bool _hasLastLiveCursor;
+    private bool _lastMoveWasSignificantUnclamped;
+    private int _consecutiveFrozenMoves;
     private int _pendingAuthPrompts;
     private int _reconnectingFlag;
     private bool _disposed;
@@ -1084,6 +1089,9 @@ public sealed class CrossScreenKvmService : IDisposable
                     _remoteReturnEdge = msg.EntryEdge;
                     _remoteVirtualX = sx;
                     _remoteVirtualY = sy;
+                    _hasLastLiveCursor = false;
+                    _lastMoveWasSignificantUnclamped = false;
+                    _consecutiveFrozenMoves = 0;
                     session.LastUdpRxSeq = 0;
                     session.LastUdpAccX = 0;
                     session.LastUdpAccY = 0;
@@ -1125,6 +1133,9 @@ public sealed class CrossScreenKvmService : IDisposable
                         if (_state == KvmConnectionState.ControlledByPeer && msg.Epoch == _activeEpoch)
                         {
                             try { _activeInjector?.ReleaseAllInputs(); } catch { }
+                            _hasLastLiveCursor = false;
+                            _lastMoveWasSignificantUnclamped = false;
+                            _consecutiveFrozenMoves = 0;
                             _state = KvmConnectionState.ConnectedIdle;
                             changed = true;
                         }
@@ -1702,6 +1713,7 @@ public sealed class CrossScreenKvmService : IDisposable
 
                     session.LastUdpSenderTsMs = pkt.TimestampMs;
                     session.LastUdpInjectClockMs = _clock.ElapsedMilliseconds;
+                    Interlocked.Exchange(ref session.LastActivityClockMs, session.LastUdpInjectClockMs);
                 }
                 if (returned)
                 {
@@ -1718,7 +1730,35 @@ public sealed class CrossScreenKvmService : IDisposable
         var displays = RefreshDisplaysIfNeeded(force: false);
         double curX = _remoteVirtualX;
         double curY = _remoteVirtualY;
-        if (_activeInjector is not null && _activeInjector.TryGetCursorPosition(out int liveX, out int liveY))
+
+        bool inUnprivilegedSecureDesktop = _activeInjector is not null &&
+                                           _activeInjector.IsSecureDesktopActive() &&
+                                           !_activeInjector.IsSystemElevationActive();
+
+        int liveX = 0, liveY = 0;
+        bool hasLive = !inUnprivilegedSecureDesktop &&
+                       _activeInjector is not null &&
+                       _activeInjector.TryGetCursorPosition(out liveX, out liveY);
+
+        if (hasLive)
+        {
+            if (_hasLastLiveCursor && _lastMoveWasSignificantUnclamped)
+            {
+                if (liveX == _lastLiveCursorX && liveY == _lastLiveCursorY)
+                    _consecutiveFrozenMoves++;
+                else
+                    _consecutiveFrozenMoves = 0;
+            }
+            else if (_hasLastLiveCursor && (liveX != _lastLiveCursorX || liveY != _lastLiveCursorY))
+            {
+                _consecutiveFrozenMoves = 0;
+            }
+        }
+
+        // If UIPI or Secure Desktop freezes GetCursorPos(), keep integrating _remoteVirtualX/Y
+        // so the Master cursor NEVER gets trapped on the Secondary PC.
+        bool cursorFrozenByUipi = inUnprivilegedSecureDesktop || !hasLive || _consecutiveFrozenMoves >= 2;
+        if (hasLive && !cursorFrozenByUipi)
         {
             curX = liveX;
             curY = liveY;
@@ -1740,10 +1780,27 @@ public sealed class CrossScreenKvmService : IDisposable
         if (shouldReturn)
         {
             try { _activeInjector?.ReleaseAllInputs(); } catch { }
+            _hasLastLiveCursor = false;
+            _lastMoveWasSignificantUnclamped = false;
+            _consecutiveFrozenMoves = 0;
             _state = KvmConnectionState.ConnectedIdle;
             try { session.SecondaryControlledEvent.Reset(); } catch (ObjectDisposedException) { }
             session.EnqueueHigh(RemoteFrameType.KvmLeave, KvmWireProtocol.EncodeLeave(new KvmLeaveMessage(exitRatio, _activeEpoch)));
             return false;
+        }
+
+        if (hasLive)
+        {
+            _lastLiveCursorX = liveX;
+            _lastLiveCursorY = liveY;
+            _hasLastLiveCursor = true;
+            _lastMoveWasSignificantUnclamped = (Math.Abs(dx) + Math.Abs(dy)) >= 2 &&
+                                               (Math.Abs(cx - curX) >= 1.0 || Math.Abs(cy - curY) >= 1.0);
+        }
+        else
+        {
+            _hasLastLiveCursor = false;
+            _lastMoveWasSignificantUnclamped = false;
         }
 
         _remoteVirtualX = cx;

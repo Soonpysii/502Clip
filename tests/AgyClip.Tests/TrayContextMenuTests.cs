@@ -118,10 +118,12 @@ public sealed class TrayContextMenuTests
                 AppLocalization.SetLanguage("zh-CN");
 
                 bool remoteDisconnected = false;
+                bool viewerDisconnected = false;
                 bool kvmDisconnected = false;
                 var state = new TrayMenuSnapshot
                 {
                     ActiveRemoteViewerName = "HOST-A",
+                    ActiveRemoteControlledPeerName = "DESKTOP-D861L5L",
                     ActiveKvmPeerName = "DESKTOP-B",
                     TranslateHotkey = "Alt+D",
                     OnlineAirDropPeers = 2
@@ -129,6 +131,7 @@ public sealed class TrayContextMenuTests
                 var callbacks = new TrayMenuCallbacks
                 {
                     OnDisconnectRemote = () => remoteDisconnected = true,
+                    OnDisconnectRemoteViewer = () => viewerDisconnected = true,
                     OnDisconnectKvm = () => kvmDisconnected = true
                 };
 
@@ -136,22 +139,28 @@ public sealed class TrayContextMenuTests
                 Assert.Equal(5, zhMenu.Items.OfType<Separator>().Count());
 
                 var zhItems = zhMenu.Items.OfType<MenuItem>().ToList();
-                Assert.Equal(16, zhItems.Count);
+                Assert.Equal(17, zhItems.Count);
 
                 var remotePanel = Assert.IsType<StackPanel>(zhItems[0].Header);
                 Assert.Single(remotePanel.Children.OfType<Ellipse>());
                 Assert.Contains("HOST-A", Assert.Single(remotePanel.Children.OfType<TextBlock>()).Text);
 
-                var kvmPanel = Assert.IsType<StackPanel>(zhItems[1].Header);
+                var viewerPanel = Assert.IsType<StackPanel>(zhItems[1].Header);
+                Assert.Single(viewerPanel.Children.OfType<Ellipse>());
+                Assert.Contains("DESKTOP-D861L5L", Assert.Single(viewerPanel.Children.OfType<TextBlock>()).Text);
+
+                var kvmPanel = Assert.IsType<StackPanel>(zhItems[2].Header);
                 Assert.Single(kvmPanel.Children.OfType<Ellipse>());
                 Assert.Contains("DESKTOP-B", Assert.Single(kvmPanel.Children.OfType<TextBlock>()).Text);
 
                 zhItems[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, zhItems[0]));
                 zhItems[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, zhItems[1]));
+                zhItems[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, zhItems[2]));
                 Assert.True(remoteDisconnected);
+                Assert.True(viewerDisconnected);
                 Assert.True(kvmDisconnected);
 
-                var zhAirDropItem = zhItems[6];
+                var zhAirDropItem = zhItems[7];
                 Assert.Contains("2", zhAirDropItem.InputGestureText);
 
                 // Rebuild after switching to en-US
@@ -159,10 +168,12 @@ public sealed class TrayContextMenuTests
                 var enMenu = TrayContextMenuBuilder.Build(state, callbacks);
                 var enItems = enMenu.Items.OfType<MenuItem>().ToList();
                 var enRemoteText = Assert.Single(Assert.IsType<StackPanel>(enItems[0].Header).Children.OfType<TextBlock>()).Text;
+                var enViewerText = Assert.Single(Assert.IsType<StackPanel>(enItems[1].Header).Children.OfType<TextBlock>()).Text;
                 Assert.Equal(AppLocalization.F("Str_TrayDisconnectRemoteFmt", "HOST-A"), enRemoteText);
-                Assert.Equal(AppLocalization.T("Str_TrayShowHide"), enItems[2].Header);
-                Assert.Equal("Show / Hide", enItems[2].Header);
-                Assert.Equal("Quit", enItems[15].Header);
+                Assert.Equal(AppLocalization.F("Str_TrayDisconnectViewerFmt", "DESKTOP-D861L5L"), enViewerText);
+                Assert.Equal(AppLocalization.T("Str_TrayShowHide"), enItems[3].Header);
+                Assert.Equal("Show / Hide", enItems[3].Header);
+                Assert.Equal("Quit", enItems[16].Header);
             }
             finally
             {

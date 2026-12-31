@@ -11,6 +11,7 @@ namespace AgyClip.Infrastructure;
 public sealed class TrayMenuSnapshot
 {
     public string? ActiveRemoteViewerName { get; set; }
+    public string? ActiveRemoteControlledPeerName { get; set; }
     public string? ActiveKvmPeerName { get; set; }
     public string TranslateHotkey { get; set; } = string.Empty;
     public bool AutoCapture { get; set; }
@@ -38,6 +39,7 @@ public sealed class TrayMenuCallbacks
     public Action OnOpenDataFolder { get; set; } = static () => { };
     public Action OnExit { get; set; } = static () => { };
     public Action? OnDisconnectRemote { get; set; }
+    public Action? OnDisconnectRemoteViewer { get; set; }
     public Action? OnDisconnectKvm { get; set; }
 }
 
@@ -56,6 +58,7 @@ public sealed class TrayIconController : IDisposable
     private WpfContextMenu? _activeContextMenu;
 
     private string? _activeRemoteViewerName;
+    private string? _activeRemoteControlledPeerName;
     private string? _activeKvmPeerName;
     private string _translateHotkey;
     private bool _autoCapture;
@@ -88,7 +91,8 @@ public sealed class TrayIconController : IDisposable
         Action? onDisconnectKvm = null,
         Func<WindowDisplayMode>? getCurrentDisplayMode = null,
         Func<int>? getOnlineAirDropPeers = null,
-        Func<TrayMenuSnapshot, TrayMenuCallbacks, WpfContextMenu>? buildContextMenu = null)
+        Func<TrayMenuSnapshot, TrayMenuCallbacks, WpfContextMenu>? buildContextMenu = null,
+        Action? onDisconnectRemoteViewer = null)
     {
         _defaultTrayIcon = LoadAppIcon();
         _autoCapture = initialAutoCapture;
@@ -129,6 +133,7 @@ public sealed class TrayIconController : IDisposable
             },
             OnExit = onExit,
             OnDisconnectRemote = onDisconnectRemote,
+            OnDisconnectRemoteViewer = onDisconnectRemoteViewer,
             OnDisconnectKvm = onDisconnectKvm
         };
 
@@ -161,6 +166,7 @@ public sealed class TrayIconController : IDisposable
         var snapshot = new TrayMenuSnapshot
         {
             ActiveRemoteViewerName = _activeRemoteViewerName,
+            ActiveRemoteControlledPeerName = _activeRemoteControlledPeerName,
             ActiveKvmPeerName = _activeKvmPeerName,
             TranslateHotkey = _translateHotkey,
             AutoCapture = _autoCapture,
@@ -189,6 +195,17 @@ public sealed class TrayIconController : IDisposable
 
     public void SyncRemoteHostSession(RemoteHostSessionInfo? info) =>
         _activeRemoteViewerName = info?.ViewerName;
+
+    public void SyncRemoteViewerSessions(IReadOnlyList<RemoteViewerSessionInfo>? sessions)
+    {
+        if (sessions is null || sessions.Count == 0)
+        {
+            _activeRemoteControlledPeerName = null;
+            return;
+        }
+        string first = string.IsNullOrWhiteSpace(sessions[0].HostName) ? "PC" : sessions[0].HostName;
+        _activeRemoteControlledPeerName = sessions.Count == 1 ? first : $"{first} +{sessions.Count - 1}";
+    }
 
     public void SyncKvmStatus(KvmStatusSnapshot? status)
     {

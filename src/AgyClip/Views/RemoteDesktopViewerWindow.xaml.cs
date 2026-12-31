@@ -74,6 +74,7 @@ public partial class RemoteDesktopViewerWindow : Window
     private readonly RemoteDesktopClientSession _session;
     private readonly AirDropService _airDropService;
     private readonly IAppSettingsStore _settingsStore;
+    private readonly bool _keepSessionAliveOnClose;
     private readonly RemoteKeyboardHook _keyboardHook;
     private readonly DispatcherTimer _toastTimer;
     private readonly DispatcherTimer _privacyTimeoutTimer;
@@ -114,6 +115,10 @@ public partial class RemoteDesktopViewerWindow : Window
     private bool _isPrivacyScreenPending;
     private bool _isRecordingFinalizing;
     private bool _recordDotVisible = true;
+    private bool _lastElevationWarningShown;
+    private bool _lastIsForegroundElevated;
+    private bool _lastIsSecureDesktop;
+    private bool _lastIsSystemServiceActive;
     private int _sessionTornDown;
     private ulong _activeCursorHash;
     private long _fullscreenBarRevealUntilMs;
@@ -135,12 +140,14 @@ public partial class RemoteDesktopViewerWindow : Window
     public RemoteDesktopViewerWindow(
         RemoteDesktopClientSession session,
         AirDropService airDropService,
-        IAppSettingsStore settingsStore)
+        IAppSettingsStore settingsStore,
+        bool keepSessionAliveOnClose = false)
     {
         InitializeComponent();
         _session = session;
         _airDropService = airDropService;
         _settingsStore = settingsStore;
+        _keepSessionAliveOnClose = keepSessionAliveOnClose;
 
         var workArea = SystemParameters.WorkArea;
         Width = Net48Compat.Clamp(Math.Round(workArea.Width * 0.82), 960, 1600);
@@ -704,7 +711,7 @@ public partial class RemoteDesktopViewerWindow : Window
                 DisplayComboBox.SelectedIndex = 0;
 
             DisplayComboBox.Visibility = topo.Displays.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-            ElevatedWarningBanner.Visibility = topo.IsForegroundElevated ? Visibility.Visible : Visibility.Collapsed;
+            UpdateElevationWarningUi(topo.IsForegroundElevated, topo.IsSecureDesktop, topo.IsSystemServiceActive);
             _fullscreenBar?.UpdateDisplays(topo);
         }
         finally
@@ -724,8 +731,26 @@ public partial class RemoteDesktopViewerWindow : Window
                 : $"{t.Fps:0} FPS · {t.RttMs}ms";
             TelemetryText.Text = txt;
             _fullscreenBar?.UpdateTelemetry(txt);
-            ElevatedWarningBanner.Visibility = t.IsForegroundElevated ? Visibility.Visible : Visibility.Collapsed;
+            UpdateElevationWarningUi(t.IsForegroundElevated, t.IsSecureDesktop, t.IsSystemServiceActive);
         });
+
+    private void UpdateElevationWarningUi(bool isElevated, bool isSecureDesktop, bool isServiceActive)
+    {
+        _lastIsForegroundElevated = isElevated;
+        _lastIsSecureDesktop = isSecureDesktop;
+        _lastIsSystemServiceActive = isServiceActive;
+
+        bool show = (isElevated || isSecureDesktop) && !isServiceActive;
+        bool newlyShown = show && !_lastElevationWarningShown;
+        _lastElevationWarningShown = show;
+
+        string msg = AppLocalization.T(isSecureDesktop ? "Str_Remote_SecureDesktopBannerViewer" : "Str_Remote_ElevatedBannerViewer");
+        ElevatedWarningText.Text = msg;
+        ElevatedWarningBanner.Visibility = show && !_isFullscreen ? Visibility.Visible : Visibility.Collapsed;
+
+        if (newlyShown && _isFullscreen)
+            ShowViewerToast(msg, durationMs: 4500);
+    }
 
     private void OnSessionDisconnected(object? sender, string reason) =>
         Dispatcher.BeginInvoke(() =>
@@ -1118,6 +1143,7 @@ public partial class RemoteDesktopViewerWindow : Window
                 Height = _restoreBounds.Height;
             }
         }
+        UpdateElevationWarningUi(_lastIsForegroundElevated, _lastIsSecureDesktop, _lastIsSystemServiceActive);
         RepositionFloatingToast();
     }
 
@@ -1476,7 +1502,14 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.TelemetryUpdated -= OnSessionTelemetryUpdated;
         _session.GpuRendererFallbackRequested -= OnGpuRendererFallbackRequested;
         _session.Disconnected -= OnSessionDisconnected;
-        _session.AttachGpuRenderer(null);
-        _session.Dispose();
+        if (_keepSessionAliveOnClose)
+        {
+            _session.DetachGpuRendererAndResumeHeadless();
+        }
+        else
+        {
+            _session.AttachGpuRenderer(null);
+            _session.Dispose();
+        }
     }
 }

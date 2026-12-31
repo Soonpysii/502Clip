@@ -36,6 +36,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AgyClip\AgyClip.csproj" />
+    <ProjectReference Include="..\..\src\AgyClip.Cli\AgyClip.Cli.csproj" />
   </ItemGroup>
 
 </Project>

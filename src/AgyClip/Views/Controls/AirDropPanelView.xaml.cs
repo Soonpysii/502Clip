@@ -90,6 +90,7 @@ public partial class AirDropPanelView : UserControl
     private bool _isUpdatingKvmUi;
     private KvmStatusSnapshot _kvmStatus = new();
     private RemoteHostSessionInfo? _remoteHostSession;
+    private IReadOnlyList<RemoteViewerSessionInfo> _remoteViewerSessions = Array.Empty<RemoteViewerSessionInfo>();
     private double _ripplePhase;
     private double _linkPhase;
     private PeerOrbVisual? _linkVisual;
@@ -107,6 +108,8 @@ public partial class AirDropPanelView : UserControl
     public event EventHandler<(AirDropPeerNode Peer, RemoteAccessPermission Permission)>? RemoteControlRequested;
     public event EventHandler<AirDropPeerNode>? RemoteRevokeAuthRequested;
     public event EventHandler? RemoteHostDisconnectRequested;
+    public event EventHandler<string?>? RemoteViewerDisconnectRequested;
+    public event EventHandler<string>? RemoteViewerWatchRequested;
     public event EventHandler<(AirDropPeerNode Peer, KvmScreenEdge Edge)>? KvmConnectRequested;
     public event EventHandler? KvmDisconnectRequested;
     public event EventHandler<KvmScreenEdge>? KvmEdgeChangedRequested;
@@ -223,6 +226,7 @@ public partial class AirDropPanelView : UserControl
         }
         finally { _isLoadingName = false; }
         UpdateRemoteHostStatusUi();
+        UpdateRemoteViewerStatusUi();
     }
 
     private void UpdateTimerState()
@@ -395,11 +399,22 @@ public partial class AirDropPanelView : UserControl
 
         bool isRemoteHostPeer = _remoteHostSession is not null &&
                                 string.Equals(_remoteHostSession.ViewerDeviceId, peer.DeviceId, StringComparison.OrdinalIgnoreCase);
+        var activeViewer = FindActiveViewerSession(peer.DeviceId);
         if (isRemoteHostPeer)
         {
             var disconnectRemote = new MenuItem { Header = AppLocalization.T("Str_Remote_MenuDisconnectHost") };
             disconnectRemote.Click += (_, _) => RemoteHostDisconnectRequested?.Invoke(this, EventArgs.Empty);
             menu.Items.Add(disconnectRemote);
+        }
+        else if (activeViewer is not null)
+        {
+            var watchRemote = new MenuItem { Header = AppLocalization.T("Str_Remote_MenuWatchViewer") };
+            watchRemote.Click += (_, _) => RemoteViewerWatchRequested?.Invoke(this, peer.DeviceId);
+            menu.Items.Add(watchRemote);
+
+            var disconnectViewer = new MenuItem { Header = AppLocalization.T("Str_Remote_MenuDisconnectViewer") };
+            disconnectViewer.Click += (_, _) => RemoteViewerDisconnectRequested?.Invoke(this, peer.DeviceId);
+            menu.Items.Add(disconnectViewer);
         }
         else
         {
@@ -472,11 +487,31 @@ public partial class AirDropPanelView : UserControl
         string ip = vis.Peer.IsLoopbackSameMachine
             ? $"127.0.0.1:{vis.Peer.TcpPort}"
             : (!string.IsNullOrWhiteSpace(vis.Peer.BestIp) ? vis.Peer.BestIp : vis.Peer.IpLabel);
+        bool isRemoteHostPeer = _remoteHostSession is not null &&
+                                string.Equals(_remoteHostSession.ViewerDeviceId, vis.Peer.DeviceId, StringComparison.OrdinalIgnoreCase);
+        var activeViewer = FindActiveViewerSession(vis.Peer.DeviceId);
         bool isKvmPeer = _kvmStatus.State is KvmConnectionState.ConnectedIdle or KvmConnectionState.ControllingPeer or KvmConnectionState.ControlledByPeer &&
                          string.Equals(_kvmStatus.PeerDeviceId, vis.Peer.DeviceId, StringComparison.OrdinalIgnoreCase);
-        vis.MetaText.Text = isKvmPeer
-            ? $"{FormatEdgeArrow(_kvmStatus.PeerEdge)} {AppLocalization.T("Str_Kvm_OrbTag")}"
-            : ip;
+        if (activeViewer is not null)
+        {
+            vis.MetaText.Text = AppLocalization.T(activeViewer.Permission == RemoteAccessPermission.Control
+                ? "Str_Remote_OrbControlling"
+                : "Str_Remote_OrbViewing");
+            vis.MetaText.SetResourceReference(TextBlock.ForegroundProperty, "BrandOrangeBrush");
+        }
+        else if (isRemoteHostPeer)
+        {
+            vis.MetaText.Text = AppLocalization.T("Str_Remote_OrbControllingHost");
+            vis.MetaText.SetResourceReference(TextBlock.ForegroundProperty, "BrandOrangeBrush");
+        }
+        else
+        {
+            vis.MetaText.Text = isKvmPeer
+                ? $"{FormatEdgeArrow(_kvmStatus.PeerEdge)} {AppLocalization.T("Str_Kvm_OrbTag")}"
+                : ip;
+            vis.MetaText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+        }
+        ApplySelectionStyle(vis);
         string spd = AirDropPeerNode.FormatSpeed(vis.Peer.LinkSpeedMbps);
         vis.Container.ToolTip = string.IsNullOrEmpty(spd)
             ? $"{vis.Peer.DeviceName}\n{ip} · {link}"
@@ -511,7 +546,34 @@ public partial class AirDropPanelView : UserControl
     private void ApplySelectionStyle(PeerOrbVisual vis)
     {
         bool sel = _selectedPeer?.InstanceId.Equals(vis.Peer.InstanceId, StringComparison.OrdinalIgnoreCase) == true;
-        vis.Circle.BorderThickness = new Thickness(sel ? 2.4 : 1.5);
+        bool isRemoteActive = IsPeerInActiveRemoteSession(vis.Peer.DeviceId);
+        if (isRemoteActive)
+            vis.Circle.SetResourceReference(Border.BorderBrushProperty, "BrandOrangeBrush");
+        else
+            vis.Circle.BorderBrush = vis.AccentBrush;
+        vis.Circle.BorderThickness = new Thickness(sel || isRemoteActive ? 2.4 : 1.5);
+    }
+
+    private RemoteViewerSessionInfo? FindActiveViewerSession(string? deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId) || _remoteViewerSessions.Count == 0)
+            return null;
+        for (int i = 0; i < _remoteViewerSessions.Count; i++)
+        {
+            if (string.Equals(_remoteViewerSessions[i].HostDeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+                return _remoteViewerSessions[i];
+        }
+        return null;
+    }
+
+    private bool IsPeerInActiveRemoteSession(string? deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            return false;
+        if (_remoteHostSession is not null &&
+            string.Equals(_remoteHostSession.ViewerDeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+            return true;
+        return FindActiveViewerSession(deviceId) is not null;
     }
 
     private void ApplyCanvasLayout()
@@ -912,6 +974,8 @@ public partial class AirDropPanelView : UserControl
     {
         _remoteHostSession = info;
         UpdateRemoteHostStatusUi();
+        foreach (var vis in _orbs.Values)
+            UpdatePeerOrbContent(vis);
     }
 
     private void UpdateRemoteHostStatusUi()
@@ -931,6 +995,57 @@ public partial class AirDropPanelView : UserControl
 
     private void RemoteHostDisconnect_Click(object sender, RoutedEventArgs e) =>
         RemoteHostDisconnectRequested?.Invoke(this, EventArgs.Empty);
+
+    public void UpdateRemoteViewerSessions(IReadOnlyList<RemoteViewerSessionInfo>? sessions)
+    {
+        _remoteViewerSessions = sessions is { Count: > 0 } ? sessions.ToList() : Array.Empty<RemoteViewerSessionInfo>();
+        UpdateRemoteViewerStatusUi();
+        foreach (var vis in _orbs.Values)
+            UpdatePeerOrbContent(vis);
+    }
+
+    private void UpdateRemoteViewerStatusUi()
+    {
+        if (_remoteViewerSessions.Count == 0)
+        {
+            RemoteViewerStatusStrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var first = _remoteViewerSessions[0];
+        string firstName = string.IsNullOrWhiteSpace(first.HostName) ? "PC" : first.HostName;
+        if (_remoteViewerSessions.Count == 1)
+        {
+            RemoteViewerStripText.Text = first.Permission == RemoteAccessPermission.Control
+                ? AppLocalization.F("Str_Remote_ViewerControllingFmt", firstName)
+                : AppLocalization.F("Str_Remote_ViewerViewingFmt", firstName);
+        }
+        else
+        {
+            RemoteViewerStripText.Text = AppLocalization.F("Str_Remote_ViewerMultiFmt", firstName, _remoteViewerSessions.Count - 1);
+        }
+        RemoteViewerWatchBtn.Visibility = Visibility.Visible;
+        RemoteViewerStatusStrip.Visibility = Visibility.Visible;
+    }
+
+    private void RemoteViewerWatch_Click(object sender, RoutedEventArgs e)
+    {
+        var target = (_selectedPeer is not null ? FindActiveViewerSession(_selectedPeer.DeviceId) : null)
+                     ?? (_remoteViewerSessions.Count > 0 ? _remoteViewerSessions[0] : null);
+        if (target is not null)
+            RemoteViewerWatchRequested?.Invoke(this, target.HostDeviceId);
+    }
+
+    private void RemoteViewerDisconnect_Click(object sender, RoutedEventArgs e)
+    {
+        var selectedActive = _selectedPeer is not null ? FindActiveViewerSession(_selectedPeer.DeviceId) : null;
+        if (selectedActive is not null)
+            RemoteViewerDisconnectRequested?.Invoke(this, selectedActive.HostDeviceId);
+        else if (_remoteViewerSessions.Count == 1)
+            RemoteViewerDisconnectRequested?.Invoke(this, _remoteViewerSessions[0].HostDeviceId);
+        else
+            RemoteViewerDisconnectRequested?.Invoke(this, null);
+    }
 
     public void UpdateKvmStatus(KvmStatusSnapshot status)
     {
@@ -1191,7 +1306,16 @@ public partial class AirDropPanelView : UserControl
     private void ClearStaged_Click(object sender, RoutedEventArgs e) { _stagedFiles.Clear(); UpdateStagedBanner(); }
     private void SendFiles_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } PickAndSendFilesToPeer(_selectedPeer); }
     private void SendClipboard_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } SendClipboardToPeer(_selectedPeer); }
-    private void RemoteDesktop_Click(object sender, RoutedEventArgs e) { if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; } RemoteControlRequested?.Invoke(this, (_selectedPeer, RemoteAccessPermission.Control)); }
+    private void RemoteDesktop_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedPeer is null) { _showToast?.Invoke(AppLocalization.T("Str_AirDrop_SelectPeerFirst")); return; }
+        if (FindActiveViewerSession(_selectedPeer.DeviceId) is not null)
+        {
+            RemoteViewerWatchRequested?.Invoke(this, _selectedPeer.DeviceId);
+            return;
+        }
+        RemoteControlRequested?.Invoke(this, (_selectedPeer, RemoteAccessPermission.Control));
+    }
     private void CancelTransfer_Click(object sender, RoutedEventArgs e) => _activeSendCts?.Cancel();
 
     private void TogglePhoneQr_Click(object sender, RoutedEventArgs e)

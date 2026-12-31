@@ -146,8 +146,10 @@ public partial class SettingsWindow : Window
             AirDropTrustedCountText.Text = AppLocalization.F("Str_AirDrop_TrustedCountFmt", settings.AirDropTrustedDeviceIds.Count);
             RemoteBackgroundStandbyCheckBox.IsChecked = settings.RemoteDesktopAllowBackgroundStandby;
             RemoteClipboardSyncCheckBox.IsChecked = settings.RemoteDesktopClipboardSync;
+            AgentCliEnabledCheckBox.IsChecked = settings.AgentCliEnabled;
             RefreshRemoteAuthorizedList();
             RefreshKvmAuthorizedList();
+            RefreshRemoteServiceUi();
 
             RefreshDbStats();
             RefreshShotCacheStats();
@@ -174,6 +176,7 @@ public partial class SettingsWindow : Window
             RefreshLocalizedHeaders();
             RefreshRemoteAuthorizedList();
             RefreshKvmAuthorizedList();
+            RefreshRemoteServiceUi();
         }
     }
 
@@ -340,6 +343,7 @@ public partial class SettingsWindow : Window
             s.AirDropSaveDirectory = string.IsNullOrWhiteSpace(AirDropSaveDirBox.Text) ? null : AirDropSaveDirBox.Text.Trim();
             s.RemoteDesktopAllowBackgroundStandby = RemoteBackgroundStandbyCheckBox.IsChecked == true;
             s.RemoteDesktopClipboardSync = RemoteClipboardSyncCheckBox.IsChecked == true;
+            s.AgentCliEnabled = AgentCliEnabledCheckBox.IsChecked == true;
             s.IgnoredProcesses = IgnoredProcessesBox.Text
                 .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(p => p.Trim())
@@ -539,6 +543,67 @@ public partial class SettingsWindow : Window
     {
         _settingsStore.Update(s => s.KvmAuthorizedDevices.Clear());
         RefreshKvmAuthorizedList();
+    }
+
+    private int _copyCliPromptNonce;
+
+    private async void CopyAgentCliPrompt_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string prompt = AgyClip.Services.RemoteDesktop.AgentRemoteController.BuildAgentOnboardingPrompt(
+                AppContext.BaseDirectory,
+                AppLocalization.IsEnglish);
+            System.Windows.Clipboard.SetText(prompt);
+
+            int nonce = Interlocked.Increment(ref _copyCliPromptNonce);
+            CopyAgentCliPromptBtn.Content = AppLocalization.T("Str_Remote_AgentCliBtnCopied");
+            await Task.Delay(2000);
+            if (IsLoaded && Volatile.Read(ref _copyCliPromptNonce) == nonce)
+                CopyAgentCliPromptBtn.Content = AppLocalization.T("Str_Remote_AgentCliBtnCopyPrompt");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("SettingsWindow.CopyAgentCliPrompt_Click", ex);
+        }
+    }
+
+    private void RefreshRemoteServiceUi()
+    {
+        if (RemoteServiceStatusText is null || RemoteServiceActionBtn is null || RemoteServiceStatusDot is null)
+            return;
+
+        bool running = AgyClip.Native.RemoteDesktop.ElevationServiceInstaller.IsRunningForExecutable(Net48Compat.CurrentProcessPath);
+        RemoteServiceStatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, running ? "SuccessBrush" : "TextMutedBrush");
+        RemoteServiceStatusText.Text = AppLocalization.T(running ? "Str_Remote_ServiceStatusRunning" : "Str_Remote_ServiceStatusStopped");
+        RemoteServiceActionBtn.Content = AppLocalization.T(running ? "Str_Remote_ServiceBtnRemove" : "Str_Remote_ServiceBtnEnable");
+        RemoteServiceActionBtn.IsEnabled = true;
+    }
+
+    private async void ToggleRemoteService_Click(object sender, RoutedEventArgs e)
+    {
+        bool install = !AgyClip.Native.RemoteDesktop.ElevationServiceInstaller.IsRunningForExecutable(Net48Compat.CurrentProcessPath);
+
+        RemoteServiceActionBtn.IsEnabled = false;
+        RemoteServiceActionBtn.Content = AppLocalization.T("Str_Remote_ServiceBusy");
+
+        bool ok = await AgyClip.Native.RemoteDesktop.ElevationServiceInstaller.RunElevatedInstallOrUninstallAsync(install);
+        if (install && ok)
+            AgyClip.Native.RemoteDesktop.ElevationHelperClient.ReconnectAll();
+
+        if (!IsLoaded)
+            return;
+
+        RefreshRemoteServiceUi();
+        if (!ok)
+        {
+            System.Windows.MessageBox.Show(
+                this,
+                AppLocalization.T("Str_Remote_ServiceErrFailed"),
+                AppLocalization.T("Str_PromptTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
 
     private void RepoHyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)

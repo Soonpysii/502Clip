@@ -31,6 +31,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
     private readonly IRemoteInputInjector _injector;
     private readonly Func<List<RemoteDisplayInfo>> _displayEnumerator;
     private readonly Func<RemoteDisplayInfo, IRemoteScreenCapturer> _capturerFactory;
+    private readonly Func<RemoteDisplayInfo, byte[], bool> _helperFrameCapturer;
     private readonly CancellationTokenSource _cts = new();
     private readonly TaskCompletionSource<bool> _sessionEndedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<RemoteCryptoChannel> _mediaReadyTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -135,6 +136,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
     private volatile bool _presetChangeRequested;
     private volatile bool _bitrateChangeRequested;
     private volatile bool _isForegroundElevated;
+    private volatile bool _isSecureDesktop;
+    private volatile bool _isSystemServiceActive;
     private volatile bool _isPrivacyScreenActive;
     private readonly RemoteClipboardFileReceiver _clipFileReceiver = new();
     private CancellationTokenSource? _clipFileSendCts;
@@ -181,7 +184,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
         IRemoteInputInjector injector,
         List<RemoteDisplayInfo> initialDisplays,
         Func<List<RemoteDisplayInfo>>? displayEnumerator = null,
-        Func<RemoteDisplayInfo, IRemoteScreenCapturer>? capturerFactory = null)
+        Func<RemoteDisplayInfo, IRemoteScreenCapturer>? capturerFactory = null,
+        Func<RemoteDisplayInfo, byte[], bool>? helperFrameCapturer = null)
     {
         SessionId = sessionId;
         MediaToken = mediaToken;
@@ -198,7 +202,11 @@ public sealed class RemoteDesktopHostSession : IDisposable
         _displays = initialDisplays.Count > 0 ? initialDisplays : RemoteDisplayEnumerator.EnumerateDisplays();
         _displayEnumerator = displayEnumerator ?? RemoteDisplayEnumerator.EnumerateDisplays;
         _capturerFactory = capturerFactory ?? CreateBestCapturer;
+        _helperFrameCapturer = helperFrameCapturer ?? ElevationHelperClient.CaptureShared.TryCaptureDesktopFrame;
         _lastPeerActivityTickMs = Environment.TickCount;
+        _isSystemServiceActive = _injector.IsSystemElevationActive();
+        _isSecureDesktop = _injector.IsSecureDesktopActive();
+        _isForegroundElevated = _isSecureDesktop || _injector.IsForegroundWindowElevated();
     }
 
     public RemoteHostSessionInfo BuildInfo() => new()
@@ -209,7 +217,9 @@ public sealed class RemoteDesktopHostSession : IDisposable
         ViewerIp = ViewerIp,
         Permission = Permission,
         IsForegroundElevated = _isForegroundElevated,
-        IsHostProcessElevated = _injector.IsCurrentProcessElevated()
+        IsHostProcessElevated = _injector.IsCurrentProcessElevated(),
+        IsSecureDesktop = _isSecureDesktop,
+        IsSystemServiceActive = _isSystemServiceActive
     };
 
     public RemoteDisplayTopologyPayload BuildTopologyPayload()
@@ -221,6 +231,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 SelectedIndex = _selectedDisplayIndex,
                 IsForegroundElevated = _isForegroundElevated,
                 IsHostProcessElevated = _injector.IsCurrentProcessElevated(),
+                IsSecureDesktop = _isSecureDesktop,
+                IsSystemServiceActive = _isSystemServiceActive,
                 Displays = _displays.ToList()
             };
         }
@@ -356,6 +368,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
         {
             byte[] json = RemoteWireProtocol.SerializeJson(new RemoteDisconnectPayload { ReasonCode = reasonCode });
             EnqueueHighControl(RemoteFrameType.Disconnect, json);
+            for (int i = 0; i < 8 && !_highCtrlQueue.IsEmpty; i++)
+                Thread.Sleep(5);
         }
         catch { }
 
@@ -367,7 +381,9 @@ public sealed class RemoteDesktopHostSession : IDisposable
         try { _mediaSlotAvailable.Set(); } catch { }
         try { _ctrlSendSignal.Release(); } catch { }
         try { _mediaSendSignal.Release(); } catch { }
+        try { _controlSocket.Shutdown(SocketShutdown.Both); } catch { }
         try { _controlSocket.Close(); } catch { }
+        try { _mediaSocket?.Shutdown(SocketShutdown.Both); } catch { }
         try { _mediaSocket?.Close(); } catch { }
         _mediaReadyTcs.TrySetCanceled();
         FinalizeSession(reasonCode);
@@ -947,10 +963,14 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     return;
                 }
 
-                bool elev = _injector.IsForegroundWindowElevated();
-                if (elev != _isForegroundElevated)
+                bool sec = _injector.IsSecureDesktopActive();
+                bool svc = _injector.IsSystemElevationActive();
+                bool elev = sec || _injector.IsForegroundWindowElevated();
+                if (elev != _isForegroundElevated || sec != _isSecureDesktop || svc != _isSystemServiceActive)
                 {
                     _isForegroundElevated = elev;
+                    _isSecureDesktop = sec;
+                    _isSystemServiceActive = svc;
                     SessionInfoUpdated?.Invoke(this, BuildInfo());
                     EnqueueTopology();
                 }
@@ -1031,6 +1051,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
 
         int dxgiFailStreak = 0;
         bool forceGdiFallback = false;
+        long gdiFallbackSinceMs = 0;
+        bool wasInSecureDesktop = false;
         bool h264Unavailable = false;
         uint targetBitrate = 30_000_000U;
         uint currentBitrate = 30_000_000U;
@@ -1055,6 +1077,172 @@ public sealed class RemoteDesktopHostSession : IDisposable
             {
                 var display = GetDisplaySafe(_selectedDisplayIndex);
                 if (display is null) { _captureWakeEvent.WaitOne(50); continue; }
+
+                bool inSecureDesktop = _injector.IsSecureDesktopActive();
+                if (inSecureDesktop)
+                {
+                    if (capturer is not null)
+                    {
+                        capturer.Dispose();
+                        capturer = null;
+                    }
+
+                    bool svcNow = _injector.IsSystemElevationActive();
+                    if (!wasInSecureDesktop || !_isSecureDesktop || svcNow != _isSystemServiceActive || !_isForegroundElevated)
+                    {
+                        if (!wasInSecureDesktop)
+                        {
+                            // Drop any Default-desktop D3D11-bound hardware encoder before Winlogon takes over DWM
+                            // so software/CPU-staged H.264 starts cleanly with an immediate IDR keyframe.
+                            h264Encoder?.Dispose();
+                            h264Encoder = null;
+                            _forceKeyFrameRequested = true;
+                        }
+                        wasInSecureDesktop = true;
+                        _isSecureDesktop = true;
+                        _isForegroundElevated = true;
+                        _isSystemServiceActive = svcNow;
+                        SessionInfoUpdated?.Invoke(this, BuildInfo());
+                        EnqueueTopology();
+                    }
+
+                    int secW = Math.Max(16, display.Width);
+                    int secH = Math.Max(16, display.Height);
+                    int secStride = secW * 4;
+                    int secBytes = secStride * secH;
+                    if (bgraBuffer is null || bgraBuffer.Length < secBytes)
+                        bgraBuffer = new byte[secBytes];
+
+                    bool gotHelperFrame = false;
+                    try { gotHelperFrame = _helperFrameCapturer(display, bgraBuffer); }
+                    catch { gotHelperFrame = false; }
+
+                    if (!gotHelperFrame)
+                    {
+                        // NEVER fall back to GDI BitBlt on UAC Secure Desktop (it returns pure black!).
+                        // Hold the viewer's last valid frame cleanly until UAC exits or the helper reconnects.
+                        _captureWakeEvent.WaitOne(120);
+                        continue;
+                    }
+
+                    long secNow = sw.ElapsedMilliseconds;
+                    dirtyRects.Clear();
+                    dirtyRects.Add(new Rectangle(0, 0, secW, secH));
+                    hasValidCpuBgraFrame = true;
+                    latestFrameIsOnGpu = false;
+                    hasUnencodedFrame = true;
+                    lastMotionMs = secNow;
+                    idleRefineRemaining = 0;
+
+                    var secPreset = _qualityPreset;
+                    bool secWantH264 = secPreset != RemoteQualityPreset.CrispRgb && !h264Unavailable;
+                    int secEvenW = Math.Max(64, secW & ~1);
+                    int secEvenH = Math.Max(64, secH & ~1);
+                    if (secWantH264 && (h264Encoder is null || h264Encoder.Width != secEvenW || h264Encoder.Height != secEvenH))
+                    {
+                        h264Encoder?.Dispose();
+                        targetBitrate = ResolveTargetBitrate(secEvenW, secEvenH, _targetFps);
+                        currentBitrate = targetBitrate;
+                        h264Encoder = MfH264StreamEncoder.TryCreate(secEvenW, secEvenH, _targetFps, currentBitrate, preferHardware: false);
+                        if (h264Encoder is null) h264Unavailable = true;
+                        hasSentFirstH264Frame = false;
+                        warmupBurstRemaining = 4;
+                        lastEncodeMs = 0;
+                        consecutiveMissedIdr = 0;
+                        _forceKeyFrameRequested = true;
+                    }
+                    else if (!secWantH264 && h264Encoder is not null)
+                    {
+                        h264Encoder.Dispose();
+                        h264Encoder = null;
+                    }
+
+                    if (h264Encoder is not null)
+                    {
+                        bool forceIdrSec = _forceKeyFrameRequested;
+                        byte[]? annexBSec = null;
+                        bool isKeySec = false;
+                        if (h264Encoder.SupportsGpuBgraInput)
+                        {
+                            int slot = h264Encoder.StageCpuBgraFrame(bgraBuffer, secStride);
+                            if (slot >= 0)
+                                annexBSec = h264Encoder.EncodeStagedNv12Slot(slot, forceIdrSec, out isKeySec);
+                        }
+                        else
+                        {
+                            annexBSec = h264Encoder.EncodeBgraFrame(bgraBuffer, secStride, forceIdrSec, out isKeySec);
+                        }
+                        if (forceIdrSec && annexBSec is { Length: > 0 } && isKeySec)
+                        {
+                            _forceKeyFrameRequested = false;
+                            consecutiveMissedIdr = 0;
+                        }
+                        if (annexBSec is { Length: > 0 })
+                        {
+                            lastEncodeMs = secNow;
+                            hasSentFirstH264Frame = true;
+                            hasUnencodedFrame = false;
+                            uint seq = unchecked((uint)Interlocked.Increment(ref _sentVideoSeq));
+                            var flags = RemoteVideoFrameFlags.None;
+                            if (isKeySec) flags |= RemoteVideoFrameFlags.KeyFrame;
+                            if (h264Encoder.IsHardware) flags |= RemoteVideoFrameFlags.HardwareEncoded;
+                            var msg = new RemoteH264FrameMessage
+                            {
+                                FrameSeq = seq,
+                                Width = (ushort)h264Encoder.Width,
+                                Height = (ushort)h264Encoder.Height,
+                                MonitorIndex = (byte)_selectedDisplayIndex,
+                                Flags = flags,
+                                CaptureTimestampMs = secNow,
+                                AnnexBData = annexBSec
+                            };
+                            EnqueueMediaFrame(RemoteFrameType.VideoH264Frame, RemoteWireProtocol.EncodeH264Frame(msg), seq, isKeySec, ct);
+                        }
+                    }
+                    else
+                    {
+                        lastEncodeMs = secNow;
+                        hasUnencodedFrame = false;
+                        uint seq = unchecked((uint)Interlocked.Increment(ref _sentVideoSeq));
+                        var batch = DirtyTileCodec.EncodeDirtyRects(seq, bgraBuffer, secW, secH, secStride, (byte)_selectedDisplayIndex, dirtyRects, losslessOnly: false);
+                        if (batch.Tiles.Count > 0)
+                            EnqueueMediaFrame(RemoteFrameType.DirtyTilesFrame, RemoteWireProtocol.EncodeTileBatch(batch), seq, isKeyFrame: false, ct);
+                    }
+
+                    _captureWakeEvent.WaitOne(28);
+                    continue;
+                }
+
+                if (wasInSecureDesktop)
+                {
+                    // Exited UAC Secure Desktop -> immediately restore 60 FPS GPU DXGI capture!
+                    wasInSecureDesktop = false;
+                    dxgiFailStreak = 0;
+                    forceGdiFallback = false;
+                    gdiFallbackSinceMs = 0;
+                    _isSecureDesktop = false;
+                    _isSystemServiceActive = _injector.IsSystemElevationActive();
+                    _isForegroundElevated = _injector.IsForegroundWindowElevated();
+                    h264Encoder?.Dispose();
+                    h264Encoder = null;
+                    capturer?.Dispose();
+                    capturer = null;
+                    _forceKeyFrameRequested = true;
+                    SessionInfoUpdated?.Invoke(this, BuildInfo());
+                    EnqueueTopology();
+                }
+
+                if (forceGdiFallback && gdiFallbackSinceMs > 0 && (sw.ElapsedMilliseconds - gdiFallbackSinceMs) >= 10_000)
+                {
+                    // Retry hardware DXGI periodically after transient driver resets.
+                    forceGdiFallback = false;
+                    gdiFallbackSinceMs = 0;
+                    dxgiFailStreak = 0;
+                    h264Encoder?.Dispose();
+                    h264Encoder = null;
+                    capturer?.Dispose();
+                    capturer = null;
+                }
 
                 bool needRebuildCapturer = capturer is null || _displaySwitchRequested ||
                                            capturer.Width != display.Width || capturer.Height != display.Height;
@@ -1160,9 +1348,27 @@ public sealed class RemoteDesktopHostSession : IDisposable
 
                 if (status == CaptureFrameStatus.AccessLost || status == CaptureFrameStatus.FatalError)
                 {
+                    bool helperReportsSecure = _injector.IsSecureDesktopActive() ||
+                        (_injector.IsSystemElevationActive() &&
+                         ElevationHelperClient.Shared.TryQueryCursorAndDesktop(out var helperSt) &&
+                         helperSt.IsSecureDesktop);
+                    if (helperReportsSecure)
+                    {
+                        // Do NOT count Winlogon / UAC / Screen-saver ACCESS_LOST toward permanent GDI fallback!
+                        h264Encoder?.Dispose();
+                        h264Encoder = null;
+                        capturer.Dispose();
+                        capturer = null;
+                        _captureWakeEvent.WaitOne(40);
+                        continue;
+                    }
+
                     dxgiFailStreak++;
                     if (capturer.IsHardwareAccelerated && dxgiFailStreak >= 3)
+                    {
                         forceGdiFallback = true;
+                        gdiFallbackSinceMs = sw.ElapsedMilliseconds;
+                    }
 
                     h264Encoder?.Dispose();
                     h264Encoder = null;

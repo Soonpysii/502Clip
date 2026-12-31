@@ -245,6 +245,41 @@
 
                         <CheckBox x:Name="RemoteBackgroundStandbyCheckBox" Content="{DynamicResource Str_Remote_OptBackgroundStandby}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
                         <CheckBox x:Name="RemoteClipboardSyncCheckBox" Content="{DynamicResource Str_Remote_OptClipboardSync}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <CheckBox x:Name="AgentCliEnabledCheckBox" Grid.Column="0" Content="{DynamicResource Str_Remote_AgentCliToggle}" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button x:Name="CopyAgentCliPromptBtn" Grid.Column="1"
+                                    Content="{DynamicResource Str_Remote_AgentCliBtnCopyPrompt}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    MinHeight="26" Height="26" Padding="10,0" FontSize="11"
+                                    VerticalAlignment="Center"
+                                    Click="CopyAgentCliPrompt_Click" />
+                        </Grid>
+
+                        <Border Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                    <TextBlock Text="{DynamicResource Str_Remote_ServiceTitle}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                        <Ellipse x:Name="RemoteServiceStatusDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBlock x:Name="RemoteServiceStatusText" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <Button x:Name="RemoteServiceActionBtn" Grid.Column="1"
+                                        Content="{DynamicResource Str_Remote_ServiceBtnEnable}"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        MinHeight="26" Height="26" Padding="11,0" FontSize="11"
+                                        VerticalAlignment="Center"
+                                        Click="ToggleRemoteService_Click" />
+                            </Grid>
+                        </Border>
 
                         <Border Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,14">
                             <StackPanel>

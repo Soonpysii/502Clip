@@ -12,6 +12,7 @@ using Xunit;
 
 namespace AgyClip.Tests;
 
+[Collection("LanLoopback")]
 public sealed class AirDropEngineTests : IDisposable
 {
     private readonly string _tempDir;

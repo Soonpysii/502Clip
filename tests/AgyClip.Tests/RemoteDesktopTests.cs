@@ -2599,6 +2599,8 @@ public sealed class RemoteDesktopTests : IDisposable
         public void ReleaseAllInputs() => Interlocked.Increment(ref ReleaseAllCount);
         public bool IsForegroundWindowElevated() => false;
         public bool IsCurrentProcessElevated() => false;
+        public bool IsSecureDesktopActive() => false;
+        public bool IsSystemElevationActive() => false;
     }
 
     private sealed class SyntheticTestCapturer : IRemoteScreenCapturer

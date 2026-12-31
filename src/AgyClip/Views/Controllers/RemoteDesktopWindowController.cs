@@ -188,6 +188,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _remoteService.HostSessionStarted += OnHostSessionStarted;
         _remoteService.HostSessionUpdated += OnHostSessionUpdated;
         _remoteService.HostSessionEnded += OnHostSessionEnded;
+        _remoteService.WatchWindowRequested += OnWatchWindowRequested;
         _remoteService.HostClipboardCommitReceived += OnHostClipboardCommitReceived;
         _remoteService.HostClipboardFilesCommitReceived += OnHostClipboardFilesCommitReceived;
         _remoteService.HostPrivacyScreenRequested += OnHostPrivacyScreenRequested;
@@ -694,6 +695,36 @@ public sealed class RemoteDesktopWindowController : IDisposable
         }
     }
 
+    private void OnWatchWindowRequested(object? sender, RemoteDesktopClientSession session)
+    {
+        if (_disposed || session is null || session.IsDisposedOrEnded) return;
+        _dispatcher.BeginInvoke(() => AttachWatchWindow(session));
+    }
+
+    private void AttachWatchWindow(RemoteDesktopClientSession session)
+    {
+        if (_disposed || session.IsDisposedOrEnded) return;
+        if (_viewerWindows.TryGetValue(session.HostDeviceId, out var existing))
+        {
+            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+
+        // Watch window for headless Agent CLI session: intentionally does NOT attach local clipboard sync,
+        // and closing the window (X) detaches back to headless mode while Disconnect still terminates the session.
+        var viewer = new RemoteDesktopViewerWindow(session, _airDropService, _settingsStore, keepSessionAliveOnClose: true);
+        _viewerWindows[session.HostDeviceId] = viewer;
+        viewer.RecordingSaved += (_, msg) => _showToast(msg);
+        viewer.Closed += (_, _) =>
+        {
+            _viewerWindows.Remove(session.HostDeviceId);
+        };
+        viewer.Show();
+        viewer.Activate();
+        session.RequestKeyFrame();
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -704,6 +735,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _remoteService.HostSessionStarted -= OnHostSessionStarted;
         _remoteService.HostSessionUpdated -= OnHostSessionUpdated;
         _remoteService.HostSessionEnded -= OnHostSessionEnded;
+        _remoteService.WatchWindowRequested -= OnWatchWindowRequested;
         _remoteService.HostClipboardCommitReceived -= OnHostClipboardCommitReceived;
         _remoteService.HostClipboardFilesCommitReceived -= OnHostClipboardFilesCommitReceived;
         _remoteService.HostPrivacyScreenRequested -= OnHostPrivacyScreenRequested;

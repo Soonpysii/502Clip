@@ -3,9 +3,11 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Native;
+using AgyClip.Native.RemoteDesktop;
 using AgyClip.Services;
 using AgyClip.Services.Kvm;
 using AgyClip.Services.RemoteDesktop;
@@ -20,6 +22,11 @@ namespace AgyClip;
 /// </summary>
 public partial class App : System.Windows.Application
 {
+    private const string AppStateRegistryKey = @"Software\502Clip";
+    private const string LastDataDirValueName = "LastDataDir";
+    private const string LegacyDataSourceValueName = "LegacyDataSourceDir";
+    private const string LegacyUninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E8B1A92-4F55-4E6D-9B2C-502C119A0001}_is1";
+
     private SingleInstanceGuard? _singleInstance;
     private IClipRepository? _repository;
     private IAppSettingsStore? _settingsStore;
@@ -30,6 +37,8 @@ public partial class App : System.Windows.Application
     private AppIconCoordinator? _appIconCoordinator;
     private AirDropService? _airDropService;
     private RemoteDesktopService? _remoteDesktopService;
+    private AgentRemoteController? _agentRemoteController;
+    private AgentCliServer? _agentCliServer;
     private CrossScreenKvmService? _kvmService;
     private ForegroundTrackerService? _foregroundTracker;
     private ClipboardCoordinatorService? _clipboardCoordinator;
@@ -79,6 +88,9 @@ public partial class App : System.Windows.Application
         _appIconCoordinator = new AppIconCoordinator(_gripPetCatalog, _gripPetGrowth, _settingsStore);
         _airDropService = new AirDropService(_settingsStore);
         _remoteDesktopService = new RemoteDesktopService(_settingsStore, _airDropService);
+        _agentRemoteController = new AgentRemoteController(_settingsStore, _airDropService, _remoteDesktopService);
+        _agentCliServer = new AgentCliServer(_agentRemoteController.ExecuteJsonAsync);
+        _agentCliServer.Start();
         _kvmService = new CrossScreenKvmService(_settingsStore, _airDropService, _remoteDesktopService);
         _foregroundTracker = new ForegroundTrackerService(_libraryService, _settingsStore);
         _clipboardCoordinator = new ClipboardCoordinatorService(_libraryService, _foregroundTracker, _settingsStore);
@@ -120,7 +132,8 @@ public partial class App : System.Windows.Application
             onDisconnectKvm: () => _kvmService?.Disconnect(disableAutoReconnect: true),
             getCurrentDisplayMode: () => _settingsStore.Current.DisplayMode,
             getOnlineAirDropPeers: () => _airDropService.GetPeers().Count,
-            buildContextMenu: TrayContextMenuBuilder.Build);
+            buildContextMenu: TrayContextMenuBuilder.Build,
+            onDisconnectRemoteViewer: () => _remoteDesktopService?.DisconnectAllViewerSessions("TrayDisconnect"));
 
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => _trayController.SyncAutoCaptureChecked(enabled);
         _settingsStore.SettingsChanged += (_, s) => { _trayController.SyncAutoPasteChecked(s.AutoPasteOnClick); _trayController.SyncAirDropEnabledChecked(s.AirDropEnabled); _trayController.SyncTranslateHotkey(WindowHotkeyController.FormatTranslateHotkey(s)); };
@@ -128,6 +141,8 @@ public partial class App : System.Windows.Application
         _mainWindow.KeepAwakeChanged += (_, enabled) => Dispatcher.BeginInvoke(() => _trayController.SyncKeepAwakeChecked(enabled));
         _remoteDesktopService.HostSessionStarted += (_, info) => Dispatcher.BeginInvoke(() => _trayController?.SyncRemoteHostSession(info));
         _remoteDesktopService.HostSessionEnded += (_, _) => Dispatcher.BeginInvoke(() => _trayController?.SyncRemoteHostSession(null));
+        _remoteDesktopService.ViewerSessionsChanged += (_, _) => Dispatcher.BeginInvoke(() => _trayController?.SyncRemoteViewerSessions(_remoteDesktopService?.GetActiveViewerSessionInfos()));
+        _trayController.SyncRemoteViewerSessions(_remoteDesktopService.GetActiveViewerSessionInfos());
         _kvmService.StateChanged += (_, snap) => Dispatcher.BeginInvoke(() => _trayController?.SyncKvmStatus(snap));
         _trayController.SyncKvmStatus(_kvmService.GetStatusSnapshot());
         _kvmService.StartBackgroundReconnectIfEnabled();
@@ -210,6 +225,8 @@ public partial class App : System.Windows.Application
             PetSparkleOverlayWindow.Shutdown();
             RapidOcrProcessService.Shutdown();
             _kvmService?.Dispose();
+            _agentCliServer?.Dispose();
+            _agentRemoteController?.Dispose();
             _remoteDesktopService?.Dispose();
             _airDropService?.Dispose();
             _gripPetGrowth?.Flush();
@@ -226,9 +243,38 @@ public partial class App : System.Windows.Application
         base.OnExit(e);
     }
 
+    public static bool ShouldForceLocalAppDataForBaseDir(string? baseDir)
+    {
+        if (string.IsNullOrWhiteSpace(baseDir))
+            return false;
+        return IsPathUnderDirectory(baseDir!, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) ||
+               IsPathUnderDirectory(baseDir!, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
+    }
+
+    private static bool IsPathUnderDirectory(string candidatePath, string rootDir)
+    {
+        if (string.IsNullOrWhiteSpace(candidatePath) || string.IsNullOrWhiteSpace(rootDir))
+            return false;
+        try
+        {
+            string fullCandidate = Path.GetFullPath(candidatePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string fullRoot = Path.GetFullPath(rootDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(fullCandidate, fullRoot, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return fullCandidate.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static string ResolvePortableDatabasePath()
     {
         var baseDir = AppContext.BaseDirectory;
+        if (ShouldForceLocalAppDataForBaseDir(baseDir))
+            return ResolveLocalAppDataDatabasePath();
+
         var portablePath = Path.Combine(baseDir, "502clip.db");
         var legacyPath = Path.Combine(baseDir, "agyclip.db");
 
@@ -243,15 +289,165 @@ public partial class App : System.Windows.Application
             {
                 File.Move(legacyPath, portablePath);
             }
+            TryRecordLastDataDirectory(Path.GetDirectoryName(portablePath));
             return portablePath;
         }
         catch
         {
-            var localDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "502Clip");
-            Directory.CreateDirectory(localDir);
-            return Path.Combine(localDir, "502clip.db");
+            return ResolveLocalAppDataDatabasePath();
+        }
+    }
+
+    private static string ResolveLocalAppDataDatabasePath()
+    {
+        var localDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "502Clip");
+        Directory.CreateDirectory(localDir);
+        MigrateLegacyPerUserInstallDataIfNeeded(localDir);
+        TryRecordLastDataDirectory(localDir);
+        return Path.Combine(localDir, "502clip.db");
+    }
+
+    public static void MigrateLegacyPerUserInstallDataIfNeeded(string localDataDir, string? legacyPerUserDir = null)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(localDataDir))
+                return;
+
+            string targetDb = Path.Combine(localDataDir, "502clip.db");
+            if (File.Exists(targetDb))
+                return;
+
+            bool explicitSource = !string.IsNullOrWhiteSpace(legacyPerUserDir);
+            IEnumerable<string> candidates = explicitSource
+                ? new[] { legacyPerUserDir! }
+                : ResolveLegacyMigrationSourceDirectories();
+
+            string? sourceDir = null;
+            foreach (string candidate in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(candidate) || PathsEqual(candidate, localDataDir))
+                    continue;
+                if (File.Exists(Path.Combine(candidate, "502clip.db")))
+                {
+                    sourceDir = candidate;
+                    break;
+                }
+            }
+
+            if (sourceDir is null)
+                return;
+
+            Directory.CreateDirectory(localDataDir);
+            string[] dataFiles = { "502clip.db", "502clip.db-wal", "502clip.db-shm", "settings.json", "translation_history.json" };
+            foreach (string name in dataFiles)
+            {
+                string src = Path.Combine(sourceDir, name);
+                string dst = Path.Combine(localDataDir, name);
+                if (File.Exists(src) && !File.Exists(dst))
+                    File.Copy(src, dst, overwrite: false);
+            }
+
+            string[] dataDirs = { "pets", "screenshot_cache", "ocr-engine" };
+            foreach (string dirName in dataDirs)
+            {
+                string srcDir = Path.Combine(sourceDir, dirName);
+                string dstDir = Path.Combine(localDataDir, dirName);
+                if (Directory.Exists(srcDir) && !Directory.Exists(dstDir))
+                    CopyDirectoryRecursive(srcDir, dstDir);
+            }
+
+            if (!explicitSource)
+                TryClearLegacyDataSourceValue();
+        }
+        catch
+        {
+            // Non-destructive best-effort migration; startup must continue safely
+        }
+    }
+
+    private static IEnumerable<string> ResolveLegacyMigrationSourceDirectories()
+    {
+        var list = new List<string>(6);
+        AddIfNotEmpty(list, TryReadRegistryString(Registry.CurrentUser, AppStateRegistryKey, LegacyDataSourceValueName));
+        AddIfNotEmpty(list, TryReadRegistryString(Registry.LocalMachine, AppStateRegistryKey, LegacyDataSourceValueName));
+        AddIfNotEmpty(list, TryReadRegistryString(Registry.CurrentUser, AppStateRegistryKey, LastDataDirValueName));
+        AddIfNotEmpty(list, TryReadRegistryString(Registry.CurrentUser, LegacyUninstallKey, "InstallLocation"));
+        AddIfNotEmpty(list, TryReadRegistryString(Registry.CurrentUser, LegacyUninstallKey, "Inno Setup: App Path"));
+        AddIfNotEmpty(list, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "502Clip"));
+        AddIfNotEmpty(list, AppContext.BaseDirectory);
+        return list;
+    }
+
+    private static void AddIfNotEmpty(List<string> list, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+            list.Add(value!.Trim().TrimEnd('\\', '/'));
+    }
+
+    private static bool PathsEqual(string a, string b)
+    {
+        try
+        {
+            string fullA = Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string fullB = Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return string.Equals(fullA, fullB, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private static string? TryReadRegistryString(RegistryKey hive, string subKey, string valueName)
+    {
+        try
+        {
+            using var key = hive.OpenSubKey(subKey, writable: false);
+            return key?.GetValue(valueName) as string;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void TryRecordLastDataDirectory(string? dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir))
+            return;
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(AppStateRegistryKey, writable: true);
+            key?.SetValue(LastDataDirValueName, dir!.Trim(), RegistryValueKind.String);
+        }
+        catch { }
+    }
+
+    private static void TryClearLegacyDataSourceValue()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(AppStateRegistryKey, writable: true);
+            key?.DeleteValue(LegacyDataSourceValueName, throwOnMissingValue: false);
+        }
+        catch { }
+    }
+
+    private static void CopyDirectoryRecursive(string sourceDir, string targetDir)
+    {
+        Directory.CreateDirectory(targetDir);
+        foreach (string file in Directory.GetFiles(sourceDir))
+        {
+            string dst = Path.Combine(targetDir, Path.GetFileName(file));
+            if (!File.Exists(dst))
+                File.Copy(file, dst, overwrite: false);
+        }
+        foreach (string subDir in Directory.GetDirectories(sourceDir))
+        {
+            CopyDirectoryRecursive(subDir, Path.Combine(targetDir, Path.GetFileName(subDir)));
         }
     }
 }

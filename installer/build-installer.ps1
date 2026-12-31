@@ -6,6 +6,8 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $csproj = Join-Path $repoRoot "src\AgyClip\AgyClip.csproj"
+$cliCsproj = Join-Path $repoRoot "src\AgyClip.Cli\AgyClip.Cli.csproj"
+$skillSrc = Join-Path $repoRoot "docs\agent-skill\502clip-remote\SKILL.md"
 $issPath = Join-Path $PSScriptRoot "502Clip.iss"
 $stagingDir = Join-Path $PSScriptRoot "staging"
 $outputDir = Join-Path $PSScriptRoot "output"
@@ -56,6 +58,25 @@ dotnet publish $csproj `
 
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish 失败，退出码: $LASTEXITCODE"
+}
+
+dotnet publish $cliCsproj `
+    -c Release `
+    -p:Version=$Version `
+    -p:DebugType=none `
+    -p:DebugSymbols=false `
+    -p:SatelliteResourceLanguages=en `
+    -o $stagingDir `
+    --verbosity minimal
+
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet publish (CLI) 失败，退出码: $LASTEXITCODE"
+}
+
+if (Test-Path $skillSrc) {
+    $skillDestDir = Join-Path $stagingDir "skills\502clip-remote"
+    New-Item -ItemType Directory -Path $skillDestDir -Force | Out-Null
+    Copy-Item -Path $skillSrc -Destination (Join-Path $skillDestDir "SKILL.md") -Force
 }
 
 $outputName = "502Clip-Setup-$Version"

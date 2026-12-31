@@ -96,7 +96,8 @@ public enum RemoteKeyFlags : byte
 {
     None = 0,
     KeyUp = 1 << 0,
-    Extended = 1 << 1
+    Extended = 1 << 1,
+    Unicode = 1 << 2
 }
 
 [Flags]
@@ -132,6 +133,8 @@ public sealed class RemoteDisplayTopologyPayload
     public int SelectedIndex { get; set; }
     public bool IsForegroundElevated { get; set; }
     public bool IsHostProcessElevated { get; set; }
+    public bool IsSecureDesktop { get; set; }
+    public bool IsSystemServiceActive { get; set; }
     public List<RemoteDisplayInfo> Displays { get; set; } = new();
 }
 
@@ -279,6 +282,8 @@ public sealed class RemoteSessionTelemetry
     public RemoteVideoCodecKind ActiveCodec { get; set; }
     public bool IsSharpSettled { get; set; }
     public bool IsForegroundElevated { get; set; }
+    public bool IsSecureDesktop { get; set; }
+    public bool IsSystemServiceActive { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
 }
@@ -292,6 +297,17 @@ public sealed class RemoteHostSessionInfo
     public RemoteAccessPermission Permission { get; set; }
     public bool IsForegroundElevated { get; set; }
     public bool IsHostProcessElevated { get; set; }
+    public bool IsSecureDesktop { get; set; }
+    public bool IsSystemServiceActive { get; set; }
+}
+
+public sealed class RemoteViewerSessionInfo
+{
+    public string SessionId { get; set; } = string.Empty;
+    public string HostDeviceId { get; set; } = string.Empty;
+    public string HostName { get; set; } = string.Empty;
+    public string HostIp { get; set; } = string.Empty;
+    public RemoteAccessPermission Permission { get; set; }
 }
 
 public sealed class RemoteClipboardCommitToken

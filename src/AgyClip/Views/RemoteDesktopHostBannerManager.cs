@@ -513,7 +513,7 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
             ? AppLocalization.F("Str_Remote_HostControllingFmt", info.ViewerName)
             : AppLocalization.F("Str_Remote_HostViewingFmt", info.ViewerName);
 
-        bool showElev = info.IsForegroundElevated && !info.IsHostProcessElevated;
+        bool showElev = (info.IsForegroundElevated || info.IsSecureDesktop) && !info.IsHostProcessElevated && !info.IsSystemServiceActive;
         string secondary = showElev ? AppLocalization.T("Str_Remote_ElevatedBannerHost") : string.Empty;
         return (primary, secondary, showElev);
     }

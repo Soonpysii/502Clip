@@ -53,6 +53,8 @@ public sealed class RemoteDesktopClientSession : IDisposable
     private readonly RemoteCryptoChannel _mediaChannel;
     private readonly CancellationTokenSource _cts = new();
     private readonly object _frameLock = new();
+    private readonly object _gpuRendererLock = new();
+    private ManualResetEventSlim? _decoderResetAck;
 
     // Prioritized FIFO control send queues (strict ordering: keys/clicks NEVER scramble!)
     private readonly ConcurrentQueue<(RemoteFrameType Type, byte[] Payload)> _highPriorityQueue = new();
@@ -74,6 +76,7 @@ public sealed class RemoteDesktopClientSession : IDisposable
     private int _frameHeight;
     private volatile bool _hasValidDecodedFrame;
     private bool _gpuDecodeDisabled;
+    private volatile bool _decoderResetRequested;
     private int _gpuDecodeFailStreak;
     private long _lastKeyFrameRequestTickMs;
 
@@ -99,6 +102,8 @@ public sealed class RemoteDesktopClientSession : IDisposable
     private volatile bool _isSharpSettled;
     private volatile RemoteVideoCodecKind _activeCodec;
     private volatile bool _isForegroundElevated;
+    private volatile bool _isSecureDesktop;
+    private volatile bool _isSystemServiceActive;
     private int _startedFlag;
     private int _endedFlag;
     private bool _disposed;
@@ -107,6 +112,9 @@ public sealed class RemoteDesktopClientSession : IDisposable
     public AirDropPeerNode Peer { get; }
     public string HostDeviceId { get; }
     public string HostName { get; }
+    public int HostProtocolVersion { get; }
+    public bool SupportsUnicodeKeyInput => HostProtocolVersion >= 2;
+    public bool IsDisposedOrEnded => _disposed || Volatile.Read(ref _endedFlag) != 0;
     public RemoteAccessPermission GrantedPermission { get; private set; }
     public RemoteDisplayTopologyPayload Topology { get; private set; }
     public bool IsPrivacyScreenActive { get; private set; }
@@ -135,10 +143,13 @@ public sealed class RemoteDesktopClientSession : IDisposable
         Peer = peer;
         HostDeviceId = accept.HostDeviceId;
         HostName = string.IsNullOrWhiteSpace(accept.HostName) ? peer.DeviceName : accept.HostName;
+        HostProtocolVersion = accept.ProtocolVersion;
         GrantedPermission = accept.GrantedPermission;
         _activeCodec = accept.InitialCodec;
         Topology = accept.Topology ?? new RemoteDisplayTopologyPayload();
         _isForegroundElevated = Topology.IsForegroundElevated;
+        _isSecureDesktop = Topology.IsSecureDesktop;
+        _isSystemServiceActive = Topology.IsSystemServiceActive;
         _controlSocket = controlSocket;
         _controlChannel = controlChannel;
         _mediaSocket = mediaSocket;
@@ -147,7 +158,63 @@ public sealed class RemoteDesktopClientSession : IDisposable
 
     public void AttachGpuRenderer(RemoteD3d11VideoRenderer? renderer)
     {
-        _gpuRenderer = renderer;
+        bool needReset = false;
+        lock (_gpuRendererLock)
+        {
+            bool changed = !ReferenceEquals(_gpuRenderer, renderer);
+            _gpuRenderer = renderer;
+            if (renderer is not null)
+            {
+                _gpuDecodeDisabled = false;
+                _gpuDecodeFailStreak = 0;
+            }
+            if (changed && Volatile.Read(ref _startedFlag) != 0)
+            {
+                _decoderResetRequested = true;
+                needReset = true;
+            }
+        }
+
+        if (needReset)
+        {
+            try { _mediaDecodeSignal.Release(); } catch { }
+        }
+        if (renderer is not null && !IsDisposedOrEnded)
+            RequestKeyFrame(force: true);
+    }
+
+    public void DetachGpuRendererAndResumeHeadless()
+    {
+        ManualResetEventSlim? ack = null;
+        bool waitForDecodeThread;
+        lock (_gpuRendererLock)
+        {
+            _gpuRenderer = null;
+            _decoderResetRequested = true;
+            waitForDecodeThread = !IsDisposedOrEnded &&
+                                  !_cts.IsCancellationRequested &&
+                                  _mediaDecodeThread is { IsAlive: true };
+            if (waitForDecodeThread)
+            {
+                ack = new ManualResetEventSlim(false);
+                _decoderResetAck = ack;
+            }
+        }
+
+        if (waitForDecodeThread && ack is not null)
+        {
+            try { _mediaDecodeSignal.Release(); } catch { }
+            try { ack.Wait(500); } catch { }
+            lock (_gpuRendererLock)
+            {
+                if (ReferenceEquals(_decoderResetAck, ack))
+                    _decoderResetAck = null;
+            }
+            ack.Dispose();
+        }
+
+        if (!IsDisposedOrEnded)
+            RequestKeyFrame(force: true);
     }
 
     public void Start()
@@ -171,21 +238,22 @@ public sealed class RemoteDesktopClientSession : IDisposable
 
     public bool TryGetLatestFrameSize(out int width, out int height)
     {
+        var renderer = Volatile.Read(ref _gpuRenderer);
         lock (_frameLock)
         {
             width = _frameWidth;
             height = _frameHeight;
             return _hasValidDecodedFrame && _frameWidth >= 16 && _frameHeight >= 16 &&
-                   (_gpuRenderer is { HasPresentedVideoFrame: true } || _frameBgra.Length >= _frameWidth * _frameHeight * 4);
+                   (renderer is { HasPresentedVideoFrame: true } || _frameBgra.Length >= _frameWidth * _frameHeight * 4);
         }
     }
 
-    public void RequestKeyFrame()
+    public void RequestKeyFrame(bool force = false)
     {
         if (_disposed) return;
         long now = Environment.TickCount;
         long prev = Interlocked.Read(ref _lastKeyFrameRequestTickMs);
-        if (unchecked((uint)(now - (int)prev)) < 250 && prev != 0)
+        if (!force && unchecked((uint)(now - (int)prev)) < 250 && prev != 0)
             return;
         Interlocked.Exchange(ref _lastKeyFrameRequestTickMs, now);
         EnqueueHighControl(RemoteFrameType.RequestKeyFrame, new byte[] { 1 });
@@ -253,6 +321,88 @@ public sealed class RemoteDesktopClientSession : IDisposable
             }
             return !destRect.IsEmpty;
         }
+    }
+
+    public bool TryCopyLatestFrameTopDownBgra(out byte[] bgraBytes, out int width, out int height)
+    {
+        lock (_gpuRendererLock)
+        {
+            if (_gpuRenderer is { IsReady: true, HasPresentedVideoFrame: true } renderer &&
+                TryGetLatestFrameSize(out int gw, out int gh))
+            {
+                int stride = gw * 4;
+                var bottomUp = new byte[stride * gh];
+                if (renderer.TryReadLatestFrameBottomUpBgra(bottomUp, gw, gh, out _, out _, out _))
+                {
+                    bgraBytes = new byte[stride * gh];
+                    for (int y = 0; y < gh; y++)
+                        Buffer.BlockCopy(bottomUp, (gh - 1 - y) * stride, bgraBytes, y * stride, stride);
+                    width = gw;
+                    height = gh;
+                    return true;
+                }
+            }
+        }
+
+        lock (_frameLock)
+        {
+            if (!_hasValidDecodedFrame || _frameWidth < 16 || _frameHeight < 16 ||
+                _frameBgra.Length < _frameWidth * _frameHeight * 4)
+            {
+                bgraBytes = Array.Empty<byte>();
+                width = 0;
+                height = 0;
+                return false;
+            }
+
+            int byteCount = _frameWidth * _frameHeight * 4;
+            bgraBytes = new byte[byteCount];
+            Buffer.BlockCopy(_frameBgra, 0, bgraBytes, 0, byteCount);
+            width = _frameWidth;
+            height = _frameHeight;
+            return true;
+        }
+    }
+
+    public RemoteSessionTelemetry GetCurrentTelemetrySnapshot()
+    {
+        int w, h;
+        bool valid;
+        lock (_frameLock)
+        {
+            valid = _hasValidDecodedFrame;
+            w = valid ? _frameWidth : 0;
+            h = valid ? _frameHeight : 0;
+        }
+
+        double fps;
+        long idleMs;
+        lock (_fpsLock)
+        {
+            fps = _lastActiveFps;
+            idleMs = _lastDecodedFrameMs >= 0 ? (_fpsClock.ElapsedMilliseconds - _lastDecodedFrameMs) : long.MaxValue;
+        }
+
+        return new RemoteSessionTelemetry
+        {
+            Fps = fps,
+            IsIdle = !valid || idleMs > 1000,
+            RttMs = Volatile.Read(ref _lastRttMs),
+            ActiveCodec = _activeCodec,
+            IsSharpSettled = _isSharpSettled,
+            IsForegroundElevated = _isForegroundElevated,
+            IsSecureDesktop = _isSecureDesktop,
+            IsSystemServiceActive = _isSystemServiceActive,
+            Width = w,
+            Height = h
+        };
+    }
+
+    public void SendUnicodeChar(char utf16Unit)
+    {
+        if (GrantedPermission != RemoteAccessPermission.Control || _disposed) return;
+        SendKeyEvent(0, utf16Unit, RemoteKeyFlags.Unicode);
+        SendKeyEvent(0, utf16Unit, RemoteKeyFlags.Unicode | RemoteKeyFlags.KeyUp);
     }
 
     public bool TryGetLatestCursorSnapshot(out RemoteCursorSnapshot snapshot)
@@ -428,13 +578,17 @@ public sealed class RemoteDesktopClientSession : IDisposable
         {
             byte[] json = RemoteWireProtocol.SerializeJson(new RemoteDisconnectPayload { ReasonCode = reason });
             EnqueueHighControl(RemoteFrameType.Disconnect, json);
+            for (int i = 0; i < 8 && !_highPriorityQueue.IsEmpty; i++)
+                Thread.Sleep(5);
         }
         catch { }
 
         try { _cts.Cancel(); } catch { }
         try { _controlSendSignal.Release(); } catch { }
         try { _mediaDecodeSignal.Release(); } catch { }
+        try { _controlSocket.Shutdown(SocketShutdown.Both); } catch { }
         try { _controlSocket.Close(); } catch { }
+        try { _mediaSocket.Shutdown(SocketShutdown.Both); } catch { }
         try { _mediaSocket.Close(); } catch { }
         try { Disconnected?.Invoke(this, reason); } catch { }
     }
@@ -540,6 +694,8 @@ public sealed class RemoteDesktopClientSession : IDisposable
                         {
                             Topology = topo;
                             _isForegroundElevated = topo.IsForegroundElevated;
+                            _isSecureDesktop = topo.IsSecureDesktop;
+                            _isSystemServiceActive = topo.IsSystemServiceActive;
                             TopologyChanged?.Invoke(this, topo);
                         }
                         break;
@@ -675,6 +831,15 @@ public sealed class RemoteDesktopClientSession : IDisposable
                     break;
                 }
 
+                // Honor renderer attach/detach reset immediately even on an idle screen with zero queued frames.
+                if (_decoderResetRequested)
+                {
+                    _decoderResetRequested = false;
+                    try { decoder?.Dispose(); } catch { }
+                    decoder = null;
+                    SignalAndClearDecoderResetAck();
+                }
+
                 batch.Clear();
                 while (_mediaDecodeQueue.TryDequeue(out var queued))
                     batch.Add(queued);
@@ -696,6 +861,14 @@ public sealed class RemoteDesktopClientSession : IDisposable
                             break;
                         }
                     }
+                }
+
+                if (_decoderResetRequested)
+                {
+                    _decoderResetRequested = false;
+                    try { decoder?.Dispose(); } catch { }
+                    decoder = null;
+                    SignalAndClearDecoderResetAck();
                 }
 
                 for (int i = startIdx; i < batch.Count && !ct.IsCancellationRequested; i++)
@@ -729,7 +902,19 @@ public sealed class RemoteDesktopClientSession : IDisposable
         {
             // Single-thread ownership: ALWAYS dispose decoder on the decode thread that owns it!
             try { decoder?.Dispose(); } catch { }
+            SignalAndClearDecoderResetAck();
         }
+    }
+
+    private void SignalAndClearDecoderResetAck()
+    {
+        ManualResetEventSlim? ack;
+        lock (_gpuRendererLock)
+        {
+            ack = _decoderResetAck;
+            _decoderResetAck = null;
+        }
+        try { ack?.Set(); } catch { }
     }
 
     private void HandleH264Frame(ref MfH264StreamDecoder? decoder, RemoteDecryptedFrame frame, Stopwatch sw)
@@ -741,10 +926,13 @@ public sealed class RemoteDesktopClientSession : IDisposable
             ? RemoteVideoCodecKind.H264Hardware
             : RemoteVideoCodecKind.H264Software;
 
-        var renderer = _gpuRenderer;
-        IntPtr sharedDm = (renderer is { IsReady: true } && !_gpuDecodeDisabled)
-            ? renderer.DxgiDeviceManagerPointer
-            : IntPtr.Zero;
+        IntPtr sharedDm;
+        bool tryGpu;
+        lock (_gpuRendererLock)
+        {
+            tryGpu = _gpuRenderer is { IsReady: true } && !_gpuDecodeDisabled;
+            sharedDm = tryGpu ? _gpuRenderer!.DxgiDeviceManagerPointer : IntPtr.Zero;
+        }
 
         if (decoder is null || decoder.Width != msg.Width || decoder.Height != msg.Height)
         {
@@ -761,41 +949,50 @@ public sealed class RemoteDesktopClientSession : IDisposable
         bool isKey = (msg.Flags & RemoteVideoFrameFlags.KeyFrame) != 0;
         bool decoded = false;
         bool presentedDirectly = false;
+        bool ranGpuPath = false;
 
-        if (renderer is { IsReady: true } && decoder.IsHardwareAccelerated && !_gpuDecodeDisabled)
+        if (tryGpu && decoder.IsHardwareAccelerated && !_gpuDecodeDisabled)
         {
-            bool presented = false;
-            var activeDecoder = decoder;
-            decoded = activeDecoder.DecodeToGpuSurface(msg.AnnexBData, msg.Width, msg.Height, (tex, slice, w, h) =>
+            lock (_gpuRendererLock)
             {
-                presented = renderer.PresentGpuNv12(tex, slice, w, h, activeDecoder.CropX, activeDecoder.CropY);
-            }, isKey);
+                if (_gpuRenderer is { IsReady: true } renderer && !_gpuDecodeDisabled)
+                {
+                    ranGpuPath = true;
+                    bool presented = false;
+                    var activeDecoder = decoder;
+                    decoded = activeDecoder.DecodeToGpuSurface(msg.AnnexBData, msg.Width, msg.Height, (tex, slice, w, h) =>
+                    {
+                        presented = renderer.PresentGpuNv12(tex, slice, w, h, activeDecoder.CropX, activeDecoder.CropY);
+                    }, isKey);
 
-            if (decoded && presented)
-            {
-                _gpuDecodeFailStreak = 0;
-                presentedDirectly = true;
-                lock (_frameLock)
-                {
-                    _frameWidth = msg.Width;
-                    _frameHeight = msg.Height;
-                    _hasValidDecodedFrame = true;
-                }
-            }
-            else if ((decoded && !presented) || (!decoded && !decoder.LastFailureWasNeedMoreInput))
-            {
-                _gpuDecodeFailStreak++;
-                if (_gpuDecodeFailStreak >= 3)
-                {
-                    _gpuDecodeDisabled = true;
-                    decoder.Dispose();
-                    decoder = null;
-                    GpuRendererFallbackRequested?.Invoke(this, EventArgs.Empty);
-                    RequestKeyFrame();
+                    if (decoded && presented)
+                    {
+                        _gpuDecodeFailStreak = 0;
+                        presentedDirectly = true;
+                        lock (_frameLock)
+                        {
+                            _frameWidth = msg.Width;
+                            _frameHeight = msg.Height;
+                            _hasValidDecodedFrame = true;
+                        }
+                    }
+                    else if ((decoded && !presented) || (!decoded && !decoder.LastFailureWasNeedMoreInput))
+                    {
+                        _gpuDecodeFailStreak++;
+                        if (_gpuDecodeFailStreak >= 3)
+                        {
+                            _gpuDecodeDisabled = true;
+                            decoder.Dispose();
+                            decoder = null;
+                            GpuRendererFallbackRequested?.Invoke(this, EventArgs.Empty);
+                            RequestKeyFrame();
+                        }
+                    }
                 }
             }
         }
-        else
+
+        if (!ranGpuPath)
         {
             lock (_frameLock)
             {
@@ -805,9 +1002,13 @@ public sealed class RemoteDesktopClientSession : IDisposable
                     _hasValidDecodedFrame = true;
             }
 
-            if (decoded && renderer is { IsReady: true })
+            if (decoded)
             {
-                presentedDirectly = renderer.PresentCpuBgra(_frameBgra, msg.Width, msg.Height, msg.Width * 4);
+                lock (_gpuRendererLock)
+                {
+                    if (_gpuRenderer is { IsReady: true } cpuRenderer)
+                        presentedDirectly = cpuRenderer.PresentCpuBgra(_frameBgra, msg.Width, msg.Height, msg.Width * 4);
+                }
             }
         }
 
@@ -844,9 +1045,13 @@ public sealed class RemoteDesktopClientSession : IDisposable
                 _hasValidDecodedFrame = true;
         }
 
-        if (dirty.Count > 0 && _gpuRenderer is { IsReady: true } renderer)
+        if (dirty.Count > 0)
         {
-            presentedDirectly = renderer.PresentCpuBgra(_frameBgra, _frameWidth, _frameHeight, _frameWidth * 4);
+            lock (_gpuRendererLock)
+            {
+                if (_gpuRenderer is { IsReady: true } renderer)
+                    presentedDirectly = renderer.PresentCpuBgra(_frameBgra, _frameWidth, _frameHeight, _frameWidth * 4);
+            }
         }
 
         ushort decodeMs = (ushort)Math.Min(ushort.MaxValue, sw.ElapsedMilliseconds);
@@ -961,6 +1166,8 @@ public sealed class RemoteDesktopClientSession : IDisposable
                     ActiveCodec = _activeCodec,
                     IsSharpSettled = _isSharpSettled,
                     IsForegroundElevated = _isForegroundElevated,
+                    IsSecureDesktop = _isSecureDesktop,
+                    IsSystemServiceActive = _isSystemServiceActive,
                     Width = _hasValidDecodedFrame ? _frameWidth : 0,
                     Height = _hasValidDecodedFrame ? _frameHeight : 0
                 });

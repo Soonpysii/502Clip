@@ -20,6 +20,8 @@ public interface IRemoteInputInjector
     void ReleaseAllInputs();
     bool IsForegroundWindowElevated();
     bool IsCurrentProcessElevated();
+    bool IsSecureDesktopActive();
+    bool IsSystemElevationActive();
 }
 
 /// <summary>
@@ -52,6 +54,7 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
 
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const uint KEYEVENTF_UNICODE = 0x0004;
     private const uint KEYEVENTF_SCANCODE = 0x0008;
     private const uint MAPVK_VK_TO_VSC = 0;
 
@@ -153,10 +156,31 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
     private readonly HashSet<(ushort Vk, ushort Scan, bool Extended)> _heldKeys = new();
     private readonly HashSet<RemoteMouseButtonKind> _heldMouseButtons = new();
     private readonly bool _isSelfElevated;
+    private readonly ElevationHelperClient _helperClient;
+    private long _lastProbeTickMs = -1000;
+    private bool _cachedNeedHelper;
 
-    public Win32RemoteInputInjector()
+    public Win32RemoteInputInjector(ElevationHelperClient? helperClient = null)
     {
         _isSelfElevated = QueryCurrentProcessElevated();
+        _helperClient = helperClient ?? ElevationHelperClient.Shared;
+    }
+
+    private bool ShouldRouteRelativeThroughHelper()
+    {
+        if (!_helperClient.IsAvailable)
+            return false;
+
+        long now = Environment.TickCount;
+        long elapsed = unchecked((uint)(now - (int)Interlocked.Read(ref _lastProbeTickMs)));
+        if (elapsed >= 50)
+        {
+            bool need = Win32DesktopElevation.IsSecureDesktopActive() ||
+                        Win32DesktopElevation.IsForegroundWindowElevated(_isSelfElevated);
+            _cachedNeedHelper = need;
+            Interlocked.Exchange(ref _lastProbeTickMs, now);
+        }
+        return _cachedNeedHelper;
     }
 
     /// <summary>
@@ -189,7 +213,10 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
     public void InjectMouseMove(RemoteDisplayInfo display, ushort normX, ushort normY)
     {
         var (dx, dy) = MapToCurrentVirtualDesktop(display, normX, normY);
-        SendMouseInput(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
+        const uint flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        if (_helperClient.IsAvailable && _helperClient.TryInjectMouse(dx, dy, 0, flags))
+            return;
+        SendMouseInput(dx, dy, 0, flags);
     }
 
     public void InjectMouseButton(RemoteDisplayInfo display, ushort normX, ushort normY, RemoteMouseButtonKind button, bool isDown)
@@ -216,16 +243,29 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
             else _heldMouseButtons.Remove(button);
         }
 
-        SendMouseInput(dx, dy, mouseData, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | btnFlag);
+        uint flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | btnFlag;
+        if (_helperClient.IsAvailable && _helperClient.TryInjectMouse(dx, dy, mouseData, flags))
+            return;
+        SendMouseInput(dx, dy, mouseData, flags);
     }
 
     public void InjectMouseWheel(RemoteDisplayInfo display, ushort normX, ushort normY, short deltaY, short deltaX)
     {
         var (dx, dy) = MapToCurrentVirtualDesktop(display, normX, normY);
         if (deltaY != 0)
-            SendMouseInput(dx, dy, unchecked((uint)(int)deltaY), MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_WHEEL);
+        {
+            uint flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_WHEEL;
+            uint data = unchecked((uint)(int)deltaY);
+            if (!(_helperClient.IsAvailable && _helperClient.TryInjectMouse(dx, dy, data, flags)))
+                SendMouseInput(dx, dy, data, flags);
+        }
         if (deltaX != 0)
-            SendMouseInput(dx, dy, unchecked((uint)(int)deltaX), MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_HWHEEL);
+        {
+            uint flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_HWHEEL;
+            uint data = unchecked((uint)(int)deltaX);
+            if (!(_helperClient.IsAvailable && _helperClient.TryInjectMouse(dx, dy, data, flags)))
+                SendMouseInput(dx, dy, data, flags);
+        }
     }
 
     public static (int AbsDx, int AbsDy) MapPixelToVirtualDesktop(
@@ -250,22 +290,48 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
         int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
         int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
         var (dx, dy) = MapPixelToVirtualDesktop(screenX, screenY, vx, vy, vw, vh);
-        SendMouseInput(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
+        const uint flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        if (_helperClient.IsAvailable && _helperClient.TryInjectMouse(dx, dy, 0, flags))
+            return;
+        SendMouseInput(dx, dy, 0, flags);
     }
 
     public void InjectRelativeMouseMove(int dx, int dy)
     {
         if (dx == 0 && dy == 0) return;
+        // Fast path on normal desktop stays pure local SendInput (~0.01ms).
+        // Switch automatically to SYSTEM helper on UAC Secure Desktop or elevated windows.
+        if (ShouldRouteRelativeThroughHelper() && _helperClient.TryInjectMouseRelative(dx, dy, out _, out _, out _, out _))
+            return;
         // Omit MOUSEEVENTF_ABSOLUTE so win32k applies the Secondary PC's native pointer speed & EPP curve.
         SendMouseInput(dx, dy, 0, MOUSEEVENTF_MOVE);
     }
 
     public bool TryGetCursorPosition(out int screenX, out int screenY)
     {
+        // On Winlogon / Secure Desktop, query SYSTEM helper first so we never read stale Default-desktop coordinates.
+        if (Win32DesktopElevation.IsSecureDesktopActive() &&
+            _helperClient.IsAvailable)
+        {
+            _cachedNeedHelper = true;
+            Interlocked.Exchange(ref _lastProbeTickMs, Environment.TickCount);
+            if (_helperClient.TryQueryCursorAndDesktop(out var secSt) && secSt.CursorOk)
+            {
+                screenX = secSt.X;
+                screenY = secSt.Y;
+                return true;
+            }
+        }
         if (GetCursorPos(out var pt))
         {
             screenX = pt.X;
             screenY = pt.Y;
+            return true;
+        }
+        if (_helperClient.IsAvailable && _helperClient.TryQueryCursorAndDesktop(out var st) && st.CursorOk)
+        {
+            screenX = st.X;
+            screenY = st.Y;
             return true;
         }
         screenX = 0;
@@ -295,19 +361,38 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
             else _heldMouseButtons.Remove(button);
         }
 
+        if (_helperClient.IsAvailable && _helperClient.TryInjectMouse(0, 0, mouseData, btnFlag))
+            return;
         SendMouseInput(0, 0, mouseData, btnFlag);
     }
 
     public void InjectCurrentMouseWheel(short deltaY, short deltaX)
     {
         if (deltaY != 0)
-            SendMouseInput(0, 0, unchecked((uint)(int)deltaY), MOUSEEVENTF_WHEEL);
+        {
+            uint data = unchecked((uint)(int)deltaY);
+            if (!(_helperClient.IsAvailable && _helperClient.TryInjectMouse(0, 0, data, MOUSEEVENTF_WHEEL)))
+                SendMouseInput(0, 0, data, MOUSEEVENTF_WHEEL);
+        }
         if (deltaX != 0)
-            SendMouseInput(0, 0, unchecked((uint)(int)deltaX), MOUSEEVENTF_HWHEEL);
+        {
+            uint data = unchecked((uint)(int)deltaX);
+            if (!(_helperClient.IsAvailable && _helperClient.TryInjectMouse(0, 0, data, MOUSEEVENTF_HWHEEL)))
+                SendMouseInput(0, 0, data, MOUSEEVENTF_HWHEEL);
+        }
     }
 
     public void WakeCursorVisibility()
     {
+        // Route through SYSTEM helper on Winlogon / Lock Screen / elevated windows so cursor wakes there too.
+        if (ShouldRouteRelativeThroughHelper())
+        {
+            if (_helperClient.TryInjectMouseRelative(1, 0, out _, out _, out _, out _))
+            {
+                _helperClient.TryInjectMouseRelative(-1, 0, out _, out _, out _, out _);
+                return;
+            }
+        }
         // Relative (+1,0) then (-1,0) clears Windows 10/11 suppressed cursor state on laptops without USB mice.
         var inputs = new[]
         {
@@ -332,6 +417,9 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
     {
         bool isUp = (flags & RemoteKeyFlags.KeyUp) != 0;
         bool isExt = (flags & RemoteKeyFlags.Extended) != 0;
+        if ((flags & RemoteKeyFlags.Unicode) != 0)
+            return (0, scanCode, KEYEVENTF_UNICODE | (isUp ? KEYEVENTF_KEYUP : 0));
+
         ushort resolvedVk = virtualKey switch
         {
             0x11 => isExt ? (ushort)0xA3 : (ushort)0xA2, // VK_CONTROL -> R/LCONTROL
@@ -356,14 +444,21 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
     {
         bool isUp = (flags & RemoteKeyFlags.KeyUp) != 0;
         bool isExt = (flags & RemoteKeyFlags.Extended) != 0;
+        bool isUnicode = (flags & RemoteKeyFlags.Unicode) != 0;
         var (effVk, effScan, dwFlags) = BuildKeyboardInputParams(virtualKey, scanCode, flags);
 
-        lock (_stateLock)
+        if (!isUnicode)
         {
-            var entry = (effVk, effScan, isExt);
-            if (isUp) _heldKeys.Remove(entry);
-            else _heldKeys.Add(entry);
+            lock (_stateLock)
+            {
+                var entry = (effVk, effScan, isExt);
+                if (isUp) _heldKeys.Remove(entry);
+                else _heldKeys.Add(entry);
+            }
         }
+
+        if (_helperClient.IsAvailable && _helperClient.TryInjectKey(effVk, effScan, dwFlags))
+            return;
 
         var input = new INPUT
         {
@@ -452,40 +547,32 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
         }
 
         if (inputs.Count > 0)
+        {
+            if (_helperClient.IsAvailable)
+            {
+                var batch = new List<ElevationInputEntry>(inputs.Count);
+                for (int i = 0; i < inputs.Count; i++)
+                {
+                    var inp = inputs[i];
+                    if (inp.type == INPUT_MOUSE)
+                        batch.Add(new ElevationInputEntry(INPUT_MOUSE, inp.u.mi.dx, inp.u.mi.dy, inp.u.mi.mouseData, 0, 0, inp.u.mi.dwFlags));
+                    else
+                        batch.Add(new ElevationInputEntry(INPUT_KEYBOARD, 0, 0, 0, inp.u.ki.wVk, inp.u.ki.wScan, inp.u.ki.dwFlags));
+                }
+                if (_helperClient.TryInjectInputBatch(batch))
+                    return;
+            }
             SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+        }
     }
 
     public bool IsCurrentProcessElevated() => _isSelfElevated;
 
-    public bool IsForegroundWindowElevated()
-    {
-        if (_isSelfElevated) return false;
-        try
-        {
-            IntPtr fg = GetForegroundWindow();
-            if (fg == IntPtr.Zero) return false;
-            GetWindowThreadProcessId(fg, out uint pid);
-            if (pid == 0) return false;
+    public bool IsSecureDesktopActive() => Win32DesktopElevation.IsSecureDesktopActive();
 
-            IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-            if (hProc == IntPtr.Zero) return false;
-            try
-            {
-                if (!OpenProcessToken(hProc, TOKEN_QUERY, out IntPtr hToken) || hToken == IntPtr.Zero)
-                    return false;
-                try
-                {
-                    return GetTokenInformation(hToken, TokenElevation, out int elevated, sizeof(int), out _) && elevated != 0;
-                }
-                finally { CloseHandle(hToken); }
-            }
-            finally { CloseHandle(hProc); }
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    public bool IsSystemElevationActive() => _helperClient.IsAvailable;
+
+    public bool IsForegroundWindowElevated() => Win32DesktopElevation.IsForegroundWindowElevated(_isSelfElevated);
 
     private static bool QueryCurrentProcessElevated()
     {
@@ -519,13 +606,22 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
         SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
     }
 
-    private static void SendChord((ushort Vk, bool Ext)[] keys)
+    private void SendChord((ushort Vk, bool Ext)[] keys)
     {
         var inputs = new List<INPUT>(keys.Length * 2);
         for (int i = 0; i < keys.Length; i++)
             inputs.Add(BuildVkInput(keys[i].Vk, keys[i].Ext, keyUp: false));
         for (int i = keys.Length - 1; i >= 0; i--)
             inputs.Add(BuildVkInput(keys[i].Vk, keys[i].Ext, keyUp: true));
+
+        if (_helperClient.IsAvailable)
+        {
+            var batch = new List<ElevationInputEntry>(inputs.Count);
+            for (int i = 0; i < inputs.Count; i++)
+                batch.Add(new ElevationInputEntry(INPUT_KEYBOARD, 0, 0, 0, inputs[i].u.ki.wVk, inputs[i].u.ki.wScan, inputs[i].u.ki.dwFlags));
+            if (_helperClient.TryInjectInputBatch(batch))
+                return;
+        }
         SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
     }
 

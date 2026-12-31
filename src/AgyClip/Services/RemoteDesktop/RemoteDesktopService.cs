@@ -59,6 +59,69 @@ public sealed class RemoteDesktopService : IDisposable
     public event EventHandler? HostRemoteCopyShortcutInjected;
     public event EventHandler? AuthorizedDevicesChanged;
     public event EventHandler<bool>? ActivityChanged;
+    public event EventHandler? ViewerSessionsChanged;
+    public event EventHandler<RemoteDesktopClientSession>? WatchWindowRequested;
+
+    public void RequestWatchWindow(RemoteDesktopClientSession session) =>
+        WatchWindowRequested?.Invoke(this, session);
+
+    public bool RequestWatchWindowByHostDeviceId(string hostDeviceId)
+    {
+        if (string.IsNullOrWhiteSpace(hostDeviceId))
+            return false;
+        var session = _viewerSessions.Values.FirstOrDefault(s =>
+            string.Equals(s.HostDeviceId, hostDeviceId.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (session is null)
+            return false;
+        RequestWatchWindow(session);
+        return true;
+    }
+
+    public IReadOnlyList<RemoteDesktopClientSession> GetActiveViewerSessions() =>
+        _viewerSessions.Values.ToList();
+
+    public IReadOnlyList<RemoteViewerSessionInfo> GetActiveViewerSessionInfos() =>
+        _viewerSessions.Values.Select(s => new RemoteViewerSessionInfo
+        {
+            SessionId = s.SessionId,
+            HostDeviceId = s.HostDeviceId,
+            HostName = s.HostName,
+            HostIp = s.Peer.BestIp ?? string.Empty,
+            Permission = s.GrantedPermission
+        }).ToList();
+
+    public bool DisconnectViewerSession(string hostDeviceId, string reason = "ManualDisconnect")
+    {
+        if (string.IsNullOrWhiteSpace(hostDeviceId))
+            return false;
+        var targets = _viewerSessions.Values
+            .Where(s => string.Equals(s.HostDeviceId, hostDeviceId.Trim(), StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (targets.Count == 0)
+            return false;
+        foreach (var s in targets)
+        {
+            _viewerSessions.TryRemove(s.SessionId, out _);
+            try { s.Disconnect(reason); } catch { }
+        }
+        NotifyViewerSessionsChanged();
+        NotifyActivityChanged();
+        return true;
+    }
+
+    public void DisconnectAllViewerSessions(string reason = "ManualDisconnect")
+    {
+        var list = _viewerSessions.Values.ToList();
+        if (list.Count == 0)
+            return;
+        _viewerSessions.Clear();
+        foreach (var s in list)
+        {
+            try { s.Disconnect(reason); } catch { }
+        }
+        NotifyViewerSessionsChanged();
+        NotifyActivityChanged();
+    }
 
     public RemoteDesktopService(
         IAppSettingsStore settingsStore,
@@ -198,11 +261,7 @@ public sealed class RemoteDesktopService : IDisposable
     public void DisconnectAllSessions(string reason = "AppClosing")
     {
         DisconnectActiveHostSession(reason);
-        foreach (var kv in _viewerSessions.ToList())
-        {
-            try { kv.Value.Disconnect(reason); } catch { }
-        }
-        _viewerSessions.Clear();
+        DisconnectAllViewerSessions(reason);
     }
 
     /// <summary>
@@ -357,11 +416,13 @@ public sealed class RemoteDesktopService : IDisposable
             _viewerSessions[session.SessionId] = session;
             session.Disconnected += (_, _) =>
             {
-                _viewerSessions.TryRemove(session.SessionId, out _);
+                if (_viewerSessions.TryRemove(session.SessionId, out _))
+                    NotifyViewerSessionsChanged();
                 NotifyActivityChanged();
             };
             if (autoStart)
                 session.Start();
+            NotifyViewerSessionsChanged();
             NotifyActivityChanged();
 
             return new RemoteConnectResult { Success = true, Session = session };
@@ -524,7 +585,7 @@ public sealed class RemoteDesktopService : IDisposable
 
         var acceptPayload = new RemoteControlAcceptPayload
         {
-            ProtocolVersion = 1,
+            ProtocolVersion = 2,
             SessionId = req.SessionId,
             MediaToken = mediaToken,
             HostDeviceId = _airDropService.DeviceId,
@@ -625,6 +686,11 @@ public sealed class RemoteDesktopService : IDisposable
         try { socket.ReceiveBufferSize = 4 * 1024 * 1024; } catch { }
         try { socket.SendTimeout = 10_000; } catch { }
         try { socket.ReceiveTimeout = 15_000; } catch { }
+    }
+
+    private void NotifyViewerSessionsChanged()
+    {
+        try { ViewerSessionsChanged?.Invoke(this, EventArgs.Empty); } catch { }
     }
 
     private void NotifyActivityChanged()

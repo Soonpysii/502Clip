@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Windows;
+using System.Windows.Interop;
 using AgyClip.Models;
+using AgyClip.Native;
 using AgyClip.Services;
 using Forms = System.Windows.Forms;
 using WpfContextMenu = System.Windows.Controls.ContextMenu;
@@ -11,6 +14,8 @@ namespace AgyClip.Infrastructure;
 public sealed class TrayMenuSnapshot
 {
     public string? ActiveRemoteViewerName { get; set; }
+    public bool IsHostSubtitleMicActive { get; set; }
+    public string? ActiveRemoteShareScopeLabel { get; set; }
     public string? ActiveRemoteControlledPeerName { get; set; }
     public string? ActiveKvmPeerName { get; set; }
     public string TranslateHotkey { get; set; } = string.Empty;
@@ -41,6 +46,10 @@ public sealed class TrayMenuCallbacks
     public Action? OnDisconnectRemote { get; set; }
     public Action? OnDisconnectRemoteViewer { get; set; }
     public Action? OnDisconnectKvm { get; set; }
+    public Action? OnConfigureRemoteShareScope { get; set; }
+    public Action? OnClearRemoteShareScope { get; set; }
+    public Action? OnToggleHostSubtitleMic { get; set; }
+    public Action? OnSendHostTypedSubtitle { get; set; }
 }
 
 /// <summary>
@@ -58,6 +67,8 @@ public sealed class TrayIconController : IDisposable
     private WpfContextMenu? _activeContextMenu;
 
     private string? _activeRemoteViewerName;
+    private bool _isHostSubtitleMicActive;
+    private string? _activeRemoteShareScopeLabel;
     private string? _activeRemoteControlledPeerName;
     private string? _activeKvmPeerName;
     private string _translateHotkey;
@@ -92,7 +103,11 @@ public sealed class TrayIconController : IDisposable
         Func<WindowDisplayMode>? getCurrentDisplayMode = null,
         Func<int>? getOnlineAirDropPeers = null,
         Func<TrayMenuSnapshot, TrayMenuCallbacks, WpfContextMenu>? buildContextMenu = null,
-        Action? onDisconnectRemoteViewer = null)
+        Action? onDisconnectRemoteViewer = null,
+        Action? onConfigureRemoteShareScope = null,
+        Action? onClearRemoteShareScope = null,
+        Action? onToggleHostSubtitleMic = null,
+        Action? onSendHostTypedSubtitle = null)
     {
         _defaultTrayIcon = LoadAppIcon();
         _autoCapture = initialAutoCapture;
@@ -134,7 +149,11 @@ public sealed class TrayIconController : IDisposable
             OnExit = onExit,
             OnDisconnectRemote = onDisconnectRemote,
             OnDisconnectRemoteViewer = onDisconnectRemoteViewer,
-            OnDisconnectKvm = onDisconnectKvm
+            OnDisconnectKvm = onDisconnectKvm,
+            OnConfigureRemoteShareScope = onConfigureRemoteShareScope,
+            OnClearRemoteShareScope = onClearRemoteShareScope,
+            OnToggleHostSubtitleMic = onToggleHostSubtitleMic,
+            OnSendHostTypedSubtitle = onSendHostTypedSubtitle
         };
 
         _notifyIcon = new Forms.NotifyIcon
@@ -166,6 +185,8 @@ public sealed class TrayIconController : IDisposable
         var snapshot = new TrayMenuSnapshot
         {
             ActiveRemoteViewerName = _activeRemoteViewerName,
+            IsHostSubtitleMicActive = _isHostSubtitleMicActive,
+            ActiveRemoteShareScopeLabel = _activeRemoteShareScopeLabel,
             ActiveRemoteControlledPeerName = _activeRemoteControlledPeerName,
             ActiveKvmPeerName = _activeKvmPeerName,
             TranslateHotkey = _translateHotkey,
@@ -178,6 +199,18 @@ public sealed class TrayIconController : IDisposable
         };
 
         var menu = _buildContextMenu(snapshot, _callbacks);
+        if (!string.IsNullOrWhiteSpace(_activeRemoteShareScopeLabel))
+        {
+            menu.Opened += (_, _) =>
+            {
+                try
+                {
+                    if (PresentationSource.FromVisual(menu) is HwndSource src && src.Handle != IntPtr.Zero)
+                        Win32ScreenCapture.TrySetExcludeFromCapture(src.Handle, true);
+                }
+                catch { }
+            };
+        }
         menu.Closed += (_, _) =>
         {
             if (ReferenceEquals(_activeContextMenu, menu))
@@ -193,8 +226,17 @@ public sealed class TrayIconController : IDisposable
     public void SyncKeepAwakeChecked(bool enabled) => _keepAwake = enabled;
     public void SyncTranslateHotkey(string hotkeyText) => _translateHotkey = hotkeyText;
 
-    public void SyncRemoteHostSession(RemoteHostSessionInfo? info) =>
+    public void SyncRemoteHostSession(RemoteHostSessionInfo? info)
+    {
         _activeRemoteViewerName = info?.ViewerName;
+        if (info is null) _isHostSubtitleMicActive = false;
+    }
+
+    public void SyncHostSubtitleMicActive(bool active) =>
+        _isHostSubtitleMicActive = active;
+
+    public void SyncRemoteShareScope(RemoteShareScope? scope) =>
+        _activeRemoteShareScopeLabel = scope is { IsLocked: true } ? scope.DisplayLabel : null;
 
     public void SyncRemoteViewerSessions(IReadOnlyList<RemoteViewerSessionInfo>? sessions)
     {
@@ -237,7 +279,7 @@ public sealed class TrayIconController : IDisposable
             if (resourceInfo?.Stream is not null)
             {
                 using var stream = resourceInfo.Stream;
-                return new Icon(stream, new Size(32, 32));
+                return new Icon(stream, new System.Drawing.Size(32, 32));
             }
         }
         catch { }

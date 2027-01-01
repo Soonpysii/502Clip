@@ -312,7 +312,10 @@ public sealed class AgentRemoteController : IDisposable
             isForegroundElevated = tel.IsForegroundElevated,
             isSecureDesktop = tel.IsSecureDesktop,
             isSystemServiceActive = tel.IsSystemServiceActive,
-            isPrivacyScreen = privacyAck ?? managed.Session.IsPrivacyScreenActive
+            isPrivacyScreen = privacyAck ?? managed.Session.IsPrivacyScreenActive,
+            isShareScopeLocked = topo.IsShareScopeLocked,
+            shareScopeMode = topo.ShareScopeMode.ToString(),
+            shareScopeLabel = topo.ShareScopeLabel
         });
     }
 
@@ -340,7 +343,10 @@ public sealed class AgentRemoteController : IDisposable
                     isPrivacyScreen = m.Session.IsPrivacyScreenActive,
                     isSecureDesktop = tel.IsSecureDesktop,
                     isForegroundElevated = tel.IsForegroundElevated,
-                    isSystemServiceActive = tel.IsSystemServiceActive
+                    isSystemServiceActive = tel.IsSystemServiceActive,
+                    isShareScopeLocked = topo.IsShareScopeLocked,
+                    shareScopeMode = topo.ShareScopeMode.ToString(),
+                    shareScopeLabel = topo.ShareScopeLabel
                 };
             }).ToList();
         }
@@ -380,6 +386,9 @@ public sealed class AgentRemoteController : IDisposable
             isSystemServiceActive = tel.IsSystemServiceActive,
             displayIndex = topo.SelectedIndex,
             displays = topo.Displays,
+            isShareScopeLocked = topo.IsShareScopeLocked,
+            shareScopeMode = topo.ShareScopeMode.ToString(),
+            shareScopeLabel = topo.ShareScopeLabel,
             cursor
         });
     }
@@ -417,7 +426,14 @@ public sealed class AgentRemoteController : IDisposable
         }
 
         var topo = m.Session.Topology;
-        return OkJson(new { displayIndex = topo.SelectedIndex, displays = topo.Displays });
+        return OkJson(new
+        {
+            displayIndex = topo.SelectedIndex,
+            displays = topo.Displays,
+            isShareScopeLocked = topo.IsShareScopeLocked,
+            shareScopeMode = topo.ShareScopeMode.ToString(),
+            shareScopeLabel = topo.ShareScopeLabel
+        });
     }
 
     private async Task<string> HandlePrivacyAsync(Dictionary<string, JsonElement> args, CancellationToken ct)

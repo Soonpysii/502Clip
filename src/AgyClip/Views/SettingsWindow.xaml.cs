@@ -10,6 +10,7 @@ using AgyClip.Infrastructure;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
+using AgyClip.Services.RemoteDesktop;
 using AgyClip.Views.Controllers;
 
 namespace AgyClip.Views;
@@ -22,6 +23,7 @@ public partial class SettingsWindow : Window
     private readonly IGripPetCatalogService? _gripPetCatalog;
     private readonly IGripPetGrowthService? _gripPetGrowth;
     private readonly AppIconCoordinator? _appIconCoordinator;
+    private readonly RemoteDesktopService? _remoteDesktopService;
     private readonly ObservableCollection<AppMappingRow> _appMappings = new();
     private readonly string _originalLanguage;
     private readonly string _originalTheme;
@@ -29,6 +31,7 @@ public partial class SettingsWindow : Window
     private UpdateManifestInfo? _availableUpdate;
     private CancellationTokenSource? _updateCts;
     private CancellationTokenSource? _ocrInstallCts;
+    private CancellationTokenSource? _subtitleInstallCts;
     private CancellationTokenSource? _translateTestCts;
     private bool _isLoadingUi;
     private bool _saved;
@@ -41,7 +44,8 @@ public partial class SettingsWindow : Window
         IScreenshotCacheService? screenshotCache = null,
         IGripPetCatalogService? gripPetCatalog = null,
         IGripPetGrowthService? gripPetGrowth = null,
-        AppIconCoordinator? appIconCoordinator = null)
+        AppIconCoordinator? appIconCoordinator = null,
+        RemoteDesktopService? remoteDesktopService = null)
     {
         InitializeComponent();
         _library = library;
@@ -50,11 +54,23 @@ public partial class SettingsWindow : Window
         _gripPetCatalog = gripPetCatalog;
         _gripPetGrowth = gripPetGrowth;
         _appIconCoordinator = appIconCoordinator;
+        _remoteDesktopService = remoteDesktopService;
+        if (_remoteDesktopService is not null)
+            _remoteDesktopService.HostShareScopeChanged += OnHostShareScopeChanged;
         _originalLanguage = AppLocalization.NormalizeLanguage(settingsStore.Current.Language);
         _originalTheme = AppThemeService.NormalizeTheme(settingsStore.Current.Theme);
 
         ThemeBridge.ApplyTitleBar(this);
         AppIconCoordinator.ApplyCurrentToWindow(this);
+        SourceInitialized += (_, _) =>
+        {
+            if (_remoteDesktopService?.CurrentHostShareScope.IsLocked == true)
+            {
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                    Win32ScreenCapture.TrySetExcludeFromCapture(hwnd, true);
+            }
+        };
         LoadUiFromSettings();
         LoadAboutInfo();
         Closed += OnClosed;
@@ -146,10 +162,14 @@ public partial class SettingsWindow : Window
             AirDropTrustedCountText.Text = AppLocalization.F("Str_AirDrop_TrustedCountFmt", settings.AirDropTrustedDeviceIds.Count);
             RemoteBackgroundStandbyCheckBox.IsChecked = settings.RemoteDesktopAllowBackgroundStandby;
             RemoteClipboardSyncCheckBox.IsChecked = settings.RemoteDesktopClipboardSync;
+            RemoteLiveSubtitlesCheckBox.IsChecked = settings.RemoteDesktopLiveSubtitlesEnabled;
+            RemoteSubtitleLowCpuCheckBox.IsChecked = settings.RemoteDesktopSubtitleLowCpuMode;
             AgentCliEnabledCheckBox.IsChecked = settings.AgentCliEnabled;
             RefreshRemoteAuthorizedList();
             RefreshKvmAuthorizedList();
             RefreshRemoteServiceUi();
+            RefreshRemoteShareScopeUi();
+            RefreshSubtitleModelUi();
 
             RefreshDbStats();
             RefreshShotCacheStats();
@@ -177,6 +197,8 @@ public partial class SettingsWindow : Window
             RefreshRemoteAuthorizedList();
             RefreshKvmAuthorizedList();
             RefreshRemoteServiceUi();
+            RefreshRemoteShareScopeUi();
+            RefreshSubtitleModelUi();
         }
     }
 
@@ -343,6 +365,8 @@ public partial class SettingsWindow : Window
             s.AirDropSaveDirectory = string.IsNullOrWhiteSpace(AirDropSaveDirBox.Text) ? null : AirDropSaveDirBox.Text.Trim();
             s.RemoteDesktopAllowBackgroundStandby = RemoteBackgroundStandbyCheckBox.IsChecked == true;
             s.RemoteDesktopClipboardSync = RemoteClipboardSyncCheckBox.IsChecked == true;
+            s.RemoteDesktopLiveSubtitlesEnabled = RemoteLiveSubtitlesCheckBox.IsChecked == true;
+            s.RemoteDesktopSubtitleLowCpuMode = RemoteSubtitleLowCpuCheckBox.IsChecked == true;
             s.AgentCliEnabled = AgentCliEnabledCheckBox.IsChecked == true;
             s.IgnoredProcesses = IgnoredProcessesBox.Text
                 .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
@@ -376,12 +400,17 @@ public partial class SettingsWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        if (_remoteDesktopService is not null)
+            _remoteDesktopService.HostShareScopeChanged -= OnHostShareScopeChanged;
         _updateCts?.Cancel();
         _updateCts?.Dispose();
         _updateCts = null;
         _ocrInstallCts?.Cancel();
         _ocrInstallCts?.Dispose();
         _ocrInstallCts = null;
+        _subtitleInstallCts?.Cancel();
+        _subtitleInstallCts?.Dispose();
+        _subtitleInstallCts = null;
         _translateTestCts?.Cancel();
         _translateTestCts?.Dispose();
         _translateTestCts = null;
@@ -605,6 +634,47 @@ public partial class SettingsWindow : Window
                 MessageBoxImage.Warning);
         }
     }
+
+    private void OnHostShareScopeChanged(object? sender, RemoteShareScope scope) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (IsLoaded) RefreshRemoteShareScopeUi();
+        });
+
+    private void RefreshRemoteShareScopeUi()
+    {
+        if (RemoteShareScopeDot is null || RemoteShareScopeStatusText is null ||
+            PickRemoteShareScopeBtn is null || ClearRemoteShareScopeBtn is null)
+            return;
+
+        var scope = _remoteDesktopService?.CurrentHostShareScope ?? RemoteShareScope.FullScreen;
+        PickRemoteShareScopeBtn.IsEnabled = _remoteDesktopService is not null;
+
+        if (!scope.IsLocked)
+        {
+            RemoteShareScopeDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "TextMutedBrush");
+            RemoteShareScopeStatusText.Text = AppLocalization.T("Str_Remote_ScopeStatusFull");
+            PickRemoteShareScopeBtn.Content = AppLocalization.T("Str_Remote_ScopeBtnPick");
+            ClearRemoteShareScopeBtn.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        RemoteShareScopeDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "BrandOrangeBrush");
+        RemoteShareScopeStatusText.Text = scope.Mode == RemoteShareScopeMode.LockedWindow
+            ? AppLocalization.F("Str_Remote_ScopeStatusWindowFmt", scope.DisplayLabel)
+            : AppLocalization.F("Str_Remote_ScopeStatusRegionFmt", scope.DisplayLabel);
+        PickRemoteShareScopeBtn.Content = AppLocalization.T("Str_Remote_ScopeBtnChange");
+        ClearRemoteShareScopeBtn.Visibility = Visibility.Visible;
+    }
+
+    private void PickRemoteShareScope_Click(object sender, RoutedEventArgs e)
+    {
+        if (_remoteDesktopService is not null)
+            _ = RemoteShareRegionPickerWindow.PickAndApplyAsync(_remoteDesktopService, windowToTemporarilyHide: this);
+    }
+
+    private void ClearRemoteShareScope_Click(object sender, RoutedEventArgs e) =>
+        _remoteDesktopService?.ClearHostShareScope();
 
     private void RepoHyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)
     {
@@ -1030,6 +1100,88 @@ public partial class SettingsWindow : Window
     {
         OcrEngineManager.Uninstall(RapidOcrProcessService.Shutdown);
         RefreshOcrEngineUi(AppLocalization.T("Str_OcrEngineUninstalled"));
+    }
+
+    private void RefreshSubtitleModelUi(string? overrideMessage = null)
+    {
+        if (SubtitleModelStatusText is null) return;
+        var info = TinyAsrModelManager.InspectInstallation();
+        if (info.IsReady)
+        {
+            double mb = info.TotalBytes / (1024.0 * 1024.0);
+            SubtitleModelStatusText.Text = overrideMessage ?? AppLocalization.F("Str_Remote_SubModelReadyFmt", mb);
+            DownloadSubtitleModelBtn.Visibility = Visibility.Collapsed;
+            UninstallSubtitleModelBtn.Visibility = Visibility.Visible;
+            UninstallSubtitleModelBtn.IsEnabled = true;
+        }
+        else if (!info.HasNativeDll)
+        {
+            SubtitleModelStatusText.Text = overrideMessage ?? AppLocalization.T("Str_Remote_SubModelMissingDll");
+            DownloadSubtitleModelBtn.Visibility = Visibility.Collapsed;
+            UninstallSubtitleModelBtn.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            SubtitleModelStatusText.Text = overrideMessage ?? AppLocalization.T("Str_Remote_SubModelMissing");
+            DownloadSubtitleModelBtn.Visibility = Visibility.Visible;
+            DownloadSubtitleModelBtn.IsEnabled = true;
+            DownloadSubtitleModelBtn.Content = AppLocalization.T("Str_Remote_SubBtnDownload");
+            UninstallSubtitleModelBtn.Visibility = Visibility.Collapsed;
+        }
+        SubtitleModelProgressBar.Visibility = Visibility.Collapsed;
+    }
+
+    private async void DownloadSubtitleModel_Click(object sender, RoutedEventArgs e)
+    {
+        _subtitleInstallCts?.Cancel();
+        _subtitleInstallCts?.Dispose();
+        _subtitleInstallCts = new CancellationTokenSource();
+        var ct = _subtitleInstallCts.Token;
+
+        DownloadSubtitleModelBtn.IsEnabled = false;
+        ImportSubtitleModelBtn.IsEnabled = false;
+        SubtitleModelProgressBar.Value = 0;
+        SubtitleModelProgressBar.Visibility = Visibility.Visible;
+
+        var progress = new Progress<double>(pct =>
+        {
+            if (!IsLoaded) return;
+            int p = (int)Math.Round(Math.Max(0, Math.Min(100, pct)));
+            SubtitleModelProgressBar.Value = p;
+            DownloadSubtitleModelBtn.Content = AppLocalization.F("Str_Remote_SubBtnDownloadingFmt", p);
+        });
+
+        var (ok, err, _) = await TinyAsrModelManager.DownloadAndInstallAsync(progress, ct);
+        if (!IsLoaded) return;
+        ImportSubtitleModelBtn.IsEnabled = true;
+
+        if (ok)
+            RefreshSubtitleModelUi(AppLocalization.T("Str_Remote_SubToastDownloadDone"));
+        else
+            RefreshSubtitleModelUi(AppLocalization.F("Str_Remote_SubToastDownloadFailFmt", err ?? "Error"));
+    }
+
+    private void ImportSubtitleModel_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Multiselect = true,
+            Filter = "TinyASR Models|*.tzf;*.tzf.gz;*.onnx;*.onnx.gz|All Files|*.*"
+        };
+        if (dlg.ShowDialog(this) != true || dlg.FileNames.Length == 0)
+            return;
+
+        var (ok, err, _) = TinyAsrModelManager.ImportLocalFiles(dlg.FileNames);
+        if (ok)
+            RefreshSubtitleModelUi(AppLocalization.T("Str_Remote_SubImportOk"));
+        else
+            RefreshSubtitleModelUi(AppLocalization.F("Str_Remote_SubImportFailFmt", err ?? "Error"));
+    }
+
+    private void UninstallSubtitleModel_Click(object sender, RoutedEventArgs e)
+    {
+        TinyAsrModelManager.UninstallModels();
+        RefreshSubtitleModelUi(AppLocalization.T("Str_Remote_SubUninstalled"));
     }
 
     private void TranslateModComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

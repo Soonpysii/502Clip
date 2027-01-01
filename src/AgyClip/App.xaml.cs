@@ -133,7 +133,11 @@ public partial class App : System.Windows.Application
             getCurrentDisplayMode: () => _settingsStore.Current.DisplayMode,
             getOnlineAirDropPeers: () => _airDropService.GetPeers().Count,
             buildContextMenu: TrayContextMenuBuilder.Build,
-            onDisconnectRemoteViewer: () => _remoteDesktopService?.DisconnectAllViewerSessions("TrayDisconnect"));
+            onDisconnectRemoteViewer: () => _remoteDesktopService?.DisconnectAllViewerSessions("TrayDisconnect"),
+            onConfigureRemoteShareScope: () => Dispatcher.BeginInvoke(() => _ = RemoteShareRegionPickerWindow.PickAndApplyAsync(_remoteDesktopService!, windowToTemporarilyHide: _mainWindow)),
+            onClearRemoteShareScope: () => _remoteDesktopService?.ClearHostShareScope(),
+            onToggleHostSubtitleMic: () => _remoteDesktopService?.RequestToggleHostSubtitleMic(),
+            onSendHostTypedSubtitle: () => _remoteDesktopService?.RequestHostTypedSubtitle());
 
         _clipboardCoordinator.AutoCaptureChanged += (_, enabled) => _trayController.SyncAutoCaptureChecked(enabled);
         _settingsStore.SettingsChanged += (_, s) => { _trayController.SyncAutoPasteChecked(s.AutoPasteOnClick); _trayController.SyncAirDropEnabledChecked(s.AirDropEnabled); _trayController.SyncTranslateHotkey(WindowHotkeyController.FormatTranslateHotkey(s)); };
@@ -141,6 +145,9 @@ public partial class App : System.Windows.Application
         _mainWindow.KeepAwakeChanged += (_, enabled) => Dispatcher.BeginInvoke(() => _trayController.SyncKeepAwakeChecked(enabled));
         _remoteDesktopService.HostSessionStarted += (_, info) => Dispatcher.BeginInvoke(() => _trayController?.SyncRemoteHostSession(info));
         _remoteDesktopService.HostSessionEnded += (_, _) => Dispatcher.BeginInvoke(() => _trayController?.SyncRemoteHostSession(null));
+        _remoteDesktopService.HostSubtitleMicStateChanged += (_, active) => Dispatcher.BeginInvoke(() => _trayController?.SyncHostSubtitleMicActive(active));
+        _remoteDesktopService.HostShareScopeChanged += (_, scope) => Dispatcher.BeginInvoke(() => _trayController?.SyncRemoteShareScope(scope));
+        _trayController.SyncRemoteShareScope(_remoteDesktopService.CurrentHostShareScope);
         _remoteDesktopService.ViewerSessionsChanged += (_, _) => Dispatcher.BeginInvoke(() => _trayController?.SyncRemoteViewerSessions(_remoteDesktopService?.GetActiveViewerSessionInfos()));
         _trayController.SyncRemoteViewerSessions(_remoteDesktopService.GetActiveViewerSessionInfos());
         _kvmService.StateChanged += (_, snap) => Dispatcher.BeginInvoke(() => _trayController?.SyncKvmStatus(snap));

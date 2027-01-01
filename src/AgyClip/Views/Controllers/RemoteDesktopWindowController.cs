@@ -128,6 +128,11 @@ public sealed class RemoteDesktopWindowController : IDisposable
     private string? _activeHostSessionKey;
     private RemoteDesktopHostBannerManager? _hostBanner;
     private RemoteDesktopPrivacyOverlayManager? _privacyOverlay;
+    private RemoteShareBorderOverlayManager? _shareBorderOverlay;
+    private RemoteSubtitleOverlayManager? _hostSubtitleOverlay;
+    private RemoteLiveSubtitleSession? _hostSubtitleSession;
+    private CancellationTokenSource? _hostSubtitleDownloadCts;
+    private bool _isHostSubtitleDownloading;
     private string? _lastReceivedStagingDir;
     private bool _disposed;
 
@@ -188,14 +193,30 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _remoteService.HostSessionStarted += OnHostSessionStarted;
         _remoteService.HostSessionUpdated += OnHostSessionUpdated;
         _remoteService.HostSessionEnded += OnHostSessionEnded;
+        _remoteService.HostShareScopeChanged += OnHostShareScopeChanged;
         _remoteService.WatchWindowRequested += OnWatchWindowRequested;
         _remoteService.HostClipboardCommitReceived += OnHostClipboardCommitReceived;
         _remoteService.HostClipboardFilesCommitReceived += OnHostClipboardFilesCommitReceived;
         _remoteService.HostPrivacyScreenRequested += OnHostPrivacyScreenRequested;
+        _remoteService.HostSubtitleReceived += OnHostSubtitleReceived;
+        _remoteService.HostSubtitleMicToggleRequested += OnHostSubtitleMicToggleRequested;
+        _remoteService.HostTypedSubtitleRequested += OnHostTypedSubtitleRequested;
         _remoteService.HostRemoteCopyShortcutInjected += OnHostRemoteCopyShortcutInjected;
         _remoteService.ActivityChanged += OnRemoteActivityChanged;
         _clipboardCoordinator.SystemClipboardChanged += OnSystemClipboardChanged;
         _settingsStore.SettingsChanged += OnSettingsChanged;
+        RemoteShareRegionPickerWindow.PickerOpenStateChanged += OnScopePickerOpenStateChanged;
+
+        if (_remoteService.CurrentHostShareScope.IsLocked)
+        {
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (_disposed) return;
+                ApplySelfWindowsCaptureExclusion(true);
+                _shareBorderOverlay ??= new RemoteShareBorderOverlayManager(_dispatcher);
+                _shareBorderOverlay.UpdateScope(_remoteService.CurrentHostShareScope);
+            });
+        }
     }
 
     public bool IsDeviceAuthorized(string? deviceId) => _remoteService.IsDeviceAuthorized(deviceId);
@@ -295,7 +316,33 @@ public sealed class RemoteDesktopWindowController : IDisposable
             CloseHostBanner();
             _activeHostSessionKey = "host:" + info.SessionId;
             _hostBanner = new RemoteDesktopHostBannerManager(_dispatcher);
-            _hostBanner.Show(info);
+            _hostBanner.Show(info, callbacks: BuildHostBannerCallbacks());
+            _remoteService.SetBeforeRemotePointerHook((px, py) => _hostBanner?.NotifyRemotePointerAt(px, py));
+
+            CloseHostSubtitles();
+            _hostSubtitleOverlay = new RemoteSubtitleOverlayManager(_dispatcher, excludeFromCapture: true)
+            {
+                IsSuppressedByUser = !_settingsStore.Current.RemoteDesktopLiveSubtitlesEnabled
+            };
+            _hostSubtitleSession = new RemoteLiveSubtitleSession(
+                RemoteSubtitleSpeakerRole.Host,
+                () => string.IsNullOrWhiteSpace(_settingsStore.Current.AirDropDeviceName) ? Environment.MachineName : _settingsStore.Current.AirDropDeviceName!,
+                () => _settingsStore.Current.RemoteDesktopSubtitleLowCpuMode,
+                payload =>
+                {
+                    _hostSubtitleOverlay?.PushSubtitle(payload);
+                    _remoteService.SendSubtitleToActiveHostViewer(payload);
+                });
+            _hostSubtitleSession.SetContextHint(info.ViewerName);
+            _hostSubtitleSession.MicStateChanged += (_, active) => _dispatcher.BeginInvoke(() =>
+            {
+                _hostBanner?.SetVoiceActive(active);
+                _remoteService.NotifyHostSubtitleMicState(active);
+            });
+            _hostSubtitleSession.StatusHint += (_, code) => _dispatcher.BeginInvoke(() => NotifyHostSubtitleHint(code));
+            _hostBanner?.SetVoiceActive(false);
+            _remoteService.NotifyHostSubtitleMicState(false);
+
             try { _onRemoteSessionStarted?.Invoke(true); } catch { }
 
             // Record baseline WITHOUT overwriting the viewer's clipboard on connect!
@@ -304,6 +351,26 @@ public sealed class RemoteDesktopWindowController : IDisposable
             _ = WarmLocalClipboardCacheAsync();
         });
 
+    private RemoteHostBannerCallbacks BuildHostBannerCallbacks() => new()
+    {
+        OnToggleVoice = ToggleHostSubtitleMicAsync,
+        OnSendTypedSubtitle = OpenHostTypedSubtitleWindow,
+        OnToggleShareScope = () =>
+        {
+            if (_disposed) return;
+            if (_remoteService.CurrentHostShareScope.IsLocked)
+                _remoteService.ClearHostShareScope();
+            else
+                _ = RemoteShareRegionPickerWindow.PickAndApplyAsync(_remoteService);
+        },
+        OnRepickShareScope = () =>
+        {
+            if (_disposed) return;
+            _ = RemoteShareRegionPickerWindow.PickAndApplyAsync(_remoteService);
+        },
+        OnDisconnect = () => _remoteService.DisconnectActiveHostSession("HostEnded")
+    };
+
     private void OnHostSessionUpdated(object? sender, RemoteHostSessionInfo info) =>
         _dispatcher.BeginInvoke(() => _hostBanner?.UpdateSessionInfo(info));
 
@@ -311,8 +378,10 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _dispatcher.BeginInvoke(() =>
         {
             _privacyOverlay?.Disable();
+            _remoteService.SetBeforeRemotePointerHook(null);
             _peerTracker.RemoveSession(_activeHostSessionKey);
             _activeHostSessionKey = null;
+            CloseHostSubtitles();
             CloseHostBanner();
             UpdateClipboardPollTimer();
             if (!string.Equals(reason, "Disposed", StringComparison.OrdinalIgnoreCase))
@@ -331,6 +400,12 @@ public sealed class RemoteDesktopWindowController : IDisposable
                 return;
             }
 
+            if (_remoteService.CurrentHostShareScope.IsLocked && e.Enable)
+            {
+                e.Complete(false, "ScopeLocked");
+                return;
+            }
+
             if (_privacyOverlay is null)
             {
                 _privacyOverlay = new RemoteDesktopPrivacyOverlayManager(_dispatcher);
@@ -344,8 +419,63 @@ public sealed class RemoteDesktopWindowController : IDisposable
 
             var (active, reason) = _privacyOverlay.SetEnabled(e.Enable);
             _hostBanner?.SetSuppressedByPrivacyScreen(active);
+            _hostSubtitleOverlay?.SetSuppressedByPrivacyScreen(active);
             e.Complete(active, reason);
         });
+
+    private void OnScopePickerOpenStateChanged(object? sender, bool isOpen) =>
+        _dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed) return;
+            _shareBorderOverlay?.SetTemporarilyHidden(isOpen);
+            _hostBanner?.SetTemporarilyHidden(isOpen);
+        });
+
+    private void OnHostShareScopeChanged(object? sender, RemoteShareScope scope) =>
+        _dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed) return;
+            if (scope.IsLocked && _privacyOverlay?.IsActive == true)
+            {
+                _privacyOverlay.Disable();
+                _remoteService.NotifyHostPrivacyScreenState(false, "ScopeLocked");
+                _hostBanner?.SetSuppressedByPrivacyScreen(false);
+                _hostSubtitleOverlay?.SetSuppressedByPrivacyScreen(false);
+            }
+
+            ApplySelfWindowsCaptureExclusion(scope.IsLocked);
+            _shareBorderOverlay ??= new RemoteShareBorderOverlayManager(_dispatcher);
+            _shareBorderOverlay.UpdateScope(scope);
+
+            if (!scope.IsLocked && _remoteService.LastScopeChangeWasAutoCleared)
+                return;
+
+            string toast = scope.Mode switch
+            {
+                RemoteShareScopeMode.LockedWindow => AppLocalization.F("Str_Remote_ScopeToastLockedWindowFmt", scope.DisplayLabel),
+                RemoteShareScopeMode.FixedRegion => AppLocalization.F("Str_Remote_ScopeToastLockedRegionFmt", scope.DisplayLabel),
+                _ => AppLocalization.T("Str_Remote_ScopeToastCleared")
+            };
+            _showToast(toast);
+        });
+
+    private static void ApplySelfWindowsCaptureExclusion(bool exclude)
+    {
+        var app = System.Windows.Application.Current;
+        if (app is null) return;
+        foreach (Window win in app.Windows)
+        {
+            if (win is RemoteDesktopViewerWindow or RemoteDesktopFullscreenBarWindow or RemoteShareRegionPickerWindow)
+                continue;
+            try
+            {
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(win).Handle;
+                if (hwnd != IntPtr.Zero)
+                    Win32ScreenCapture.TrySetExcludeFromCapture(hwnd, exclude);
+            }
+            catch { }
+        }
+    }
 
     private void OnSettingsChanged(object? sender, AppSettings settings) =>
         _dispatcher.BeginInvoke(() =>
@@ -354,6 +484,8 @@ public sealed class RemoteDesktopWindowController : IDisposable
             _lastObservedClipSeq = Win32Clipboard.GetClipboardSequenceNumber();
             UpdateClipboardPollTimer();
             _hostBanner?.RefreshVisuals();
+            if (_hostSubtitleOverlay is not null)
+                _hostSubtitleOverlay.IsSuppressedByUser = !settings.RemoteDesktopLiveSubtitlesEnabled;
         });
 
     private void UpdateClipboardPollTimer()
@@ -686,6 +818,112 @@ public sealed class RemoteDesktopWindowController : IDisposable
         }, "RemoteDesktopWindowController.ApplyClipboardFiles", onCompleted);
     }
 
+    private void OnHostSubtitleReceived(object? sender, RemoteLiveSubtitlePayload payload)
+    {
+        if (_disposed || payload is null) return;
+        _hostSubtitleOverlay?.PushSubtitle(payload);
+    }
+
+    private void OnHostSubtitleMicToggleRequested(object? sender, EventArgs e) =>
+        _dispatcher.BeginInvoke(ToggleHostSubtitleMicAsync);
+
+    private void OnHostTypedSubtitleRequested(object? sender, EventArgs e) =>
+        _dispatcher.BeginInvoke(OpenHostTypedSubtitleWindow);
+
+    private void OpenHostTypedSubtitleWindow()
+    {
+        if (_disposed || _hostSubtitleSession is null || _remoteService.ActiveHostSessionInfo is null)
+            return;
+        var input = new RemoteSubtitleQuickInputWindow(
+            text =>
+            {
+                if (_hostSubtitleOverlay is not null && _hostSubtitleOverlay.IsSuppressedByUser)
+                    _hostSubtitleOverlay.IsSuppressedByUser = false;
+                _hostSubtitleSession?.SendTypedSubtitle(text);
+            },
+            excludeFromCapture: true);
+        input.Show();
+    }
+
+    private async void ToggleHostSubtitleMicAsync()
+    {
+        if (_disposed || _hostSubtitleSession is null || _remoteService.ActiveHostSessionInfo is null || _isHostSubtitleDownloading)
+            return;
+
+        if (_hostSubtitleSession.IsMicRunning)
+        {
+            _hostSubtitleSession.StopMic();
+            _remoteService.NotifyHostSubtitleMicState(false);
+            _showToast(AppLocalization.T("Str_Remote_SubToastMicOff"));
+            return;
+        }
+
+        if (_hostSubtitleOverlay is not null && _hostSubtitleOverlay.IsSuppressedByUser)
+            _hostSubtitleOverlay.IsSuppressedByUser = false;
+
+        var install = TinyAsrModelManager.InspectInstallation();
+        if (!install.HasNativeDll)
+        {
+            _showToast(AppLocalization.T("Str_Remote_SubModelMissingDll"));
+            return;
+        }
+
+        if (!install.IsReady)
+        {
+            _isHostSubtitleDownloading = true;
+            _hostBanner?.SetVoiceDownloading(true);
+            _showToast(AppLocalization.T("Str_Remote_SubToastDownloading"));
+            _hostSubtitleDownloadCts?.Cancel();
+            _hostSubtitleDownloadCts?.Dispose();
+            _hostSubtitleDownloadCts = new CancellationTokenSource();
+            var (ok, err, _) = await TinyAsrModelManager.DownloadAndInstallAsync(null, _hostSubtitleDownloadCts.Token);
+            _isHostSubtitleDownloading = false;
+            _hostBanner?.SetVoiceDownloading(false);
+            if (_disposed || _hostSubtitleSession is null) return;
+            if (!ok)
+            {
+                _showToast(AppLocalization.F("Str_Remote_SubToastDownloadFailFmt", err ?? "Error"));
+                return;
+            }
+            _showToast(AppLocalization.T("Str_Remote_SubToastDownloadDone"));
+        }
+
+        var (started, errCode) = await _hostSubtitleSession.StartMicAsync();
+        if (_disposed) return;
+        _remoteService.NotifyHostSubtitleMicState(started);
+        if (started)
+            _showToast(AppLocalization.T("Str_Remote_SubToastMicOn"));
+        else
+            NotifyHostSubtitleHint(errCode ?? "EngineError");
+    }
+
+    private void NotifyHostSubtitleHint(string code)
+    {
+        if (_disposed) return;
+        string msg = code switch
+        {
+            "NoMicrophone" => AppLocalization.T("Str_Remote_SubToastNoMic"),
+            "ModelMissing" => AppLocalization.T("Str_Remote_SubModelMissing"),
+            "MissingDll" => AppLocalization.T("Str_Remote_SubModelMissingDll"),
+            _ => AppLocalization.T("Str_Remote_SubToastEngineError")
+        };
+        _showToast(msg);
+    }
+
+    private void CloseHostSubtitles()
+    {
+        _hostSubtitleDownloadCts?.Cancel();
+        _hostSubtitleDownloadCts?.Dispose();
+        _hostSubtitleDownloadCts = null;
+        _isHostSubtitleDownloading = false;
+        _hostSubtitleSession?.Dispose();
+        _hostSubtitleSession = null;
+        _hostSubtitleOverlay?.Dispose();
+        _hostSubtitleOverlay = null;
+        _remoteService.NotifyHostSubtitleMicState(false);
+        TinyAsrEngine.ReleaseIdleModels();
+    }
+
     private void CloseHostBanner()
     {
         if (_hostBanner is not null)
@@ -735,16 +973,26 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _remoteService.HostSessionStarted -= OnHostSessionStarted;
         _remoteService.HostSessionUpdated -= OnHostSessionUpdated;
         _remoteService.HostSessionEnded -= OnHostSessionEnded;
+        _remoteService.HostShareScopeChanged -= OnHostShareScopeChanged;
         _remoteService.WatchWindowRequested -= OnWatchWindowRequested;
         _remoteService.HostClipboardCommitReceived -= OnHostClipboardCommitReceived;
         _remoteService.HostClipboardFilesCommitReceived -= OnHostClipboardFilesCommitReceived;
         _remoteService.HostPrivacyScreenRequested -= OnHostPrivacyScreenRequested;
+        _remoteService.HostSubtitleReceived -= OnHostSubtitleReceived;
+        _remoteService.HostSubtitleMicToggleRequested -= OnHostSubtitleMicToggleRequested;
+        _remoteService.HostTypedSubtitleRequested -= OnHostTypedSubtitleRequested;
         _remoteService.HostRemoteCopyShortcutInjected -= OnHostRemoteCopyShortcutInjected;
         _remoteService.ActivityChanged -= OnRemoteActivityChanged;
         _clipboardCoordinator.SystemClipboardChanged -= OnSystemClipboardChanged;
         _settingsStore.SettingsChanged -= OnSettingsChanged;
+        RemoteShareRegionPickerWindow.PickerOpenStateChanged -= OnScopePickerOpenStateChanged;
         _peerTracker.Clear();
 
+        ApplySelfWindowsCaptureExclusion(false);
+        _remoteService.SetBeforeRemotePointerHook(null);
+        CloseHostSubtitles();
+        _shareBorderOverlay?.Dispose();
+        _shareBorderOverlay = null;
         _privacyOverlay?.Dispose();
         _privacyOverlay = null;
         CloseHostBanner();

@@ -195,7 +195,14 @@
                     <Path x:Name="LinkComet1" StrokeThickness="2.0" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" IsHitTestVisible="False" />
 
                     <!-- Center Self Orb: Local Desktop Pet + Full LAN IP Underneath -->
-                    <StackPanel x:Name="SelfOrbGroup" Width="108" IsHitTestVisible="False">
+                    <StackPanel x:Name="SelfOrbGroup"
+                                Width="108"
+                                IsHitTestVisible="True"
+                                Cursor="Hand"
+                                Background="Transparent"
+                                ToolTip="{DynamicResource Str_Remote_ScopeSelfOrbTip}"
+                                MouseLeftButtonUp="SelfOrb_Click"
+                                MouseRightButtonUp="SelfOrb_RightClick">
                         <Border x:Name="SelfOrb"
                                 Width="70" Height="70"
                                 CornerRadius="35"
@@ -762,6 +769,41 @@
                             Click="CancelTransfer_Click" />
                 </Grid>
 
+                <Border x:Name="RemoteShareScopeStrip"
+                        Visibility="Collapsed"
+                        CornerRadius="8"
+                        Padding="8,4"
+                        Margin="0,0,0,6"
+                        Background="{DynamicResource BrandOrangeSoftBrush}"
+                        BorderBrush="{DynamicResource BrandOrangeBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse Grid.Column="0" Width="6" Height="6"
+                                 Fill="{DynamicResource BrandOrangeBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock x:Name="RemoteShareScopeStripText" Grid.Column="1" FontSize="10.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource BrandOrangeBrush}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="2"
+                                Content="{DynamicResource Str_Remote_ScopeBtnChange}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                MinHeight="22" Height="22" Padding="8,0" FontSize="10.5"
+                                Margin="6,0,0,0"
+                                Click="PickRemoteShareScope_Click" />
+                        <Button Grid.Column="3"
+                                Content="{DynamicResource Str_Remote_ScopeBtnUnlock}"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                MinHeight="22" Height="22" Padding="8,0" FontSize="10.5"
+                                Margin="5,0,0,0"
+                                Click="ClearRemoteShareScope_Click" />
+                    </Grid>
+                </Border>
+
                 <Border x:Name="RemoteHostStatusStrip"
                         Visibility="Collapsed"
                         CornerRadius="8"
@@ -775,18 +817,37 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Ellipse Grid.Column="0" Width="6" Height="6"
                                  Fill="{DynamicResource BrandOrangeBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
                         <TextBlock x:Name="RemoteHostStripText" Grid.Column="1" FontSize="10.5" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
-                        <Button x:Name="RemoteHostDisconnectBtn"
+                        <Button x:Name="RemoteHostSubtitleBtn"
                                 Grid.Column="2"
+                                Content="{DynamicResource Str_Remote_SubBtnShort}"
+                                ToolTip="{DynamicResource Str_Remote_SubTip}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                MinHeight="22" Height="22" Padding="8,0" FontSize="10.5"
+                                Margin="6,0,0,0"
+                                Click="RemoteHostSubtitle_Click"
+                                MouseRightButtonUp="RemoteHostSubtitle_RightClick" />
+                        <Button x:Name="RemoteHostScopeBtn"
+                                Grid.Column="3"
+                                Content="{DynamicResource Str_Remote_ScopeBtnLockShort}"
+                                ToolTip="{DynamicResource Str_Remote_ScopeBtnPickTip}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                MinHeight="22" Height="22" Padding="8,0" FontSize="10.5"
+                                Margin="5,0,0,0"
+                                Click="PickRemoteShareScope_Click" />
+                        <Button x:Name="RemoteHostDisconnectBtn"
+                                Grid.Column="4"
                                 Content="{DynamicResource Str_Remote_BtnDisconnect}"
                                 Style="{StaticResource PrimaryButtonStyle}"
                                 MinHeight="22" Height="22" Padding="9,0" FontSize="10.5"
-                                Margin="6,0,0,0"
+                                Margin="5,0,0,0"
                                 Click="RemoteHostDisconnect_Click" />
                     </Grid>
                 </Border>

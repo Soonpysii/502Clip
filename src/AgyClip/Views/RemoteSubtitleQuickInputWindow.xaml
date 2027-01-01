@@ -1,0 +1,45 @@
+<Window x:Class="AgyClip.Views.RemoteSubtitleQuickInputWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="502Clip"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        Topmost="True"
+        ResizeMode="NoResize"
+        Width="420"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterScreen"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
+
+    <Border CornerRadius="12"
+            Background="{DynamicResource ShellSurfaceBrush}"
+            BorderBrush="{DynamicResource BorderStrongBrush}"
+            BorderThickness="1"
+            Padding="10,8">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="SubtitleTextBox"
+                     Grid.Column="0"
+                     Height="32"
+                     Padding="10,0"
+                     FontSize="12.5"
+                     MaxLength="240"
+                     VerticalContentAlignment="Center"
+                     Style="{StaticResource AppleTextBoxStyle}"
+                     KeyDown="SubtitleTextBox_KeyDown" />
+            <Button Grid.Column="1"
+                    Content="{DynamicResource Str_Remote_SubBtnSend}"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    MinHeight="32" Height="32" Padding="14,0" FontSize="12"
+                    Margin="8,0,0,0"
+                    Click="Send_Click" />
+        </Grid>
+    </Border>
+</Window>

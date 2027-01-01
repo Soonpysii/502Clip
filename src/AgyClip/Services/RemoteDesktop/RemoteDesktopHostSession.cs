@@ -32,6 +32,18 @@ public sealed class RemoteDesktopHostSession : IDisposable
     private readonly Func<List<RemoteDisplayInfo>> _displayEnumerator;
     private readonly Func<RemoteDisplayInfo, IRemoteScreenCapturer> _capturerFactory;
     private readonly Func<RemoteDisplayInfo, byte[], bool> _helperFrameCapturer;
+    private readonly Func<IntPtr, RemoteWindowBoundsSnapshot> _windowBoundsResolver;
+    private readonly Func<IntPtr, uint, Rectangle, List<Rectangle>> _foreignOcclusionResolver;
+    private readonly Func<int, int, uint, bool> _isPointInAllowedProcess;
+    private readonly Func<uint, bool> _isForegroundAllowedProcess;
+    private readonly bool _useDefaultPointAllowed;
+    private readonly bool _useDefaultForegroundAllowed;
+    private readonly Func<IntPtr, uint, IReadOnlyCollection<long>?, IReadOnlyList<RemoteDisplayInfo>, RemoteLockedWindowVisualSet> _lockedWindowVisualSetResolver;
+    private readonly Func<IntPtr, bool> _isWindowInMoveSize;
+    private readonly uint _selfProcessId;
+    private readonly Func<int, int, uint, bool> _isProtectedHostUiAtPoint;
+    private readonly Func<uint, bool> _isForegroundProtectedProcess;
+    private readonly Func<uint, Rectangle, List<Rectangle>> _selfWindowOcclusionResolver;
     private readonly CancellationTokenSource _cts = new();
     private readonly TaskCompletionSource<bool> _sessionEndedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<RemoteCryptoChannel> _mediaReadyTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -113,6 +125,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
     private bool _ctrlHeld;
     private bool _shiftHeld;
     private bool _altHeld;
+    private bool _winHeld;
+    private volatile Action<int, int>? _beforeRemotePointerHook;
 
     // OpenUU-style pending clipboard commit barrier (prevents Ctrl+V racing ahead of async UI clipboard write)
     private readonly object _clipCommitLock = new();
@@ -127,6 +141,12 @@ public sealed class RemoteDesktopHostSession : IDisposable
     private Task? _controlSendTask;
     private Task? _mediaSendTask;
     private List<RemoteDisplayInfo> _displays;
+    private RemoteShareScope _shareScope = RemoteShareScope.FullScreen;
+    private RemoteDisplayInfo? _activeLockedDisplay;
+    private Rectangle _activeCropRelPx;
+    private volatile IReadOnlyCollection<uint>? _activeAllowedAuxiliaryPids;
+    private volatile bool _scopeChangeRequested;
+    private volatile bool _isScopePlaceholderActive;
     private volatile int _selectedDisplayIndex;
     private volatile RemoteQualityPreset _qualityPreset;
     private volatile int _preferredBitrateMbps;
@@ -166,6 +186,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
     public event EventHandler<RemoteClipboardReceivedEventArgs>? ClipboardCommitReceived;
     public event EventHandler<RemoteClipboardFilesCommitEventArgs>? ClipboardFilesCommitReceived;
     public event EventHandler<RemotePrivacyScreenRequestEventArgs>? PrivacyScreenRequested;
+    public event EventHandler<RemoteLiveSubtitlePayload>? SubtitleReceived;
     public event EventHandler? RemoteCopyShortcutInjected;
     public event EventHandler<string>? Ended;
 
@@ -185,7 +206,18 @@ public sealed class RemoteDesktopHostSession : IDisposable
         List<RemoteDisplayInfo> initialDisplays,
         Func<List<RemoteDisplayInfo>>? displayEnumerator = null,
         Func<RemoteDisplayInfo, IRemoteScreenCapturer>? capturerFactory = null,
-        Func<RemoteDisplayInfo, byte[], bool>? helperFrameCapturer = null)
+        Func<RemoteDisplayInfo, byte[], bool>? helperFrameCapturer = null,
+        RemoteShareScope? initialShareScope = null,
+        Func<IntPtr, RemoteWindowBoundsSnapshot>? windowBoundsResolver = null,
+        Func<IntPtr, uint, Rectangle, List<Rectangle>>? foreignOcclusionResolver = null,
+        Func<int, int, uint, bool>? isPointInAllowedProcess = null,
+        Func<uint, bool>? isForegroundAllowedProcess = null,
+        Func<IntPtr, bool>? isWindowInMoveSize = null,
+        uint? selfProcessId = null,
+        Func<int, int, uint, bool>? isProtectedHostUiAtPoint = null,
+        Func<uint, bool>? isForegroundProtectedProcess = null,
+        Func<uint, Rectangle, List<Rectangle>>? selfWindowOcclusionResolver = null,
+        Func<IntPtr, uint, IReadOnlyCollection<long>?, IReadOnlyList<RemoteDisplayInfo>, RemoteLockedWindowVisualSet>? lockedWindowVisualSetResolver = null)
     {
         SessionId = sessionId;
         MediaToken = mediaToken;
@@ -203,29 +235,180 @@ public sealed class RemoteDesktopHostSession : IDisposable
         _displayEnumerator = displayEnumerator ?? RemoteDisplayEnumerator.EnumerateDisplays;
         _capturerFactory = capturerFactory ?? CreateBestCapturer;
         _helperFrameCapturer = helperFrameCapturer ?? ElevationHelperClient.CaptureShared.TryCaptureDesktopFrame;
+        _windowBoundsResolver = windowBoundsResolver ?? RemoteShareScopeHelper.QueryWindowBounds;
+        _foreignOcclusionResolver = foreignOcclusionResolver ?? RemoteShareScopeHelper.CollectForeignOcclusionRects;
+        _useDefaultPointAllowed = isPointInAllowedProcess is null;
+        _useDefaultForegroundAllowed = isForegroundAllowedProcess is null;
+        _isPointInAllowedProcess = isPointInAllowedProcess ?? RemoteShareScopeHelper.IsPointInAllowedProcess;
+        _isForegroundAllowedProcess = isForegroundAllowedProcess ?? RemoteShareScopeHelper.IsForegroundAllowedProcess;
+        _selfProcessId = selfProcessId ?? (uint)Process.GetCurrentProcess().Id;
+        _lockedWindowVisualSetResolver = lockedWindowVisualSetResolver ?? (
+            windowBoundsResolver is null && foreignOcclusionResolver is null
+                ? (hwnd, pid, excluded, displays) => RemoteShareScopeHelper.QueryLockedWindowVisualSet(hwnd, pid, excluded, displays, _selfProcessId)
+                : (hwnd, pid, _, _) =>
+                {
+                    var snap = _windowBoundsResolver(hwnd);
+                    if (snap.State != RemoteLockedWindowState.Available)
+                        return new RemoteLockedWindowVisualSet(snap.State, Rectangle.Empty, Rectangle.Empty, false, Array.Empty<RemoteZOrderWindowRect>());
+
+                    var foreignsRel = _foreignOcclusionResolver(hwnd, pid, snap.ScreenRectPx);
+                    var zList = new List<RemoteZOrderWindowRect>(foreignsRel.Count + 1);
+                    for (int i = 0; i < foreignsRel.Count; i++)
+                    {
+                        var fr = foreignsRel[i];
+                        zList.Add(new RemoteZOrderWindowRect(
+                            new Rectangle(snap.ScreenRectPx.Left + fr.Left, snap.ScreenRectPx.Top + fr.Top, fr.Width, fr.Height),
+                            IsAllowed: false));
+                    }
+                    zList.Add(new RemoteZOrderWindowRect(snap.ScreenRectPx, IsAllowed: true));
+                    return new RemoteLockedWindowVisualSet(snap.State, snap.ScreenRectPx, snap.ScreenRectPx, false, zList);
+                });
+        _isWindowInMoveSize = isWindowInMoveSize ?? RemoteShareScopeHelper.IsWindowInMoveSizeLoop;
+        _isProtectedHostUiAtPoint = isProtectedHostUiAtPoint ?? RemoteShareScopeHelper.IsProtectedHostUiAtPoint;
+        _isForegroundProtectedProcess = isForegroundProtectedProcess ?? RemoteShareScopeHelper.IsForegroundAllowedProcess;
+        _selfWindowOcclusionResolver = selfWindowOcclusionResolver ?? RemoteShareScopeHelper.CollectUnexcludedProcessWindowRects;
+        _shareScope = initialShareScope ?? RemoteShareScope.FullScreen;
+        if (_shareScope.IsLocked)
+            InitializeLockedDisplayLocked();
         _lastPeerActivityTickMs = Environment.TickCount;
         _isSystemServiceActive = _injector.IsSystemElevationActive();
         _isSecureDesktop = _injector.IsSecureDesktopActive();
         _isForegroundElevated = _isSecureDesktop || _injector.IsForegroundWindowElevated();
     }
 
-    public RemoteHostSessionInfo BuildInfo() => new()
+    public void SetShareScope(RemoteShareScope? scope)
     {
-        SessionId = SessionId,
-        ViewerDeviceId = ViewerDeviceId,
-        ViewerName = ViewerName,
-        ViewerIp = ViewerIp,
-        Permission = Permission,
-        IsForegroundElevated = _isForegroundElevated,
-        IsHostProcessElevated = _injector.IsCurrentProcessElevated(),
-        IsSecureDesktop = _isSecureDesktop,
-        IsSystemServiceActive = _isSystemServiceActive
-    };
+        var effective = scope ?? RemoteShareScope.FullScreen;
+        lock (_stateLock)
+        {
+            _shareScope = effective;
+            if (effective.IsLocked)
+            {
+                InitializeLockedDisplayLocked();
+            }
+            else
+            {
+                _activeLockedDisplay = null;
+                _activeCropRelPx = Rectangle.Empty;
+            }
+        }
+        _activeAllowedAuxiliaryPids = null;
+        _isScopePlaceholderActive = false;
+        _scopeChangeRequested = true;
+        _forceKeyFrameRequested = true;
+        if (effective.IsLocked)
+            EnqueueInput(new HostInputWorkItem(HostInputKind.ReleaseAllInputs));
+        try { _captureWakeEvent.Set(); } catch { }
+        SessionInfoUpdated?.Invoke(this, BuildInfo());
+        EnqueueTopology();
+    }
+
+    private RemoteDisplayInfo InitializeLockedDisplayLocked()
+    {
+        Rectangle desired = new(_shareScope.RegionLeft, _shareScope.RegionTop, Math.Max(64, _shareScope.RegionWidth), Math.Max(64, _shareScope.RegionHeight));
+        if (_shareScope.Mode == RemoteShareScopeMode.LockedWindow && _shareScope.WindowHwnd != 0)
+        {
+            var snap = _windowBoundsResolver(new IntPtr(_shareScope.WindowHwnd));
+            if (snap.State == RemoteLockedWindowState.Available)
+                desired = snap.ScreenRectPx;
+        }
+
+        if (RemoteShareScopeHelper.ResolveCropRectOnDisplay(desired, _displays, out int idx, out var rel, out var screen))
+        {
+            _selectedDisplayIndex = idx;
+            _activeCropRelPx = rel;
+            _activeLockedDisplay = new RemoteDisplayInfo
+            {
+                Index = 0,
+                DeviceName = "LockedScope",
+                Left = screen.Left,
+                Top = screen.Top,
+                Width = screen.Width,
+                Height = screen.Height,
+                IsPrimary = true,
+                DpiScale = _displays[idx].DpiScale
+            };
+        }
+        else
+        {
+            int w = Math.Max(64, desired.Width & ~1);
+            int h = Math.Max(64, desired.Height & ~1);
+            _activeCropRelPx = new Rectangle(0, 0, w, h);
+            _activeLockedDisplay = new RemoteDisplayInfo
+            {
+                Index = 0,
+                DeviceName = "LockedScope",
+                Left = desired.Left,
+                Top = desired.Top,
+                Width = w,
+                Height = h,
+                IsPrimary = true,
+                DpiScale = 1.0
+            };
+        }
+        return _activeLockedDisplay;
+    }
+
+    public RemoteHostSessionInfo BuildInfo()
+    {
+        bool locked;
+        RemoteShareScopeMode mode;
+        string label;
+        lock (_stateLock)
+        {
+            locked = _shareScope.IsLocked;
+            mode = _shareScope.Mode;
+            label = _shareScope.DisplayLabel;
+        }
+        return new RemoteHostSessionInfo
+        {
+            SessionId = SessionId,
+            ViewerDeviceId = ViewerDeviceId,
+            ViewerName = ViewerName,
+            ViewerIp = ViewerIp,
+            Permission = Permission,
+            IsForegroundElevated = _isForegroundElevated,
+            IsHostProcessElevated = _injector.IsCurrentProcessElevated(),
+            IsSecureDesktop = _isSecureDesktop,
+            IsSystemServiceActive = _isSystemServiceActive,
+            IsShareScopeLocked = locked,
+            ShareScopeMode = mode,
+            ShareScopeLabel = label
+        };
+    }
 
     public RemoteDisplayTopologyPayload BuildTopologyPayload()
     {
         lock (_stateLock)
         {
+            if (_shareScope.IsLocked)
+            {
+                var lockedDisp = _activeLockedDisplay ?? InitializeLockedDisplayLocked();
+                var copy = new RemoteDisplayInfo
+                {
+                    Index = 0,
+                    DeviceName = lockedDisp.DeviceName,
+                    Left = lockedDisp.Left,
+                    Top = lockedDisp.Top,
+                    Width = lockedDisp.Width,
+                    Height = lockedDisp.Height,
+                    IsPrimary = true,
+                    DpiScale = lockedDisp.DpiScale
+                };
+                return new RemoteDisplayTopologyPayload
+                {
+                    SelectedIndex = 0,
+                    IsForegroundElevated = _isForegroundElevated,
+                    IsHostProcessElevated = _injector.IsCurrentProcessElevated(),
+                    IsSecureDesktop = _isSecureDesktop,
+                    IsSystemServiceActive = _isSystemServiceActive,
+                    IsShareScopeLocked = true,
+                    ShareScopeMode = _shareScope.Mode,
+                    ShareScopeLabel = _shareScope.DisplayLabel,
+                    Displays = new List<RemoteDisplayInfo> { copy }
+                };
+            }
+
             return new RemoteDisplayTopologyPayload
             {
                 SelectedIndex = _selectedDisplayIndex,
@@ -233,6 +416,9 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 IsHostProcessElevated = _injector.IsCurrentProcessElevated(),
                 IsSecureDesktop = _isSecureDesktop,
                 IsSystemServiceActive = _isSystemServiceActive,
+                IsShareScopeLocked = false,
+                ShareScopeMode = RemoteShareScopeMode.FullScreen,
+                ShareScopeLabel = string.Empty,
                 Displays = _displays.ToList()
             };
         }
@@ -303,6 +489,14 @@ public sealed class RemoteDesktopHostSession : IDisposable
         if (_disposed || _cts.IsCancellationRequested) return;
         EnqueueHighControl(RemoteFrameType.ClipboardSync, RemoteWireProtocol.SerializeJson(payload));
     }
+
+    public void SendLiveSubtitle(RemoteLiveSubtitlePayload payload)
+    {
+        if (_disposed || _cts.IsCancellationRequested || payload is null) return;
+        EnqueueHighControl(RemoteFrameType.LiveSubtitleUpdate, RemoteWireProtocol.SerializeJson(payload));
+    }
+
+    public void SetBeforeRemotePointerHook(Action<int, int>? hook) => _beforeRemotePointerHook = hook;
 
     public void SendPrivacyScreenState(bool isActive, string reasonCode)
     {
@@ -545,54 +739,146 @@ public sealed class RemoteDesktopHostSession : IDisposable
 
     private void ExecuteInputItem(in HostInputWorkItem item)
     {
+        RemoteShareScope scope;
+        lock (_stateLock) scope = _shareScope;
+        bool scopeLocked = scope.IsLocked;
+        bool placeholderActive = scopeLocked && _isScopePlaceholderActive;
+        bool windowLocked = scope.Mode == RemoteShareScopeMode.LockedWindow && scope.WindowProcessId != 0;
+
         switch (item.Kind)
         {
             case HostInputKind.MouseMove:
-                if (item.Display is not null) _injector.InjectMouseMove(item.Display, item.NormX, item.NormY);
+                if (placeholderActive) break;
+                if (item.Display is not null)
+                {
+                    var pointerHook = _beforeRemotePointerHook;
+                    if (pointerHook is not null)
+                    {
+                        var (px, py) = RemoteShareScopeHelper.MapNormToScreenPixel(item.Display, item.NormX, item.NormY);
+                        pointerHook(px, py);
+                    }
+                    _injector.InjectMouseMove(item.Display, item.NormX, item.NormY);
+                }
                 try { _captureWakeEvent.Set(); } catch { }
                 break;
 
             case HostInputKind.MouseButton:
-                if (item.Display is not null) _injector.InjectMouseButton(item.Display, item.NormX, item.NormY, item.MouseButton, item.IsDown);
+                if (item.Display is not null)
+                {
+                    var (px, py) = RemoteShareScopeHelper.MapNormToScreenPixel(item.Display, item.NormX, item.NormY);
+                    if (item.IsDown)
+                    {
+                        if (placeholderActive) break;
+                        if (_isPrivacyScreenActive && RemotePrivacyShellGuard.IsPointOnHighBandShellTrigger(px, py))
+                            break;
+                        if (scopeLocked)
+                        {
+                            if (_isProtectedHostUiAtPoint(px, py, _selfProcessId))
+                                break;
+                            if (windowLocked)
+                            {
+                                bool allowed = _useDefaultPointAllowed
+                                    ? RemoteShareScopeHelper.IsPointInAllowedWindow(px, py, new IntPtr(scope.WindowHwnd), scope.WindowProcessId, _selfProcessId, scope.ExcludedSiblingHwnds, _activeAllowedAuxiliaryPids)
+                                    : _isPointInAllowedProcess(px, py, scope.WindowProcessId);
+                                if (!allowed)
+                                    break;
+                            }
+                        }
+                    }
+                    _beforeRemotePointerHook?.Invoke(px, py);
+                    _injector.InjectMouseButton(item.Display, item.NormX, item.NormY, item.MouseButton, item.IsDown);
+                }
                 try { _captureWakeEvent.Set(); } catch { }
                 break;
 
             case HostInputKind.MouseWheel:
-                if (item.Display is not null) _injector.InjectMouseWheel(item.Display, item.NormX, item.NormY, item.DeltaY, item.DeltaX);
+                if (placeholderActive) break;
+                if (item.Display is not null)
+                {
+                    var (px, py) = RemoteShareScopeHelper.MapNormToScreenPixel(item.Display, item.NormX, item.NormY);
+                    if (scopeLocked)
+                    {
+                        if (_isProtectedHostUiAtPoint(px, py, _selfProcessId))
+                            break;
+                        if (windowLocked)
+                        {
+                            bool allowed = _useDefaultPointAllowed
+                                ? RemoteShareScopeHelper.IsPointInAllowedWindow(px, py, new IntPtr(scope.WindowHwnd), scope.WindowProcessId, _selfProcessId, scope.ExcludedSiblingHwnds, _activeAllowedAuxiliaryPids)
+                                : _isPointInAllowedProcess(px, py, scope.WindowProcessId);
+                            if (!allowed)
+                                break;
+                        }
+                    }
+                    _beforeRemotePointerHook?.Invoke(px, py);
+                    _injector.InjectMouseWheel(item.Display, item.NormX, item.NormY, item.DeltaY, item.DeltaX);
+                }
                 try { _captureWakeEvent.Set(); } catch { }
                 break;
 
             case HostInputKind.KeyEvent:
             {
                 bool isUp = (item.KeyFlags & RemoteKeyFlags.KeyUp) != 0;
-                switch (item.Vk)
+                bool isUnicode = (item.KeyFlags & RemoteKeyFlags.Unicode) != 0;
+                if (!isUnicode)
                 {
-                    case 0x11:
-                    case 0xA2:
-                    case 0xA3:
-                        _ctrlHeld = !isUp;
+                    switch (item.Vk)
+                    {
+                        case 0x11:
+                        case 0xA2:
+                        case 0xA3:
+                            _ctrlHeld = !isUp;
+                            break;
+                        case 0x10:
+                        case 0xA0:
+                        case 0xA1:
+                            _shiftHeld = !isUp;
+                            break;
+                        case 0x12:
+                        case 0xA4:
+                        case 0xA5:
+                            _altHeld = !isUp;
+                            break;
+                        case 0x5B:
+                        case 0x5C:
+                            _winHeld = !isUp;
+                            break;
+                    }
+                }
+
+                if (_isPrivacyScreenActive && !isUnicode)
+                {
+                    if (RemotePrivacyShellGuard.IsBlockedHighBandShellKey(item.Vk, _ctrlHeld, _shiftHeld, _altHeld, _winHeld))
                         break;
-                    case 0x10:
-                    case 0xA0:
-                    case 0xA1:
-                        _shiftHeld = !isUp;
+                    if (!isUp)
+                        RemotePrivacyShellGuard.TryCloseForegroundIme();
+                }
+
+                if (!isUp && scopeLocked)
+                {
+                    if (placeholderActive) break;
+                    if (RemoteShareScopeHelper.IsBlockedEscapeKey(item.Vk, _ctrlHeld, _shiftHeld, _altHeld))
                         break;
-                    case 0x12:
-                    case 0xA4:
-                    case 0xA5:
-                        _altHeld = !isUp;
+                    if (_selfProcessId != 0 && _isForegroundProtectedProcess(_selfProcessId))
                         break;
+                    if (windowLocked)
+                    {
+                        bool allowedFg = _useDefaultForegroundAllowed
+                            ? RemoteShareScopeHelper.IsForegroundAllowedWindow(new IntPtr(scope.WindowHwnd), scope.WindowProcessId, _selfProcessId, scope.ExcludedSiblingHwnds, _activeAllowedAuxiliaryPids)
+                            : _isForegroundAllowedProcess(scope.WindowProcessId);
+                        if (!allowedFg)
+                            break;
+                    }
                 }
 
                 // Wait for any in-flight clipboard sync (text, image, or file batch) before injecting paste!
-                if (!isUp && ((_ctrlHeld && !_altHeld && item.Vk == 0x56) || (_shiftHeld && !_ctrlHeld && !_altHeld && item.Vk == 0x2D)))
+                if (!isUp && !isUnicode && ((_ctrlHeld && !_altHeld && item.Vk == 0x56) || (_shiftHeld && !_ctrlHeld && !_altHeld && item.Vk == 0x2D)))
                     AwaitPendingClipboardCommits();
 
                 _injector.InjectKey(item.Vk, item.Scan, item.KeyFlags);
                 try { _captureWakeEvent.Set(); } catch { }
 
                 // Trigger fast clipboard probe on Host immediately after remote Ctrl+C / Ctrl+X
-                if (!isUp && _ctrlHeld && !_altHeld && (item.Vk == 0x43 || item.Vk == 0x58))
+                if (!isUp && !isUnicode && _ctrlHeld && !_altHeld && (item.Vk == 0x43 || item.Vk == 0x58))
                 {
                     try { RemoteCopyShortcutInjected?.Invoke(this, EventArgs.Empty); } catch { }
                 }
@@ -603,10 +889,13 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 _ctrlHeld = false;
                 _shiftHeld = false;
                 _altHeld = false;
+                _winHeld = false;
                 _injector.ReleaseAllInputs();
                 break;
 
             case HostInputKind.SpecialShortcut:
+                if (scopeLocked) break;
+                if (_isPrivacyScreenActive && RemotePrivacyShellGuard.IsBlockedSpecialShortcut(item.Shortcut)) break;
                 _injector.InjectSpecialShortcut(item.Shortcut);
                 try { _captureWakeEvent.Set(); } catch { }
                 break;
@@ -752,7 +1041,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 if (Permission == RemoteAccessPermission.Control)
                 {
                     var m = RemoteWireProtocol.DecodeMouseMove(frame.Payload, frame.Length);
-                    var d = GetDisplaySafe(m.MonitorIndex);
+                    var d = GetInputDisplaySafe(m.MonitorIndex);
                     if (d is not null)
                         EnqueueInput(new HostInputWorkItem(HostInputKind.MouseMove, display: d, normX: m.NormX, normY: m.NormY));
                 }
@@ -762,7 +1051,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 if (Permission == RemoteAccessPermission.Control)
                 {
                     var m = RemoteWireProtocol.DecodeMouseButton(frame.Payload, frame.Length);
-                    var d = GetDisplaySafe(m.MonitorIndex);
+                    var d = GetInputDisplaySafe(m.MonitorIndex);
                     if (d is not null)
                         EnqueueInput(new HostInputWorkItem(HostInputKind.MouseButton, display: d, normX: m.NormX, normY: m.NormY, mouseButton: m.Button, isDown: m.IsDown));
                 }
@@ -772,7 +1061,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 if (Permission == RemoteAccessPermission.Control)
                 {
                     var m = RemoteWireProtocol.DecodeMouseWheel(frame.Payload, frame.Length);
-                    var d = GetDisplaySafe(m.MonitorIndex);
+                    var d = GetInputDisplaySafe(m.MonitorIndex);
                     if (d is not null)
                         EnqueueInput(new HostInputWorkItem(HostInputKind.MouseWheel, display: d, normX: m.NormX, normY: m.NormY, deltaY: m.DeltaY, deltaX: m.DeltaX));
                 }
@@ -799,15 +1088,23 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 if (frame.Length >= 1)
                 {
                     int idx = frame.Payload[0];
+                    bool locked;
                     lock (_stateLock)
                     {
-                        _displays = _displayEnumerator();
-                        if (idx >= 0 && idx < _displays.Count)
-                            _selectedDisplayIndex = idx;
+                        locked = _shareScope.IsLocked;
+                        if (!locked)
+                        {
+                            _displays = _displayEnumerator();
+                            if (idx >= 0 && idx < _displays.Count)
+                                _selectedDisplayIndex = idx;
+                        }
                     }
-                    _displaySwitchRequested = true;
-                    _forceKeyFrameRequested = true;
-                    try { _captureWakeEvent.Set(); } catch { }
+                    if (!locked)
+                    {
+                        _displaySwitchRequested = true;
+                        _forceKeyFrameRequested = true;
+                        try { _captureWakeEvent.Set(); } catch { }
+                    }
                     EnqueueTopology();
                 }
                 break;
@@ -920,6 +1217,14 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     break;
                 }
 
+                bool scopeLocked;
+                lock (_stateLock) scopeLocked = _shareScope.IsLocked;
+                if (enable && scopeLocked)
+                {
+                    SendPrivacyScreenState(false, "ScopeLocked");
+                    break;
+                }
+
                 var privacyHandler = PrivacyScreenRequested;
                 if (privacyHandler is not null)
                 {
@@ -938,6 +1243,22 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 else
                 {
                     SendPrivacyScreenState(false, "UnsupportedOs");
+                }
+                break;
+            }
+
+            case RemoteFrameType.LiveSubtitleUpdate:
+            {
+                var subtitle = RemoteWireProtocol.DeserializeJson<RemoteLiveSubtitlePayload>(frame.Payload, frame.Length);
+                if (subtitle is not null)
+                {
+                    subtitle.SpeakerRole = RemoteSubtitleSpeakerRole.Viewer;
+                    string text = (subtitle.Text ?? string.Empty).Trim();
+                    if (text.Length > 0)
+                    {
+                        subtitle.Text = text.Length > 512 ? text.Substring(0, 512) : text;
+                        SubtitleReceived?.Invoke(this, subtitle);
+                    }
                 }
                 break;
             }
@@ -989,6 +1310,17 @@ public sealed class RemoteDesktopHostSession : IDisposable
     {
         lock (_stateLock)
         {
+            if (_displays.Count == 0) return null;
+            return index >= 0 && index < _displays.Count ? _displays[index] : _displays[0];
+        }
+    }
+
+    private RemoteDisplayInfo? GetInputDisplaySafe(int index)
+    {
+        lock (_stateLock)
+        {
+            if (_shareScope.IsLocked)
+                return _activeLockedDisplay ?? InitializeLockedDisplayLocked();
             if (_displays.Count == 0) return null;
             return index >= 0 && index < _displays.Count ? _displays[index] : _displays[0];
         }
@@ -1046,7 +1378,20 @@ public sealed class RemoteDesktopHostSession : IDisposable
         IRemoteScreenCapturer? capturer = null;
         MfH264StreamEncoder? h264Encoder = null;
         byte[]? bgraBuffer = null;
+        byte[]? cropBgraBuffer = null;
+        byte[]? scratchRowAllowed = null;
+        byte[]? placeholderBgra = null;
+        string? lastPlaceholderKey = null;
+        Rectangle prevCropScreenPx = Rectangle.Empty;
+        Rectangle lastObservedWindowRect = Rectangle.Empty;
+        int prevVisualMaskSig = 0;
+        long windowSettleUntilMs = 0;
+        bool wasMoveStabilizing = false;
+        long lastMoveTopoMs = 0;
+        bool wasScopePlaceholder = false;
+        bool hasValidFullMonitorBgra = false;
         var dirtyRects = new List<Rectangle>(32);
+        var cropDirtyRects = new List<Rectangle>(32);
         var sw = Stopwatch.StartNew();
 
         int dxgiFailStreak = 0;
@@ -1078,6 +1423,39 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 var display = GetDisplaySafe(_selectedDisplayIndex);
                 if (display is null) { _captureWakeEvent.WaitOne(50); continue; }
 
+                RemoteShareScope activeScope;
+                lock (_stateLock) activeScope = _shareScope;
+
+                if (_scopeChangeRequested)
+                {
+                    _scopeChangeRequested = false;
+                    h264Encoder?.Dispose();
+                    h264Encoder = null;
+                    hasSentFullInitialTileFrame = false;
+                    bool keepFullMonitorBgra = hasValidFullMonitorBgra &&
+                                               capturer is not null &&
+                                               !_displaySwitchRequested &&
+                                               capturer.Width == display.Width &&
+                                               capturer.Height == display.Height;
+                    hasValidFullMonitorBgra = keepFullMonitorBgra;
+                    hasValidCpuBgraFrame = !activeScope.IsLocked && keepFullMonitorBgra;
+                    hasSentFirstH264Frame = false;
+                    hasUnencodedFrame = !activeScope.IsLocked && keepFullMonitorBgra;
+                    latestFrameIsOnGpu = false;
+                    warmupBurstRemaining = 8;
+                    idleRefineRemaining = 0;
+                    lastEncodeMs = 0;
+                    consecutiveMissedIdr = 0;
+                    prevCropScreenPx = Rectangle.Empty;
+                    lastObservedWindowRect = Rectangle.Empty;
+                    prevVisualMaskSig = 0;
+                    windowSettleUntilMs = 0;
+                    wasMoveStabilizing = false;
+                    lastPlaceholderKey = null;
+                    wasScopePlaceholder = false;
+                    _forceKeyFrameRequested = true;
+                }
+
                 bool inSecureDesktop = _injector.IsSecureDesktopActive();
                 if (inSecureDesktop)
                 {
@@ -1104,6 +1482,51 @@ public sealed class RemoteDesktopHostSession : IDisposable
                         _isSystemServiceActive = svcNow;
                         SessionInfoUpdated?.Invoke(this, BuildInfo());
                         EnqueueTopology();
+                    }
+
+                    if (activeScope.IsLocked)
+                    {
+                        int phW, phH;
+                        lock (_stateLock)
+                        {
+                            var lockedDisp = _activeLockedDisplay;
+                            phW = Math.Max(64, (lockedDisp?.Width ?? activeScope.RegionWidth) & ~1);
+                            phH = Math.Max(64, (lockedDisp?.Height ?? activeScope.RegionHeight) & ~1);
+                        }
+                        _isScopePlaceholderActive = true;
+                        wasScopePlaceholder = true;
+                        string secTitle = AppLocalization.T("Str_Remote_ScopePlaceholderSecureDesktop");
+                        string secSub = AppLocalization.T("Str_Remote_ScopePlaceholderSubHint");
+                        string phKey = $"{secTitle}|{phW}|{phH}";
+                        bool phChanged = phKey != lastPlaceholderKey;
+                        if (phChanged || _forceKeyFrameRequested)
+                        {
+                            if (phChanged)
+                            {
+                                placeholderBgra = RemoteShareScopeHelper.RenderPlaceholderBgra(phW, phH, secTitle, secSub);
+                                lastPlaceholderKey = phKey;
+                                hasSentFullInitialTileFrame = false;
+                            }
+                            if (placeholderBgra is not null)
+                            {
+                                EncodeStandaloneCpuFrame(
+                                    placeholderBgra,
+                                    phW,
+                                    phH,
+                                    sw.ElapsedMilliseconds,
+                                    preferHardware: false,
+                                    ref h264Encoder,
+                                    ref h264Unavailable,
+                                    ref targetBitrate,
+                                    ref currentBitrate,
+                                    ref hasSentFullInitialTileFrame,
+                                    ref hasSentFirstH264Frame,
+                                    ref consecutiveMissedIdr,
+                                    ct);
+                            }
+                        }
+                        _captureWakeEvent.WaitOne(100);
+                        continue;
                     }
 
                     int secW = Math.Max(16, display.Width);
@@ -1244,6 +1667,214 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     capturer = null;
                 }
 
+                Rectangle activeCropRelPx = Rectangle.Empty;
+                Rectangle activeCropScreenPx = Rectangle.Empty;
+                RemoteLockedWindowVisualSet? activeVisualSet = null;
+                bool cropSizeChanged = false;
+                bool cropMoved = false;
+                bool visualMaskChanged = false;
+                bool settledAfterMove = false;
+
+                if (activeScope.IsLocked)
+                {
+                    Rectangle desiredRect;
+                    string? placeholderReason = null;
+
+                    if (activeScope.Mode == RemoteShareScopeMode.LockedWindow)
+                    {
+                        var targetHwnd = new IntPtr(activeScope.WindowHwnd);
+                        List<RemoteDisplayInfo> visualDisplaysSnap;
+                        lock (_stateLock) visualDisplaysSnap = _displays.ToList();
+                        var visualSet = _lockedWindowVisualSetResolver(
+                            targetHwnd,
+                            activeScope.WindowProcessId,
+                            activeScope.ExcludedSiblingHwnds,
+                            visualDisplaysSnap);
+                        activeVisualSet = visualSet;
+                        _activeAllowedAuxiliaryPids = visualSet.MainState == RemoteLockedWindowState.Available
+                            ? visualSet.AllowedAuxiliaryPids
+                            : null;
+
+                        int visualMaskSig = 17;
+                        var zRects = visualSet.TopDownZOrderRects;
+                        if (zRects is not null)
+                        {
+                            unchecked
+                            {
+                                visualMaskSig = visualMaskSig * 31 + zRects.Count;
+                                for (int zi = 0; zi < zRects.Count; zi++)
+                                {
+                                    var z = zRects[zi];
+                                    visualMaskSig = visualMaskSig * 31 + z.ScreenRectPx.Left;
+                                    visualMaskSig = visualMaskSig * 31 + z.ScreenRectPx.Top;
+                                    visualMaskSig = visualMaskSig * 31 + z.ScreenRectPx.Width;
+                                    visualMaskSig = visualMaskSig * 31 + z.ScreenRectPx.Height;
+                                    visualMaskSig = visualMaskSig * 31 + (z.IsAllowed ? 1 : 0);
+                                }
+                            }
+                        }
+                        visualMaskChanged = visualMaskSig != prevVisualMaskSig;
+                        prevVisualMaskSig = visualMaskSig;
+
+                        if (visualSet.MainState == RemoteLockedWindowState.Available)
+                        {
+                            // Stabilize move-size strictly on MainRectPx so opening/closing popups updates instantly!
+                            bool inMoveSize = _isWindowInMoveSize(targetHwnd);
+                            bool rectChanged = !lastObservedWindowRect.IsEmpty && visualSet.MainRectPx != lastObservedWindowRect;
+                            lastObservedWindowRect = visualSet.MainRectPx;
+                            long loopNowMs = sw.ElapsedMilliseconds;
+                            if (inMoveSize || rectChanged)
+                                windowSettleUntilMs = loopNowMs + 110;
+
+                            if ((inMoveSize || loopNowMs < windowSettleUntilMs) &&
+                                (hasSentFirstH264Frame || hasSentFullInitialTileFrame))
+                            {
+                                wasMoveStabilizing = true;
+                                _captureWakeEvent.WaitOne(16);
+                                continue;
+                            }
+
+                            if (wasMoveStabilizing)
+                            {
+                                wasMoveStabilizing = false;
+                                settledAfterMove = true;
+                            }
+
+                            desiredRect = visualSet.UnionRectPx;
+                        }
+                        else
+                        {
+                            lastObservedWindowRect = Rectangle.Empty;
+                            windowSettleUntilMs = 0;
+                            wasMoveStabilizing = false;
+                            desiredRect = Rectangle.Empty;
+                            placeholderReason = visualSet.MainState switch
+                            {
+                                RemoteLockedWindowState.Minimized => AppLocalization.T("Str_Remote_ScopePlaceholderMinimized"),
+                                RemoteLockedWindowState.Closed => AppLocalization.T("Str_Remote_ScopePlaceholderClosed"),
+                                _ => AppLocalization.T("Str_Remote_ScopePlaceholderHidden")
+                            };
+                        }
+                    }
+                    else
+                    {
+                        desiredRect = new Rectangle(
+                            activeScope.RegionLeft,
+                            activeScope.RegionTop,
+                            Math.Max(64, activeScope.RegionWidth),
+                            Math.Max(64, activeScope.RegionHeight));
+                    }
+
+                    if (placeholderReason is not null)
+                    {
+                        int phW, phH;
+                        lock (_stateLock)
+                        {
+                            var lockedDisp = _activeLockedDisplay;
+                            phW = Math.Max(64, (lockedDisp?.Width ?? activeScope.RegionWidth) & ~1);
+                            phH = Math.Max(64, (lockedDisp?.Height ?? activeScope.RegionHeight) & ~1);
+                        }
+                        _isScopePlaceholderActive = true;
+                        wasScopePlaceholder = true;
+                        string subHint = AppLocalization.T("Str_Remote_ScopePlaceholderSubHint");
+                        string phKey = $"{placeholderReason}|{phW}|{phH}";
+                        bool phChanged = phKey != lastPlaceholderKey;
+                        if (phChanged || _forceKeyFrameRequested)
+                        {
+                            if (phChanged)
+                            {
+                                placeholderBgra = RemoteShareScopeHelper.RenderPlaceholderBgra(phW, phH, placeholderReason, subHint);
+                                lastPlaceholderKey = phKey;
+                                hasSentFullInitialTileFrame = false;
+                            }
+                            if (placeholderBgra is not null)
+                            {
+                                EncodeStandaloneCpuFrame(
+                                    placeholderBgra,
+                                    phW,
+                                    phH,
+                                    sw.ElapsedMilliseconds,
+                                    preferHardware: false,
+                                    ref h264Encoder,
+                                    ref h264Unavailable,
+                                    ref targetBitrate,
+                                    ref currentBitrate,
+                                    ref hasSentFullInitialTileFrame,
+                                    ref hasSentFirstH264Frame,
+                                    ref consecutiveMissedIdr,
+                                    ct);
+                            }
+                        }
+                        _captureWakeEvent.WaitOne(80);
+                        continue;
+                    }
+
+                    if (wasScopePlaceholder)
+                    {
+                        wasScopePlaceholder = false;
+                        _isScopePlaceholderActive = false;
+                        lastPlaceholderKey = null;
+                        prevVisualMaskSig = 0;
+                        hasSentFullInitialTileFrame = false;
+                        hasValidCpuBgraFrame = false;
+                        _forceKeyFrameRequested = true;
+                    }
+
+                    List<RemoteDisplayInfo> displaysSnap;
+                    lock (_stateLock) displaysSnap = _displays.ToList();
+                    if (RemoteShareScopeHelper.ResolveCropRectOnDisplay(desiredRect, displaysSnap, out int targetDispIdx, out activeCropRelPx, out activeCropScreenPx))
+                    {
+                        bool displaySwitched = targetDispIdx != _selectedDisplayIndex;
+                        if (displaySwitched)
+                        {
+                            _selectedDisplayIndex = targetDispIdx;
+                            _displaySwitchRequested = true;
+                            display = GetDisplaySafe(_selectedDisplayIndex) ?? display;
+                        }
+
+                        cropSizeChanged = prevCropScreenPx.Width != activeCropScreenPx.Width ||
+                                          prevCropScreenPx.Height != activeCropScreenPx.Height;
+                        cropMoved = !cropSizeChanged &&
+                                    (prevCropScreenPx.Left != activeCropScreenPx.Left ||
+                                     prevCropScreenPx.Top != activeCropScreenPx.Top);
+
+                        lock (_stateLock)
+                        {
+                            _activeCropRelPx = activeCropRelPx;
+                            _activeLockedDisplay = new RemoteDisplayInfo
+                            {
+                                Index = 0,
+                                DeviceName = "LockedScope",
+                                Left = activeCropScreenPx.Left,
+                                Top = activeCropScreenPx.Top,
+                                Width = activeCropScreenPx.Width,
+                                Height = activeCropScreenPx.Height,
+                                IsPrimary = true,
+                                DpiScale = display.DpiScale
+                            };
+                        }
+
+                        if (cropSizeChanged || displaySwitched)
+                        {
+                            prevCropScreenPx = activeCropScreenPx;
+                            hasSentFullInitialTileFrame = false;
+                            hasValidCpuBgraFrame = false;
+                            _forceKeyFrameRequested = true;
+                            EnqueueTopology();
+                        }
+                        else if (cropMoved)
+                        {
+                            prevCropScreenPx = activeCropScreenPx;
+                            long moveNow = sw.ElapsedMilliseconds;
+                            if (moveNow - lastMoveTopoMs >= 250)
+                            {
+                                lastMoveTopoMs = moveNow;
+                                EnqueueTopology();
+                            }
+                        }
+                    }
+                }
+
                 bool needRebuildCapturer = capturer is null || _displaySwitchRequested ||
                                            capturer.Width != display.Width || capturer.Height != display.Height;
                 if (needRebuildCapturer)
@@ -1258,6 +1889,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     bgraBuffer = new byte[capturer.Stride * capturer.Height];
                     hasSentFullInitialTileFrame = false;
                     hasValidCpuBgraFrame = false;
+                    hasValidFullMonitorBgra = false;
                     hasSentFirstH264Frame = false;
                     hasUnencodedFrame = false;
                     latestFrameIsOnGpu = false;
@@ -1270,8 +1902,12 @@ public sealed class RemoteDesktopHostSession : IDisposable
 
                 var preset = _qualityPreset;
                 bool wantH264 = preset != RemoteQualityPreset.CrispRgb && !h264Unavailable;
-                int evenW = Math.Max(64, capturer!.Width & ~1);
-                int evenH = Math.Max(64, capturer.Height & ~1);
+                int evenW = activeScope.IsLocked && activeCropRelPx.Width >= 2
+                    ? Math.Max(64, activeCropRelPx.Width & ~1)
+                    : Math.Max(64, capturer!.Width & ~1);
+                int evenH = activeScope.IsLocked && activeCropRelPx.Height >= 2
+                    ? Math.Max(64, activeCropRelPx.Height & ~1)
+                    : Math.Max(64, capturer!.Height & ~1);
 
                 if (_presetChangeRequested)
                 {
@@ -1285,8 +1921,8 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     targetBitrate = ResolveTargetBitrate(evenW, evenH, _targetFps);
                     currentBitrate = targetBitrate;
 
-                    IntPtr sharedDev = capturer is DxgiDesktopDuplicator dxgiCap ? dxgiCap.D3D11Device : IntPtr.Zero;
-                    IntPtr sharedCtx = capturer is DxgiDesktopDuplicator dxgiCap2 ? dxgiCap2.D3D11Context : IntPtr.Zero;
+                    IntPtr sharedDev = !activeScope.IsLocked && capturer is DxgiDesktopDuplicator dxgiCap ? dxgiCap.D3D11Device : IntPtr.Zero;
+                    IntPtr sharedCtx = !activeScope.IsLocked && capturer is DxgiDesktopDuplicator dxgiCap2 ? dxgiCap2.D3D11Context : IntPtr.Zero;
                     h264Encoder = MfH264StreamEncoder.TryCreate(evenW, evenH, _targetFps, currentBitrate, preferHardware: true, sharedDev, sharedCtx);
                     if (h264Encoder is null)
                         h264Unavailable = true;
@@ -1327,7 +1963,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 RemoteCapturedCursor? cursorUpdate;
                 CaptureFrameStatus status;
 
-                if (capturer is DxgiDesktopDuplicator dxgi && h264Encoder is { SupportsGpuBgraInput: true })
+                if (!activeScope.IsLocked && capturer is DxgiDesktopDuplicator dxgi && h264Encoder is { SupportsGpuBgraInput: true })
                 {
                     // Zero-contention 1-thread Release-Before-Encode:
                     // Stage BGRA / HDR FP16 / 10-bit -> NV12 ring (~0.5 ms), ReleaseFrame() immediately, then encode on same thread!
@@ -1339,7 +1975,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 }
                 else
                 {
-                    status = capturer.TryCaptureFrame(waitMs, bgraBuffer!, dirtyRects, out cursorUpdate);
+                    status = capturer!.TryCaptureFrame(waitMs, bgraBuffer!, dirtyRects, out cursorUpdate);
                 }
 
                 nowMs = sw.ElapsedMilliseconds;
@@ -1389,39 +2025,147 @@ public sealed class RemoteDesktopHostSession : IDisposable
 
                 if (status == CaptureFrameStatus.Updated)
                 {
-                    hasUnencodedFrame = true;
-                    lastMotionMs = nowMs;
-                    idleRefineRemaining = MaxIdleRefinePasses;
-                    if (stagedSlot >= 0)
+                    if (activeScope.IsLocked)
                     {
-                        latestFrameIsOnGpu = true;
+                        hasValidFullMonitorBgra = true;
                     }
                     else
                     {
-                        hasValidCpuBgraFrame = true;
-                        latestFrameIsOnGpu = false;
-                    }
-                }
-
-                // Idle desktop on initial connect: bootstrap Frame 0 via one-shot GDI BitBlt so viewer never sees blank!
-                if (status == CaptureFrameStatus.NoChange &&
-                    !hasSentFirstH264Frame &&
-                    !hasUnencodedFrame &&
-                    !hasValidCpuBgraFrame &&
-                    h264Encoder is not { HasStagedNv12Frame: true } &&
-                    capturer is DxgiDesktopDuplicator dxgiBoot)
-                {
-                    if (dxgiBoot.TryBootstrapInitialFrameGdi(bgraBuffer!))
-                    {
-                        hasValidCpuBgraFrame = true;
-                        latestFrameIsOnGpu = false;
                         hasUnencodedFrame = true;
                         lastMotionMs = nowMs;
                         idleRefineRemaining = MaxIdleRefinePasses;
+                        if (stagedSlot >= 0)
+                        {
+                            latestFrameIsOnGpu = true;
+                        }
+                        else
+                        {
+                            hasValidFullMonitorBgra = true;
+                            hasValidCpuBgraFrame = true;
+                            latestFrameIsOnGpu = false;
+                        }
+                    }
+                }
+
+                // Idle desktop on initial connect (or right after a dragged window settles):
+                // bootstrap a fresh aligned frame via one-shot GDI BitBlt so viewer never sees stale offset pixels!
+                if (status == CaptureFrameStatus.NoChange &&
+                    capturer is DxgiDesktopDuplicator dxgiBoot &&
+                    (settledAfterMove ||
+                     (!hasSentFirstH264Frame &&
+                      !hasUnencodedFrame &&
+                      !hasValidCpuBgraFrame &&
+                      !hasValidFullMonitorBgra &&
+                      h264Encoder is not { HasStagedNv12Frame: true })))
+                {
+                    if (dxgiBoot.TryBootstrapInitialFrameGdi(bgraBuffer!))
+                    {
+                        hasValidFullMonitorBgra = true;
+                        if (!activeScope.IsLocked)
+                        {
+                            hasValidCpuBgraFrame = true;
+                            latestFrameIsOnGpu = false;
+                            hasUnencodedFrame = true;
+                            lastMotionMs = nowMs;
+                            idleRefineRemaining = MaxIdleRefinePasses;
+                        }
                         dirtyRects.Clear();
                         dirtyRects.Add(new Rectangle(0, 0, capturer.Width, capturer.Height));
                     }
                 }
+
+                int encodeSourceW = activeScope.IsLocked ? evenW : capturer!.Width;
+                int encodeSourceH = activeScope.IsLocked ? evenH : capturer!.Height;
+                int encodeSourceStride = activeScope.IsLocked ? evenW * 4 : capturer!.Stride;
+
+                if (activeScope.IsLocked &&
+                    (status == CaptureFrameStatus.Updated ||
+                     settledAfterMove ||
+                     (hasValidFullMonitorBgra && (cropMoved || cropSizeChanged || visualMaskChanged || !hasValidCpuBgraFrame))))
+                {
+                    int neededBytes = encodeSourceStride * encodeSourceH;
+                    if (cropBgraBuffer is null || cropBgraBuffer.Length < neededBytes)
+                        cropBgraBuffer = new byte[neededBytes];
+
+                    RemoteShareScopeHelper.CropTopDownBgra(
+                        bgraBuffer!,
+                        capturer!.Stride,
+                        capturer.Width,
+                        capturer.Height,
+                        activeCropRelPx,
+                        cropBgraBuffer,
+                        encodeSourceStride);
+
+                    bool masked = false;
+                    if (activeScope.Mode == RemoteShareScopeMode.LockedWindow && activeVisualSet is { } vs)
+                    {
+                        RemoteShareScopeHelper.ApplyZOrderAllowedMask(
+                            cropBgraBuffer,
+                            encodeSourceW,
+                            encodeSourceH,
+                            encodeSourceStride,
+                            activeCropScreenPx,
+                            vs.TopDownZOrderRects,
+                            ref scratchRowAllowed);
+
+                        bool anyForeign = false;
+                        for (int zi = 0; zi < vs.TopDownZOrderRects.Count; zi++)
+                        {
+                            if (!vs.TopDownZOrderRects[zi].IsAllowed)
+                            {
+                                anyForeign = true;
+                                break;
+                            }
+                        }
+                        masked = vs.HasExpandedPopups || anyForeign;
+                    }
+                    else if (activeScope.Mode == RemoteShareScopeMode.FixedRegion)
+                    {
+                        var selfMasks = _selfWindowOcclusionResolver(_selfProcessId, activeCropScreenPx);
+                        if (selfMasks.Count > 0)
+                        {
+                            RemoteShareScopeHelper.ApplyDarkMaskRects(cropBgraBuffer, encodeSourceW, encodeSourceH, encodeSourceStride, selfMasks);
+                            masked = true;
+                        }
+                    }
+
+                    if (settledAfterMove)
+                    {
+                        _forceKeyFrameRequested = true;
+                        EnqueueTopology();
+                    }
+
+                    cropDirtyRects.Clear();
+                    if (settledAfterMove || cropMoved || cropSizeChanged || visualMaskChanged || masked || !hasSentFullInitialTileFrame || status != CaptureFrameStatus.Updated)
+                    {
+                        cropDirtyRects.Add(new Rectangle(0, 0, encodeSourceW, encodeSourceH));
+                    }
+                    else
+                    {
+                        for (int di = 0; di < dirtyRects.Count; di++)
+                        {
+                            var dr = Rectangle.Intersect(dirtyRects[di], activeCropRelPx);
+                            if (!dr.IsEmpty && dr.Width > 0 && dr.Height > 0)
+                            {
+                                cropDirtyRects.Add(new Rectangle(
+                                    dr.Left - activeCropRelPx.Left,
+                                    dr.Top - activeCropRelPx.Top,
+                                    Math.Min(dr.Width, encodeSourceW - (dr.Left - activeCropRelPx.Left)),
+                                    Math.Min(dr.Height, encodeSourceH - (dr.Top - activeCropRelPx.Top))));
+                            }
+                        }
+                        if (cropDirtyRects.Count == 0)
+                            cropDirtyRects.Add(new Rectangle(0, 0, encodeSourceW, encodeSourceH));
+                    }
+
+                    hasValidCpuBgraFrame = true;
+                    latestFrameIsOnGpu = false;
+                    hasUnencodedFrame = true;
+                    lastMotionMs = nowMs;
+                    idleRefineRemaining = MaxIdleRefinePasses;
+                }
+
+                byte[] encodeSourceBgra = activeScope.IsLocked ? (cropBgraBuffer ?? Array.Empty<byte>()) : bgraBuffer!;
 
                 if (h264Encoder is not null)
                 {
@@ -1505,7 +2249,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     }
                     else if (h264Encoder.SupportsGpuBgraInput && hasValidCpuBgraFrame)
                     {
-                        int cpuSlot = h264Encoder.StageCpuBgraFrame(bgraBuffer!, capturer.Stride);
+                        int cpuSlot = h264Encoder.StageCpuBgraFrame(encodeSourceBgra, encodeSourceStride);
                         if (cpuSlot >= 0)
                         {
                             latestFrameIsOnGpu = true;
@@ -1514,7 +2258,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     }
                     else if (hasValidCpuBgraFrame)
                     {
-                        annexB = h264Encoder.EncodeBgraFrame(bgraBuffer!, capturer.Stride, forceIdr, out isKey);
+                        annexB = h264Encoder.EncodeBgraFrame(encodeSourceBgra, encodeSourceStride, forceIdr, out isKey);
                     }
 
                     // NEVER fake isKey = isKey || forceIdr! Only clear _forceKeyFrameRequested on a REAL IDR slice!
@@ -1557,7 +2301,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                             FrameSeq = seq,
                             Width = (ushort)h264Encoder.Width,
                             Height = (ushort)h264Encoder.Height,
-                            MonitorIndex = (byte)_selectedDisplayIndex,
+                            MonitorIndex = activeScope.IsLocked ? (byte)0 : (byte)_selectedDisplayIndex,
                             Flags = flags,
                             CaptureTimestampMs = nowMs,
                             AnnexBData = annexB
@@ -1576,10 +2320,11 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     }
 
                     // Crisp RGB 4:4:4 mode OR Tier-3 fallback (only when H.264 is unavailable or explicitly requested)
+                    var encodeDirtyRects = activeScope.IsLocked ? cropDirtyRects : dirtyRects;
                     if (!hasSentFullInitialTileFrame)
                     {
-                        dirtyRects.Clear();
-                        dirtyRects.Add(new Rectangle(0, 0, capturer.Width, capturer.Height));
+                        encodeDirtyRects.Clear();
+                        encodeDirtyRects.Add(new Rectangle(0, 0, encodeSourceW, encodeSourceH));
                         hasSentFullInitialTileFrame = true;
                     }
 
@@ -1589,12 +2334,12 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     uint seq = unchecked((uint)Interlocked.Increment(ref _sentVideoSeq));
                     var batch = DirtyTileCodec.EncodeDirtyRects(
                         seq,
-                        bgraBuffer!,
-                        capturer.Width,
-                        capturer.Height,
-                        capturer.Stride,
-                        (byte)_selectedDisplayIndex,
-                        dirtyRects,
+                        encodeSourceBgra,
+                        encodeSourceW,
+                        encodeSourceH,
+                        encodeSourceStride,
+                        activeScope.IsLocked ? (byte)0 : (byte)_selectedDisplayIndex,
+                        encodeDirtyRects,
                         losslessOnly: false);
 
                     if (batch.Tiles.Count > 0)
@@ -1619,6 +2364,102 @@ public sealed class RemoteDesktopHostSession : IDisposable
         }
     }
 
+    private void EncodeStandaloneCpuFrame(
+        byte[] bgra,
+        int width,
+        int height,
+        long nowMs,
+        bool preferHardware,
+        ref MfH264StreamEncoder? h264Encoder,
+        ref bool h264Unavailable,
+        ref uint targetBitrate,
+        ref uint currentBitrate,
+        ref bool hasSentFullInitialTileFrame,
+        ref bool hasSentFirstH264Frame,
+        ref int consecutiveMissedIdr,
+        CancellationToken ct)
+    {
+        int evenW = Math.Max(64, width & ~1);
+        int evenH = Math.Max(64, height & ~1);
+        int stride = evenW * 4;
+        bool wantH264 = _qualityPreset != RemoteQualityPreset.CrispRgb && !h264Unavailable;
+
+        if (wantH264 && (h264Encoder is null || h264Encoder.Width != evenW || h264Encoder.Height != evenH))
+        {
+            h264Encoder?.Dispose();
+            targetBitrate = ResolveTargetBitrate(evenW, evenH, _targetFps);
+            currentBitrate = targetBitrate;
+            h264Encoder = MfH264StreamEncoder.TryCreate(evenW, evenH, _targetFps, currentBitrate, preferHardware: preferHardware);
+            if (h264Encoder is null) h264Unavailable = true;
+            hasSentFirstH264Frame = false;
+            consecutiveMissedIdr = 0;
+            _forceKeyFrameRequested = true;
+        }
+        else if (!wantH264 && h264Encoder is not null)
+        {
+            h264Encoder.Dispose();
+            h264Encoder = null;
+        }
+
+        if (h264Encoder is not null)
+        {
+            bool forceIdr = _forceKeyFrameRequested;
+            byte[]? annexB = null;
+            bool isKey = false;
+            if (h264Encoder.SupportsGpuBgraInput)
+            {
+                int slot = h264Encoder.StageCpuBgraFrame(bgra, stride);
+                if (slot >= 0)
+                    annexB = h264Encoder.EncodeStagedNv12Slot(slot, forceIdr, out isKey);
+            }
+            else
+            {
+                annexB = h264Encoder.EncodeBgraFrame(bgra, stride, forceIdr, out isKey);
+            }
+
+            if (forceIdr && annexB is { Length: > 0 } && isKey)
+            {
+                _forceKeyFrameRequested = false;
+                consecutiveMissedIdr = 0;
+            }
+            else if (forceIdr && ++consecutiveMissedIdr >= 3)
+            {
+                h264Encoder.FlushAndRestartForKeyFrame();
+                consecutiveMissedIdr = 0;
+            }
+
+            if (annexB is { Length: > 0 })
+            {
+                hasSentFirstH264Frame = true;
+                uint seq = unchecked((uint)Interlocked.Increment(ref _sentVideoSeq));
+                var flags = RemoteVideoFrameFlags.None;
+                if (isKey) flags |= RemoteVideoFrameFlags.KeyFrame;
+                if (h264Encoder.IsHardware) flags |= RemoteVideoFrameFlags.HardwareEncoded;
+                var msg = new RemoteH264FrameMessage
+                {
+                    FrameSeq = seq,
+                    Width = (ushort)h264Encoder.Width,
+                    Height = (ushort)h264Encoder.Height,
+                    MonitorIndex = 0,
+                    Flags = flags,
+                    CaptureTimestampMs = nowMs,
+                    AnnexBData = annexB
+                };
+                EnqueueMediaFrame(RemoteFrameType.VideoH264Frame, RemoteWireProtocol.EncodeH264Frame(msg), seq, isKey, ct);
+            }
+        }
+        else
+        {
+            hasSentFullInitialTileFrame = true;
+            _forceKeyFrameRequested = false;
+            uint seq = unchecked((uint)Interlocked.Increment(ref _sentVideoSeq));
+            var rects = new List<Rectangle> { new(0, 0, evenW, evenH) };
+            var batch = DirtyTileCodec.EncodeDirtyRects(seq, bgra, evenW, evenH, stride, 0, rects, losslessOnly: false);
+            if (batch.Tiles.Count > 0)
+                EnqueueMediaFrame(RemoteFrameType.DirtyTilesFrame, RemoteWireProtocol.EncodeTileBatch(batch), seq, isKeyFrame: false, ct);
+        }
+    }
+
     private void EnqueueCursorUpdate(RemoteCapturedCursor cursor)
     {
         if (cursor.ShapeChanged && cursor.BgraPixels is { Length: > 0 })
@@ -1636,8 +2477,36 @@ public sealed class RemoteDesktopHostSession : IDisposable
             EnqueueHighControl(RemoteFrameType.CursorShape, RemoteWireProtocol.EncodeCursorShape(shape));
         }
 
-        bool effectiveVisible = cursor.Visible || _isPrivacyScreenActive;
-        var move = new RemoteCursorMoveMessage((short)cursor.X, (short)cursor.Y, effectiveVisible, cursor.ShapeHash);
+        bool isLocked;
+        Rectangle cropRel;
+        lock (_stateLock)
+        {
+            isLocked = _shareScope.IsLocked;
+            cropRel = _activeCropRelPx;
+        }
+
+        int curX = cursor.X;
+        int curY = cursor.Y;
+        bool effectiveVisible;
+        if (isLocked)
+        {
+            curX = cursor.X - cropRel.Left;
+            curY = cursor.Y - cropRel.Top;
+            bool inside = !_isScopePlaceholderActive &&
+                          curX >= 0 && curX < cropRel.Width &&
+                          curY >= 0 && curY < cropRel.Height;
+            effectiveVisible = inside && cursor.Visible;
+        }
+        else
+        {
+            effectiveVisible = cursor.Visible || _isPrivacyScreenActive;
+        }
+
+        var move = new RemoteCursorMoveMessage(
+            (short)Net48Compat.Clamp(curX, short.MinValue, short.MaxValue),
+            (short)Net48Compat.Clamp(curY, short.MinValue, short.MaxValue),
+            effectiveVisible,
+            cursor.ShapeHash);
         EnqueueCursorMove(RemoteWireProtocol.EncodeCursorMove(move));
     }
 

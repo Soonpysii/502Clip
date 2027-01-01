@@ -59,6 +59,24 @@
                                    Foreground="{DynamicResource BrandOrangeBrush}" />
                     </Border>
 
+                    <Border x:Name="ScopeLockBadge"
+                            Visibility="Collapsed"
+                            CornerRadius="6"
+                            Padding="6,2"
+                            Margin="8,0,0,0"
+                            Background="{DynamicResource BrandOrangeSoftBrush}"
+                            BorderBrush="{DynamicResource BrandOrangeBrush}"
+                            BorderThickness="1"
+                            ToolTip="{DynamicResource Str_Remote_ViewerScopeLockedTip}"
+                            VerticalAlignment="Center">
+                        <TextBlock x:Name="ScopeLockBadgeText"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource BrandOrangeBrush}"
+                                   MaxWidth="180"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Border>
+
                     <ComboBox x:Name="DisplayComboBox"
                               Visibility="Collapsed"
                               Height="26"
@@ -115,6 +133,35 @@
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+
+                    <Button x:Name="SubtitleBtn"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="26" Height="26" Padding="9,0" FontSize="11.5"
+                            Margin="0,0,6,0"
+                            Focusable="False"
+                            ToolTip="{DynamicResource Str_Remote_SubTip}"
+                            Click="SubtitleBtn_Click"
+                            MouseRightButtonUp="SubtitleBtn_RightClick">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse x:Name="SubtitleDot"
+                                     Width="6" Height="6"
+                                     Fill="{DynamicResource TextMutedBrush}"
+                                     Margin="0,0,5,0"
+                                     VerticalAlignment="Center" />
+                            <TextBlock x:Name="SubtitleBtnText"
+                                       Text="{DynamicResource Str_Remote_SubBtn}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="SubtitleTextBtn"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Content="{DynamicResource Str_Remote_SubTextBtn}"
+                            MinHeight="26" Height="26" Padding="9,0" FontSize="11.5"
+                            Margin="0,0,6,0"
+                            Focusable="False"
+                            ToolTip="{DynamicResource Str_Remote_SubTextTip}"
+                            Click="SubtitleTextBtn_Click" />
 
                     <Button x:Name="RecordPauseBtn"
                             Visibility="Collapsed"

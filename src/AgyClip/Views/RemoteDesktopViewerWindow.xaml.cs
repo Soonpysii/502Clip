@@ -95,6 +95,12 @@ public partial class RemoteDesktopViewerWindow : Window
     private RemoteDesktopFullscreenBarWindow? _fullscreenBar;
     private RemoteDesktopSessionRecorder? _sessionRecorder;
     private System.Windows.Controls.ContextMenu? _recordAudioMenu;
+    private System.Windows.Controls.ContextMenu? _subtitleMenu;
+    private RemoteSubtitleOverlayManager? _subtitleOverlay;
+    private RemoteLiveSubtitleSession? _subtitleSession;
+    private CancellationTokenSource? _subtitleDownloadCts;
+    private bool _isSubtitleDownloading;
+    private int _subtitleDownloadPct;
     private Window? _floatingToast;
     private TextBlock? _floatingToastText;
     private System.Windows.Controls.Button? _floatingToastActionBtn;
@@ -197,7 +203,11 @@ public partial class RemoteDesktopViewerWindow : Window
         };
         _videoHost.KeyEventReceived += (vk, scan, flags) =>
         {
-            if (_session.GrantedPermission == RemoteAccessPermission.Control && !_keyboardHook.IsInstalled)
+            if (_session.GrantedPermission != RemoteAccessPermission.Control)
+                return;
+            if (_isPrivacyScreenActive && (flags & RemoteKeyFlags.Unicode) == 0 && (vk == 0x5B || vk == 0x5C))
+                return;
+            if (!_keyboardHook.IsInstalled || _isPrivacyScreenActive)
                 _session.SendKeyEvent(vk, scan, flags);
         };
         _videoHost.BeforePasteShortcut += () => BeforePasteShortcut?.Invoke(this, EventArgs.Empty);
@@ -232,7 +242,8 @@ public partial class RemoteDesktopViewerWindow : Window
                 _session.SendReleaseAllInputs();
                 if (_isFullscreen) SetFullscreen(false);
             }),
-            onBeforePasteShortcut: () => BeforePasteShortcut?.Invoke(this, EventArgs.Empty));
+            onBeforePasteShortcut: () => BeforePasteShortcut?.Invoke(this, EventArgs.Empty),
+            isLocalImePassthrough: () => _isPrivacyScreenActive);
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2600) };
         _toastTimer.Tick += (_, _) => HideFloatingToast();
@@ -262,20 +273,44 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.CursorShapeUpdated += OnSessionCursorShapeUpdated;
         _session.CursorMoved += OnSessionCursorMoved;
         _session.PrivacyScreenStateChanged += OnSessionPrivacyScreenStateChanged;
+        _session.SubtitleReceived += OnSessionSubtitleReceived;
         _session.TelemetryUpdated += OnSessionTelemetryUpdated;
         _session.GpuRendererFallbackRequested += OnGpuRendererFallbackRequested;
         _session.Disconnected += OnSessionDisconnected;
 
+        _subtitleOverlay = new RemoteSubtitleOverlayManager(Dispatcher, excludeFromCapture: false);
+        _subtitleOverlay.IsSuppressedByUser = !_settingsStore.Current.RemoteDesktopLiveSubtitlesEnabled;
+        _subtitleSession = new RemoteLiveSubtitleSession(
+            RemoteSubtitleSpeakerRole.Viewer,
+            () => string.IsNullOrWhiteSpace(_settingsStore.Current.AirDropDeviceName) ? Environment.MachineName : _settingsStore.Current.AirDropDeviceName!,
+            () => _settingsStore.Current.RemoteDesktopSubtitleLowCpuMode,
+            payload =>
+            {
+                _subtitleOverlay?.PushSubtitle(payload);
+                _session.SendLiveSubtitle(payload);
+            });
+        _subtitleSession.SetContextHint(_session.HostName);
+        _subtitleSession.MicStateChanged += (_, _) => Dispatcher.BeginInvoke(ApplySubtitleButtonVisuals);
+        _subtitleSession.StatusHint += (_, code) => Dispatcher.BeginInvoke(() => HandleSubtitleStatusHint(code));
+        _settingsStore.SettingsChanged += OnViewerSettingsChanged;
+
         SourceInitialized += OnSourceInitialized;
         Loaded += OnWindowLoaded;
-        LocationChanged += (_, _) => RepositionFloatingToast();
-        SizeChanged += (_, _) => RepositionFloatingToast();
+        LocationChanged += (_, _) => { RepositionFloatingToast(); UpdateSubtitleOverlayAnchor(); };
+        SizeChanged += (_, _) => { RepositionFloatingToast(); UpdateSubtitleOverlayAnchor(); };
         StateChanged += (_, _) =>
         {
             if (WindowState == WindowState.Minimized)
+            {
                 HideFloatingToast();
+                _subtitleOverlay?.SetSuppressedByMinimize(true);
+            }
             else
+            {
+                _subtitleOverlay?.SetSuppressedByMinimize(false);
                 RepositionFloatingToast();
+                UpdateSubtitleOverlayAnchor();
+            }
         };
         Activated += (_, _) => ViewerActivatedForClipboardSync?.Invoke(this, EventArgs.Empty);
         Deactivated += OnWindowDeactivated;
@@ -310,6 +345,7 @@ public partial class RemoteDesktopViewerWindow : Window
         try { ImmAssociateContext(hwnd, IntPtr.Zero); } catch { }
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(WndProc);
+        _subtitleOverlay?.AttachOwner(hwnd);
     }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -329,6 +365,7 @@ public partial class RemoteDesktopViewerWindow : Window
         // Start session AFTER renderer attachment so Frame-0 decodes straight to GPU SwapChain!
         _session.Start();
         _session.RequestKeyFrame();
+        UpdateSubtitleOverlayAnchor();
 
         if (!_usingGpuHost)
         {
@@ -381,7 +418,7 @@ public partial class RemoteDesktopViewerWindow : Window
                 return IntPtr.Zero;
             }
 
-            if (_keyboardHook.IsInstalled)
+            if (_keyboardHook.IsInstalled || _isPrivacyScreenActive)
                 return IntPtr.Zero;
 
             if (_session.GrantedPermission == RemoteAccessPermission.Control && IsActive)
@@ -710,7 +747,11 @@ public partial class RemoteDesktopViewerWindow : Window
             else if (DisplayComboBox.Items.Count > 0)
                 DisplayComboBox.SelectedIndex = 0;
 
-            DisplayComboBox.Visibility = topo.Displays.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            ScopeLockBadge.Visibility = topo.IsShareScopeLocked ? Visibility.Visible : Visibility.Collapsed;
+            if (topo.IsShareScopeLocked)
+                ScopeLockBadgeText.Text = AppLocalization.F("Str_Remote_ViewerScopeLockedFmt", topo.ShareScopeLabel);
+
+            DisplayComboBox.Visibility = (!topo.IsShareScopeLocked && topo.Displays.Count > 1) ? Visibility.Visible : Visibility.Collapsed;
             UpdateElevationWarningUi(topo.IsForegroundElevated, topo.IsSecureDesktop, topo.IsSystemServiceActive);
             _fullscreenBar?.UpdateDisplays(topo);
         }
@@ -772,11 +813,239 @@ public partial class RemoteDesktopViewerWindow : Window
 
     private void PinToolbarToggle_Click(object sender, RoutedEventArgs e) { }
     private void PrivacyScreenBtn_Click(object sender, RoutedEventArgs e) => TogglePrivacyScreen();
+    private void SubtitleBtn_Click(object sender, RoutedEventArgs e) => ToggleSubtitleMic();
+    private void SubtitleTextBtn_Click(object sender, RoutedEventArgs e) => OpenSubtitleQuickInput();
+    private void SubtitleBtn_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        OpenSubtitleContextMenu();
+        e.Handled = true;
+    }
     private void RecordPauseBtn_Click(object sender, RoutedEventArgs e) => ToggleRecordingPause();
     private void RecordBtn_Click(object sender, RoutedEventArgs e) => ToggleRecording();
     private void FullscreenBtn_Click(object sender, RoutedEventArgs e) => SetFullscreen(!_isFullscreen);
     private void FullscreenTopTrigger_MouseEnter(object sender, MouseEventArgs e) { }
     private void CanvasViewport_MouseMove(object sender, MouseEventArgs e) { }
+
+    private void OnSessionSubtitleReceived(object? sender, RemoteLiveSubtitlePayload payload)
+    {
+        if (_sessionTornDown != 0) return;
+        _subtitleOverlay?.PushSubtitle(payload);
+    }
+
+    private async void ToggleSubtitleMic()
+    {
+        if (_sessionTornDown != 0 || _subtitleSession is null || _isSubtitleDownloading)
+            return;
+
+        if (_subtitleSession.IsMicRunning)
+        {
+            _subtitleSession.StopMic();
+            ShowViewerToast(AppLocalization.T("Str_Remote_SubToastMicOff"), durationMs: 1800);
+            if (_usingGpuHost) _videoHost.FocusHost();
+            return;
+        }
+
+        if (_subtitleOverlay is not null && _subtitleOverlay.IsSuppressedByUser)
+            _subtitleOverlay.IsSuppressedByUser = false;
+
+        var install = TinyAsrModelManager.InspectInstallation();
+        if (!install.HasNativeDll)
+        {
+            ShowViewerToast(AppLocalization.T("Str_Remote_SubModelMissingDll"), durationMs: 3800);
+            return;
+        }
+
+        if (!install.IsReady)
+        {
+            _isSubtitleDownloading = true;
+            _subtitleDownloadPct = 0;
+            ApplySubtitleButtonVisuals();
+            ShowViewerToast(AppLocalization.T("Str_Remote_SubToastDownloading"), durationMs: 3000);
+
+            _subtitleDownloadCts?.Cancel();
+            _subtitleDownloadCts?.Dispose();
+            _subtitleDownloadCts = new CancellationTokenSource();
+            var ct = _subtitleDownloadCts.Token;
+
+            var progress = new Progress<double>(pct =>
+            {
+                if (_sessionTornDown != 0) return;
+                _subtitleDownloadPct = (int)Math.Round(Math.Max(0, Math.Min(100, pct)));
+                ApplySubtitleButtonVisuals();
+            });
+
+            var (dlOk, dlErr, _) = await TinyAsrModelManager.DownloadAndInstallAsync(progress, ct);
+            _isSubtitleDownloading = false;
+            ApplySubtitleButtonVisuals();
+            if (_sessionTornDown != 0) return;
+
+            if (!dlOk)
+            {
+                ShowViewerToast(AppLocalization.F("Str_Remote_SubToastDownloadFailFmt", dlErr ?? "Error"), durationMs: 4200);
+                return;
+            }
+            ShowViewerToast(AppLocalization.T("Str_Remote_SubToastDownloadDone"), durationMs: 2200);
+        }
+
+        _subtitleSession.SetContextHint(_session.HostName);
+        var (started, errCode) = await _subtitleSession.StartMicAsync();
+        if (_sessionTornDown != 0) return;
+
+        ApplySubtitleButtonVisuals();
+        if (started)
+            ShowViewerToast(AppLocalization.T("Str_Remote_SubToastMicOn"), durationMs: 2400);
+        else
+            HandleSubtitleStatusHint(errCode ?? "EngineError");
+
+        if (_usingGpuHost) _videoHost.FocusHost();
+    }
+
+    private void HandleSubtitleStatusHint(string code)
+    {
+        if (_sessionTornDown != 0) return;
+        string msg = code switch
+        {
+            "NoMicrophone" => AppLocalization.T("Str_Remote_SubToastNoMic"),
+            "ModelMissing" => AppLocalization.T("Str_Remote_SubModelMissing"),
+            "MissingDll" => AppLocalization.T("Str_Remote_SubModelMissingDll"),
+            _ => AppLocalization.T("Str_Remote_SubToastEngineError")
+        };
+        ShowViewerToast(msg, durationMs: 3600);
+    }
+
+    private void OpenSubtitleContextMenu()
+    {
+        var menu = new System.Windows.Controls.ContextMenu();
+        bool micOn = _subtitleSession?.IsMicRunning == true;
+        var micItem = new System.Windows.Controls.MenuItem
+        {
+            Header = AppLocalization.T(micOn ? "Str_Remote_SubMenuMicOff" : "Str_Remote_SubMenuMicOn")
+        };
+        micItem.Click += (_, _) => ToggleSubtitleMic();
+        menu.Items.Add(micItem);
+
+        var textItem = new System.Windows.Controls.MenuItem
+        {
+            Header = AppLocalization.T("Str_Remote_SubMenuQuickText")
+        };
+        textItem.Click += (_, _) => OpenSubtitleQuickInput();
+        menu.Items.Add(textItem);
+
+        bool hidden = _subtitleOverlay?.IsSuppressedByUser == true;
+        var visItem = new System.Windows.Controls.MenuItem
+        {
+            Header = AppLocalization.T(hidden ? "Str_Remote_SubMenuShowBar" : "Str_Remote_SubMenuHideBar")
+        };
+        visItem.Click += (_, _) =>
+        {
+            if (_subtitleOverlay is not null)
+                _subtitleOverlay.IsSuppressedByUser = !hidden;
+        };
+        menu.Items.Add(visItem);
+
+        _subtitleMenu = menu;
+        menu.PlacementTarget = _isFullscreen && _fullscreenBar is not null ? _fullscreenBar.SubtitleBtn : SubtitleBtn;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void OnViewerSettingsChanged(object? sender, AppSettings settings) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_sessionTornDown != 0) return;
+            if (_subtitleOverlay is not null)
+                _subtitleOverlay.IsSuppressedByUser = !settings.RemoteDesktopLiveSubtitlesEnabled;
+        });
+
+    private void OpenSubtitleQuickInput()
+    {
+        if (_sessionTornDown != 0 || _subtitleSession is null) return;
+        _keyboardHook.SetEnabled(false);
+        _videoHost.SetSuppressKeyboardForwarding(false);
+        _session.SendReleaseAllInputs();
+
+        var input = new RemoteSubtitleQuickInputWindow(
+            text =>
+            {
+                if (_subtitleOverlay is not null && _subtitleOverlay.IsSuppressedByUser)
+                    _subtitleOverlay.IsSuppressedByUser = false;
+                _subtitleSession?.SendTypedSubtitle(text);
+            },
+            excludeFromCapture: false,
+            owner: this);
+        input.Closed += (_, _) =>
+        {
+            if (_sessionTornDown == 0 && _isFullscreen && IsActive &&
+                _session.GrantedPermission == RemoteAccessPermission.Control)
+            {
+                _videoHost.SetSuppressKeyboardForwarding(!_isPrivacyScreenActive);
+                _keyboardHook.SetEnabled(true);
+            }
+            if (_sessionTornDown == 0 && _usingGpuHost)
+                _videoHost.FocusHost();
+        };
+        input.Show();
+    }
+
+    private void ApplySubtitleButtonVisuals()
+    {
+        bool micOn = _subtitleSession?.IsMicRunning == true;
+        if (_isSubtitleDownloading)
+        {
+            SubtitleBtn.IsEnabled = false;
+            SubtitleDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x6B, 0x00));
+            SubtitleBtnText.Text = AppLocalization.F("Str_Remote_SubBtnDownloadingFmt", _subtitleDownloadPct);
+            SubtitleBtn.ClearValue(BackgroundProperty);
+            SubtitleBtn.ClearValue(BorderBrushProperty);
+            SubtitleBtn.ClearValue(ForegroundProperty);
+            SubtitleBtnText.FontWeight = FontWeights.Normal;
+        }
+        else if (micOn)
+        {
+            SubtitleBtn.IsEnabled = true;
+            SubtitleDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x6B, 0x00));
+            SubtitleBtnText.Text = AppLocalization.T("Str_Remote_SubBtnOn");
+            SubtitleBtn.SetResourceReference(BackgroundProperty, "BrandOrangeSoftBrush");
+            SubtitleBtn.SetResourceReference(BorderBrushProperty, "BrandOrangeBrush");
+            SubtitleBtn.SetResourceReference(ForegroundProperty, "BrandOrangeBrush");
+            SubtitleBtnText.FontWeight = FontWeights.SemiBold;
+        }
+        else
+        {
+            SubtitleBtn.IsEnabled = true;
+            SubtitleDot.Fill = TryFindResource("TextMutedBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Gray;
+            SubtitleBtnText.Text = AppLocalization.T("Str_Remote_SubBtn");
+            SubtitleBtn.ClearValue(BackgroundProperty);
+            SubtitleBtn.ClearValue(BorderBrushProperty);
+            SubtitleBtn.ClearValue(ForegroundProperty);
+            SubtitleBtnText.FontWeight = FontWeights.Normal;
+        }
+        _fullscreenBar?.UpdateSubtitleState(micOn, _isSubtitleDownloading, _subtitleDownloadPct);
+    }
+
+    private void UpdateSubtitleOverlayAnchor()
+    {
+        if (_subtitleOverlay is null || _sessionTornDown != 0) return;
+        try
+        {
+            if (_isFullscreen)
+            {
+                _subtitleOverlay.UpdateAnchorScreenRect(Rectangle.FromLTRB(
+                    _fullscreenMonPx.Left, _fullscreenMonPx.Top, _fullscreenMonPx.Right, _fullscreenMonPx.Bottom));
+                return;
+            }
+            if (PresentationSource.FromVisual(CanvasViewportGrid) is not null &&
+                CanvasViewportGrid.ActualWidth > 0 && CanvasViewportGrid.ActualHeight > 0)
+            {
+                var p0 = CanvasViewportGrid.PointToScreen(new Point(0, 0));
+                var p1 = CanvasViewportGrid.PointToScreen(new Point(CanvasViewportGrid.ActualWidth, CanvasViewportGrid.ActualHeight));
+                _subtitleOverlay.UpdateAnchorScreenRect(Rectangle.FromLTRB(
+                    (int)Math.Round(p0.X), (int)Math.Round(p0.Y),
+                    (int)Math.Round(p1.X), (int)Math.Round(p1.Y)));
+            }
+        }
+        catch { }
+    }
 
     private void TogglePrivacyScreen()
     {
@@ -803,6 +1072,11 @@ public partial class RemoteDesktopViewerWindow : Window
             _isPrivacyScreenPending = false;
             _isPrivacyScreenActive = state.IsActive;
             _videoHost.ForceVisibleCursor = _isPrivacyScreenActive;
+            _videoHost.UseLocalImeForUnicodeInput = _isPrivacyScreenActive;
+            if (_keyboardHook.IsInstalled)
+                _videoHost.SetSuppressKeyboardForwarding(!_isPrivacyScreenActive);
+            if (_isPrivacyScreenActive && IsActive)
+                _videoHost.FocusHost();
             _videoHost.SyncCursorOverlayToRenderer();
             ApplyPrivacyScreenVisuals();
 
@@ -822,11 +1096,12 @@ public partial class RemoteDesktopViewerWindow : Window
                     "LocalEscape" => "Str_Remote_ToastPrivacyLocalEscape",
                     "UnsupportedOs" => "Str_Remote_ToastPrivacyUnsupported",
                     "PermissionDenied" => "Str_Remote_ToastPrivacyDenied",
+                    "ScopeLocked" => "Str_Remote_ToastPrivacyScopeLocked",
                     "Failed" => "Str_Remote_ToastPrivacyFailed",
                     _ => state.IsActive ? "Str_Remote_ToastPrivacyEnabled" : "Str_Remote_ToastPrivacyDisabled"
                 };
                 msg = AppLocalization.T(msgKey);
-                if (state.ReasonCode is "UnsupportedOs" or "PermissionDenied" or "Failed" or "LocalEscape")
+                if (state.ReasonCode is "UnsupportedOs" or "PermissionDenied" or "ScopeLocked" or "Failed" or "LocalEscape")
                     durationMs = 4000;
             }
             ShowViewerToast(msg, durationMs: durationMs);
@@ -1119,7 +1394,7 @@ public partial class RemoteDesktopViewerWindow : Window
 
             if (_session.GrantedPermission == RemoteAccessPermission.Control)
             {
-                _videoHost.SetSuppressKeyboardForwarding(true);
+                _videoHost.SetSuppressKeyboardForwarding(!_isPrivacyScreenActive);
                 _keyboardHook.SetEnabled(true);
             }
         }
@@ -1144,6 +1419,8 @@ public partial class RemoteDesktopViewerWindow : Window
             }
         }
         UpdateElevationWarningUi(_lastIsForegroundElevated, _lastIsSecureDesktop, _lastIsSystemServiceActive);
+        _subtitleOverlay?.SetTopmost(_isFullscreen);
+        UpdateSubtitleOverlayAnchor();
         RepositionFloatingToast();
     }
 
@@ -1155,6 +1432,7 @@ public partial class RemoteDesktopViewerWindow : Window
             _fullscreenBar.UpdateTelemetry(TelemetryText.Text);
             _fullscreenBar.SetPrivacyButtonVisible(_session.GrantedPermission == RemoteAccessPermission.Control);
             _fullscreenBar.UpdatePrivacyScreenState(_isPrivacyScreenActive, _isPrivacyScreenPending);
+            _fullscreenBar.UpdateSubtitleState(_subtitleSession?.IsMicRunning == true, _isSubtitleDownloading, _subtitleDownloadPct);
             _fullscreenBar.UpdateRecordingState(_sessionRecorder is not null, _sessionRecorder?.Elapsed ?? TimeSpan.Zero, _isRecordingFinalizing, _recordDotVisible, _sessionRecorder?.IsPaused == true);
             _fullscreenBar.CenterOnMonitor(monDip);
             return;
@@ -1177,7 +1455,10 @@ public partial class RemoteDesktopViewerWindow : Window
             ToggleRecordingPause,
             StopRecordingAsync,
             () => SetFullscreen(false),
-            () => { _session.Disconnect("ViewerClosed"); Close(); })
+            () => { _session.Disconnect("ViewerClosed"); Close(); },
+            onToggleSubtitleMic: ToggleSubtitleMic,
+            onOpenSubtitleText: OpenSubtitleQuickInput,
+            onOpenSubtitleMenu: OpenSubtitleContextMenu)
         {
             Owner = this
         };
@@ -1185,6 +1466,7 @@ public partial class RemoteDesktopViewerWindow : Window
         _fullscreenBar.UpdateTelemetry(TelemetryText.Text);
         _fullscreenBar.SetPrivacyButtonVisible(_session.GrantedPermission == RemoteAccessPermission.Control);
         _fullscreenBar.UpdatePrivacyScreenState(_isPrivacyScreenActive, _isPrivacyScreenPending);
+        _fullscreenBar.UpdateSubtitleState(_subtitleSession?.IsMicRunning == true, _isSubtitleDownloading, _subtitleDownloadPct);
         _fullscreenBar.UpdateRecordingState(_sessionRecorder is not null, _sessionRecorder?.Elapsed ?? TimeSpan.Zero, _isRecordingFinalizing, _recordDotVisible, _sessionRecorder?.IsPaused == true);
     }
 
@@ -1214,7 +1496,7 @@ public partial class RemoteDesktopViewerWindow : Window
             return;
         }
 
-        if (_fullscreenBar.IsPinned || _fullscreenBar.IsMouseOver || _fullscreenBar.IsRecordMenuOpen || (onMon && dy <= 48))
+        if (_fullscreenBar.IsPinned || _fullscreenBar.IsMouseOver || _fullscreenBar.IsRecordMenuOpen || _subtitleMenu?.IsOpen == true || (onMon && dy <= 48))
         {
             _fullscreenLastTopHoverMs = now;
             return;
@@ -1490,7 +1772,16 @@ public partial class RemoteDesktopViewerWindow : Window
             catch { }
         }
 
+        _settingsStore.SettingsChanged -= OnViewerSettingsChanged;
         _keyboardHook.Dispose();
+        _subtitleDownloadCts?.Cancel();
+        _subtitleDownloadCts?.Dispose();
+        _subtitleDownloadCts = null;
+        _subtitleSession?.Dispose();
+        _subtitleSession = null;
+        _subtitleOverlay?.Dispose();
+        _subtitleOverlay = null;
+        TinyAsrEngine.ReleaseIdleModels();
         CloseFloatingToast();
         CloseFullscreenBar();
         _hwndSource?.RemoveHook(WndProc);
@@ -1499,6 +1790,7 @@ public partial class RemoteDesktopViewerWindow : Window
         _session.CursorShapeUpdated -= OnSessionCursorShapeUpdated;
         _session.CursorMoved -= OnSessionCursorMoved;
         _session.PrivacyScreenStateChanged -= OnSessionPrivacyScreenStateChanged;
+        _session.SubtitleReceived -= OnSessionSubtitleReceived;
         _session.TelemetryUpdated -= OnSessionTelemetryUpdated;
         _session.GpuRendererFallbackRequested -= OnGpuRendererFallbackRequested;
         _session.Disconnected -= OnSessionDisconnected;

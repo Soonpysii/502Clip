@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using AgyClip.Models;
 using AgyClip.Native;
 using AgyClip.Services;
+using AgyClip.Services.RemoteDesktop;
 using AgyClip.ViewModels;
 using AgyClip.Views.Controls;
 using ContextMenu = System.Windows.Controls.ContextMenu;
@@ -34,6 +35,7 @@ public sealed class AirDropWindowController : IDisposable
     private readonly AirDropPanelView _panelView;
     private readonly Action<string> _showToast;
     private readonly Action _openAirDropTab;
+    private readonly Action<bool>? _onModalDialogStateChanged;
     private readonly Dispatcher _dispatcher;
     private readonly Dictionary<string, AirDropIncomingWindow> _incomingPopups = new(StringComparer.OrdinalIgnoreCase);
     private readonly RemoteDesktopWindowController? _remoteDesktopController;
@@ -72,6 +74,7 @@ public sealed class AirDropWindowController : IDisposable
         _panelView = panelView;
         _showToast = showToast;
         _openAirDropTab = openAirDropTab;
+        _onModalDialogStateChanged = onModalDialogStateChanged;
         _dispatcher = hostWindow.Dispatcher;
 
         _airDropService.LocalIdentityProvider = BuildLocalIdentity;
@@ -97,13 +100,21 @@ public sealed class AirDropWindowController : IDisposable
             _panelView.RemoteControlRequested += OnRemoteControlRequested;
             _panelView.RemoteRevokeAuthRequested += OnRemoteRevokeAuthRequested;
             _panelView.RemoteHostDisconnectRequested += OnRemoteHostDisconnectRequested;
+            _panelView.RemoteHostSubtitleToggleRequested += OnRemoteHostSubtitleToggleRequested;
+            _panelView.RemoteHostSubtitleQuickTextRequested += OnRemoteHostSubtitleQuickTextRequested;
+            _panelView.RemoteShareScopePickRequested += OnRemoteShareScopePickRequested;
+            _panelView.RemoteShareScopeClearRequested += OnRemoteShareScopeClearRequested;
             _panelView.RemoteViewerDisconnectRequested += OnRemoteViewerDisconnectRequested;
             _panelView.RemoteViewerWatchRequested += OnRemoteViewerWatchRequested;
             _airDropService.RemoteDesktop.HostSessionStarted += OnRemoteHostSessionStarted;
             _airDropService.RemoteDesktop.HostSessionUpdated += OnRemoteHostSessionUpdated;
             _airDropService.RemoteDesktop.HostSessionEnded += OnRemoteHostSessionEnded;
+            _airDropService.RemoteDesktop.HostShareScopeChanged += OnRemoteHostShareScopeChanged;
+            _airDropService.RemoteDesktop.HostSubtitleMicStateChanged += OnRemoteHostSubtitleMicStateChanged;
             _airDropService.RemoteDesktop.ViewerSessionsChanged += OnRemoteViewerSessionsChanged;
             _panelView.UpdateRemoteHostStatus(_airDropService.RemoteDesktop.ActiveHostSessionInfo);
+            _panelView.UpdateRemoteHostSubtitleMicState(_airDropService.RemoteDesktop.IsHostSubtitleMicActive);
+            _panelView.UpdateRemoteShareScope(_airDropService.RemoteDesktop.CurrentHostShareScope);
             _panelView.UpdateRemoteViewerSessions(_airDropService.RemoteDesktop.GetActiveViewerSessionInfos());
         }
         if (_airDropService.Kvm is not null)
@@ -160,6 +171,7 @@ public sealed class AirDropWindowController : IDisposable
 
     public int OnlinePeerCount => _airDropService.GetPeers().Count;
     public bool IsEnabled => _airDropService.IsEnabled;
+    public RemoteDesktopService? RemoteDesktopService => _airDropService.RemoteDesktop;
 
     public void RefreshLocalIdentity()
     {
@@ -316,6 +328,28 @@ public sealed class AirDropWindowController : IDisposable
 
     private void OnRemoteHostDisconnectRequested(object? sender, EventArgs e) =>
         _remoteDesktopController?.DisconnectActiveHostSession();
+
+    private void OnRemoteHostSubtitleToggleRequested(object? sender, EventArgs e) =>
+        _airDropService.RemoteDesktop?.RequestToggleHostSubtitleMic();
+
+    private void OnRemoteHostSubtitleQuickTextRequested(object? sender, EventArgs e) =>
+        _airDropService.RemoteDesktop?.RequestHostTypedSubtitle();
+
+    private void OnRemoteHostSubtitleMicStateChanged(object? sender, bool active) =>
+        _dispatcher.BeginInvoke(() => _panelView.UpdateRemoteHostSubtitleMicState(active));
+
+    private void OnRemoteShareScopePickRequested(object? sender, EventArgs e)
+    {
+        var remote = _airDropService.RemoteDesktop;
+        if (remote is not null)
+            _ = RemoteShareRegionPickerWindow.PickAndApplyAsync(remote, _hostWindow, _onModalDialogStateChanged);
+    }
+
+    private void OnRemoteShareScopeClearRequested(object? sender, EventArgs e) =>
+        _airDropService.RemoteDesktop?.ClearHostShareScope();
+
+    private void OnRemoteHostShareScopeChanged(object? sender, RemoteShareScope scope) =>
+        _dispatcher.BeginInvoke(() => _panelView.UpdateRemoteShareScope(scope));
 
     private void OnRemoteViewerDisconnectRequested(object? sender, string? hostDeviceId)
     {
@@ -686,6 +720,10 @@ public sealed class AirDropWindowController : IDisposable
         _panelView.RemoteControlRequested -= OnRemoteControlRequested;
         _panelView.RemoteRevokeAuthRequested -= OnRemoteRevokeAuthRequested;
         _panelView.RemoteHostDisconnectRequested -= OnRemoteHostDisconnectRequested;
+        _panelView.RemoteHostSubtitleToggleRequested -= OnRemoteHostSubtitleToggleRequested;
+        _panelView.RemoteHostSubtitleQuickTextRequested -= OnRemoteHostSubtitleQuickTextRequested;
+        _panelView.RemoteShareScopePickRequested -= OnRemoteShareScopePickRequested;
+        _panelView.RemoteShareScopeClearRequested -= OnRemoteShareScopeClearRequested;
         _panelView.RemoteViewerDisconnectRequested -= OnRemoteViewerDisconnectRequested;
         _panelView.RemoteViewerWatchRequested -= OnRemoteViewerWatchRequested;
         if (_airDropService.RemoteDesktop is not null)
@@ -693,6 +731,8 @@ public sealed class AirDropWindowController : IDisposable
             _airDropService.RemoteDesktop.HostSessionStarted -= OnRemoteHostSessionStarted;
             _airDropService.RemoteDesktop.HostSessionUpdated -= OnRemoteHostSessionUpdated;
             _airDropService.RemoteDesktop.HostSessionEnded -= OnRemoteHostSessionEnded;
+            _airDropService.RemoteDesktop.HostShareScopeChanged -= OnRemoteHostShareScopeChanged;
+            _airDropService.RemoteDesktop.HostSubtitleMicStateChanged -= OnRemoteHostSubtitleMicStateChanged;
             _airDropService.RemoteDesktop.ViewerSessionsChanged -= OnRemoteViewerSessionsChanged;
         }
         _panelView.KvmConnectRequested -= OnKvmConnectRequested;

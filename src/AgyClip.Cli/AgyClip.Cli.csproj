@@ -12,7 +12,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>502clip-cli</AssemblyName>
     <RootNamespace>AgyClip.Cli</RootNamespace>
-    <Version>2.9.0</Version>
+    <Version>2.10.0</Version>
     <Authors>SoonpySii</Authors>
     <Company>SoonpySii</Company>
     <Product>502Clip CLI</Product>

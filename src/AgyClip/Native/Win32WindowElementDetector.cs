@@ -126,6 +126,7 @@ public static class Win32WindowElementDetector
         private readonly ConcurrentDictionary<(IntPtr Hwnd, int CellX, int CellY), IReadOnlyList<Rectangle>> _childCache = new();
 
         public Rectangle VirtualBoundsPx => _virtualBoundsPx;
+        public IReadOnlyList<TopWindowEntry> TopWindows => _topWindows;
         public IReadOnlyList<SnapTarget> FlatTargets => _flatTargets;
         public IReadOnlyList<Rectangle> MonitorBoundsRelPx => _monitorBoundsRelPx;
 

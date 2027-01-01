@@ -59,7 +59,7 @@ public sealed class TrayContextMenuTests
                 Assert.Equal(4, separators.Count);
 
                 var items = menu.Items.OfType<MenuItem>().ToList();
-                Assert.Equal(14, items.Count);
+                Assert.Equal(15, items.Count);
 
                 // Group 1: Core quick actions with shortcut hints
                 Assert.Equal("Alt+V", items[0].InputGestureText);
@@ -67,7 +67,7 @@ public sealed class TrayContextMenuTests
                 Assert.Equal("Alt+A", items[2].InputGestureText);
                 Assert.Equal("Alt×2", items[3].InputGestureText);
 
-                // Group 2: Display mode submenu
+                // Group 2: Display mode submenu + lock share scope action
                 var modeMenu = items[5];
                 Assert.Equal(AppLocalization.T("Str_TrayDisplayMode"), modeMenu.Header);
                 var modeItems = modeMenu.Items.OfType<MenuItem>().ToList();
@@ -78,12 +78,13 @@ public sealed class TrayContextMenuTests
                 Assert.False(modeItems[2].IsChecked);
                 modeItems[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, modeItems[2]));
                 Assert.Equal(WindowDisplayMode.CompactVertical, selectedMode);
+                Assert.Equal(AppLocalization.T("Str_TrayLockRemoteScope"), items[7].Header);
 
                 // Group 3: State toggles
-                var autoPasteItem = items[7];
-                var autoCaptureItem = items[8];
-                var airDropToggleItem = items[9];
-                var keepAwakeItem = items[10];
+                var autoPasteItem = items[8];
+                var autoCaptureItem = items[9];
+                var airDropToggleItem = items[10];
+                var keepAwakeItem = items[11];
 
                 Assert.True(autoPasteItem.IsCheckable && autoPasteItem.IsChecked);
                 Assert.True(autoCaptureItem.IsCheckable && !autoCaptureItem.IsChecked);
@@ -139,7 +140,7 @@ public sealed class TrayContextMenuTests
                 Assert.Equal(5, zhMenu.Items.OfType<Separator>().Count());
 
                 var zhItems = zhMenu.Items.OfType<MenuItem>().ToList();
-                Assert.Equal(17, zhItems.Count);
+                Assert.Equal(18, zhItems.Count);
 
                 var remotePanel = Assert.IsType<StackPanel>(zhItems[0].Header);
                 Assert.Single(remotePanel.Children.OfType<Ellipse>());
@@ -173,7 +174,60 @@ public sealed class TrayContextMenuTests
                 Assert.Equal(AppLocalization.F("Str_TrayDisconnectViewerFmt", "DESKTOP-D861L5L"), enViewerText);
                 Assert.Equal(AppLocalization.T("Str_TrayShowHide"), enItems[3].Header);
                 Assert.Equal("Show / Hide", enItems[3].Header);
-                Assert.Equal("Quit", enItems[16].Header);
+                Assert.Equal("Quit", enItems[17].Header);
+            }
+            finally
+            {
+                AppLocalization.SetLanguage(prevLang);
+            }
+        });
+    }
+
+    [Fact]
+    public void Build_LockedShareScope_ShowsUnlockItemAndSwitchesGroup2Label()
+    {
+        RunOnSta(() =>
+        {
+            string prevLang = AppLocalization.CurrentLanguage;
+            try
+            {
+                AppLocalization.SetLanguage("zh-CN");
+                bool cleared = false;
+                bool configured = false;
+                var state = new TrayMenuSnapshot
+                {
+                    ActiveRemoteShareScopeLabel = "LabVIEW",
+                    TranslateHotkey = "Alt×2"
+                };
+                var callbacks = new TrayMenuCallbacks
+                {
+                    OnClearRemoteShareScope = () => cleared = true,
+                    OnConfigureRemoteShareScope = () => configured = true
+                };
+
+                var zhMenu = TrayContextMenuBuilder.Build(state, callbacks);
+                Assert.Equal(5, zhMenu.Items.OfType<Separator>().Count());
+                var zhItems = zhMenu.Items.OfType<MenuItem>().ToList();
+                Assert.Equal(16, zhItems.Count);
+
+                var unlockHeader = Assert.IsType<StackPanel>(zhItems[0].Header);
+                Assert.Single(unlockHeader.Children.OfType<Ellipse>());
+                Assert.Contains("LabVIEW", Assert.Single(unlockHeader.Children.OfType<TextBlock>()).Text);
+
+                zhItems[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, zhItems[0]));
+                Assert.True(cleared);
+
+                var changeItem = zhItems[8];
+                Assert.Equal(AppLocalization.T("Str_TrayChangeRemoteScope"), changeItem.Header);
+                changeItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, changeItem));
+                Assert.True(configured);
+
+                AppLocalization.SetLanguage("en-US");
+                var enMenu = TrayContextMenuBuilder.Build(state, callbacks);
+                var enItems = enMenu.Items.OfType<MenuItem>().ToList();
+                var enUnlockText = Assert.Single(Assert.IsType<StackPanel>(enItems[0].Header).Children.OfType<TextBlock>()).Text;
+                Assert.Equal(AppLocalization.F("Str_TrayClearRemoteScopeFmt", "LabVIEW"), enUnlockText);
+                Assert.Equal(AppLocalization.T("Str_TrayChangeRemoteScope"), enItems[8].Header);
             }
             finally
             {

@@ -281,6 +281,74 @@
                             </Grid>
                         </Border>
 
+                        <Border Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                    <TextBlock Text="{DynamicResource Str_Remote_ScopeSectionTitle}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                        <Ellipse x:Name="RemoteShareScopeDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBlock x:Name="RemoteShareScopeStatusText" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="PickRemoteShareScopeBtn"
+                                            Content="{DynamicResource Str_Remote_ScopeBtnPick}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            MinHeight="26" Height="26" Padding="11,0" FontSize="11"
+                                            Click="PickRemoteShareScope_Click" />
+                                    <Button x:Name="ClearRemoteShareScopeBtn"
+                                            Content="{DynamicResource Str_Remote_ScopeBtnClear}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            MinHeight="26" Height="26" Padding="10,0" FontSize="11"
+                                            Margin="6,0,0,0"
+                                            Visibility="Collapsed"
+                                            Click="ClearRemoteShareScope_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Border Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="{DynamicResource Str_Remote_SubSettingsTitle}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6" />
+                                <CheckBox x:Name="RemoteLiveSubtitlesCheckBox" Content="{DynamicResource Str_Remote_SubOptEnabled}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6" />
+                                <CheckBox x:Name="RemoteSubtitleLowCpuCheckBox" Content="{DynamicResource Str_Remote_SubOptLowCpu}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
+                                <TextBlock x:Name="SubtitleModelStatusText" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                <ProgressBar x:Name="SubtitleModelProgressBar"
+                                             Height="5"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Margin="0,0,0,8"
+                                             Visibility="Collapsed"
+                                             Foreground="{DynamicResource BrandOrangeBrush}"
+                                             Background="{DynamicResource BgSecondaryBrush}"
+                                             BorderThickness="0" />
+                                <WrapPanel>
+                                    <Button x:Name="DownloadSubtitleModelBtn"
+                                            Content="{DynamicResource Str_Remote_SubBtnDownload}"
+                                            Style="{StaticResource PrimaryButtonStyle}"
+                                            MinHeight="26" Height="26" Padding="11,0" FontSize="11"
+                                            Margin="0,0,6,0"
+                                            Click="DownloadSubtitleModel_Click" />
+                                    <Button x:Name="ImportSubtitleModelBtn"
+                                            Content="{DynamicResource Str_Remote_SubBtnImport}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            MinHeight="26" Height="26" Padding="11,0" FontSize="11"
+                                            Margin="0,0,6,0"
+                                            Click="ImportSubtitleModel_Click" />
+                                    <Button x:Name="UninstallSubtitleModelBtn"
+                                            Content="{DynamicResource Str_Remote_SubBtnUninstall}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            MinHeight="26" Height="26" Padding="11,0" FontSize="11"
+                                            Visibility="Collapsed"
+                                            Click="UninstallSubtitleModel_Click" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
                         <Border Background="{DynamicResource BgPrimaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,14">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,6" LastChildFill="False">

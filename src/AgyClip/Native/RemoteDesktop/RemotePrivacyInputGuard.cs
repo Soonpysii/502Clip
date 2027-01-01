@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using AgyClip.Infrastructure;
 
 namespace AgyClip.Native.RemoteDesktop;
 
@@ -141,12 +142,14 @@ public sealed class RemotePrivacyInputGuard : IDisposable
         _physAltDown = false;
         Interlocked.Exchange(ref _escapeDispatched, 0);
 
-        using var proc = Process.GetCurrentProcess();
-        using var mod = proc.MainModule;
-        IntPtr hMod = mod is not null ? GetModuleHandle(mod.ModuleName) : IntPtr.Zero;
+        IntPtr hMod = GetModuleHandle(null);
 
         _keyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyboardProc, hMod, 0);
+        if (_keyboardHook == IntPtr.Zero)
+            AppLogger.LogError("RemotePrivacyInputGuard.Install", new InvalidOperationException($"WH_KEYBOARD_LL SetWindowsHookEx failed (LastErr={Marshal.GetLastWin32Error()})."));
         _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
+        if (_mouseHook == IntPtr.Zero)
+            AppLogger.LogError("RemotePrivacyInputGuard.Install", new InvalidOperationException($"WH_MOUSE_LL SetWindowsHookEx failed (LastErr={Marshal.GetLastWin32Error()})."));
     }
 
     public void Uninstall()

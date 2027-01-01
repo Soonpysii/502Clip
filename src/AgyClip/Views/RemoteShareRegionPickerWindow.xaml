@@ -1,0 +1,138 @@
+<Window x:Class="AgyClip.Views.RemoteShareRegionPickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        WindowStartupLocation="Manual"
+        ResizeMode="NoResize"
+        Topmost="True"
+        ShowInTaskbar="False"
+        AllowsTransparency="False"
+        Background="#111111"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
+
+    <Grid x:Name="RootGrid"
+          Background="#111111"
+          ClipToBounds="True"
+          MouseLeftButtonDown="RootGrid_MouseLeftButtonDown"
+          MouseMove="RootGrid_MouseMove"
+          MouseLeftButtonUp="RootGrid_MouseLeftButtonUp"
+          MouseRightButtonUp="RootGrid_MouseRightButtonUp">
+
+        <Image x:Name="DesktopImage"
+               Stretch="Fill"
+               SnapsToDevicePixels="True"
+               RenderOptions.BitmapScalingMode="NearestNeighbor" />
+
+        <!-- 4-rectangle outside dim mask (pure 2D, zero shaders) -->
+        <Canvas x:Name="MaskCanvas" IsHitTestVisible="False">
+            <Rectangle x:Name="DimTop" Fill="#78000000" />
+            <Rectangle x:Name="DimBottom" Fill="#78000000" />
+            <Rectangle x:Name="DimLeft" Fill="#78000000" />
+            <Rectangle x:Name="DimRight" Fill="#78000000" />
+
+            <Line x:Name="GuideLineH"
+                  X1="0" Y1="0" X2="0" Y2="0"
+                  Stroke="#AAFF6B00"
+                  StrokeThickness="1"
+                  StrokeDashArray="4 3"
+                  Visibility="Collapsed">
+                <Line.RenderTransform>
+                    <TranslateTransform x:Name="GuideTransformH" />
+                </Line.RenderTransform>
+            </Line>
+            <Line x:Name="GuideLineV"
+                  X1="0" Y1="0" X2="0" Y2="0"
+                  Stroke="#AAFF6B00"
+                  StrokeThickness="1"
+                  StrokeDashArray="4 3"
+                  Visibility="Collapsed">
+                <Line.RenderTransform>
+                    <TranslateTransform x:Name="GuideTransformV" />
+                </Line.RenderTransform>
+            </Line>
+
+            <Border x:Name="SelectionBorder"
+                    BorderBrush="#FF6B00"
+                    BorderThickness="2"
+                    Background="Transparent"
+                    Visibility="Collapsed" />
+        </Canvas>
+
+        <!-- Top-center guidance pill -->
+        <Border x:Name="HintPill"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,18,0,0"
+                CornerRadius="10"
+                Padding="14,7"
+                Background="#E0181A1E"
+                BorderBrush="#66FF6B00"
+                BorderThickness="1"
+                IsHitTestVisible="False">
+            <TextBlock x:Name="HintPillText"
+                       FontSize="12"
+                       FontWeight="SemiBold"
+                       Foreground="#F5F6F8" />
+        </Border>
+
+        <!-- Floating selection dimensions / window label -->
+        <Canvas IsHitTestVisible="False">
+            <Border x:Name="InfoBadge"
+                    Visibility="Collapsed"
+                    CornerRadius="6"
+                    Padding="8,3"
+                    Background="#E6181A1E"
+                    BorderBrush="#CCFF6B00"
+                    BorderThickness="1">
+                <TextBlock x:Name="InfoBadgeText"
+                           FontSize="11.5"
+                           FontWeight="SemiBold"
+                           Foreground="#FFFFFF" />
+            </Border>
+        </Canvas>
+
+        <!-- Compact confirmation bar (shown after click or drag) -->
+        <Canvas>
+            <Border x:Name="ConfirmBar"
+                    Visibility="Collapsed"
+                    CornerRadius="10"
+                    Padding="8,6"
+                    Background="#EB1A1C20"
+                    BorderBrush="#FF6B00"
+                    BorderThickness="1">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ConfirmWindowBtn"
+                            Visibility="Collapsed"
+                            Height="28"
+                            Padding="12,0"
+                            Margin="0,0,6,0"
+                            FontSize="11.5"
+                            FontWeight="SemiBold"
+                            Cursor="Hand"
+                            Click="ConfirmWindowBtn_Click" />
+                    <Button x:Name="ConfirmRegionBtn"
+                            Height="28"
+                            Padding="12,0"
+                            Margin="0,0,6,0"
+                            FontSize="11.5"
+                            FontWeight="SemiBold"
+                            Cursor="Hand"
+                            Click="ConfirmRegionBtn_Click" />
+                    <Button x:Name="RepickBtn"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="28" Height="28"
+                            Padding="10,0"
+                            Margin="0,0,6,0"
+                            FontSize="11.5"
+                            Click="RepickBtn_Click" />
+                    <Button x:Name="CancelBtn"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="28" Height="28"
+                            Padding="10,0"
+                            FontSize="11.5"
+                            Click="CancelBtn_Click" />
+                </StackPanel>
+            </Border>
+        </Canvas>
+    </Grid>
+</Window>

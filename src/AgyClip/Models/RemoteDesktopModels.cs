@@ -50,6 +50,23 @@ public enum RemoteCursorPixelFormat : byte
     Monochrome = 1
 }
 
+public enum RemoteSubtitleSpeakerRole : byte
+{
+    Viewer = 0,
+    Host = 1
+}
+
+public sealed class RemoteLiveSubtitlePayload
+{
+    public RemoteSubtitleSpeakerRole SpeakerRole { get; set; }
+    public string SpeakerName { get; set; } = string.Empty;
+    public long UtteranceId { get; set; }
+    public string Text { get; set; } = string.Empty;
+    public bool IsFinal { get; set; }
+    public bool IsTyped { get; set; }
+    public long Sequence { get; set; }
+}
+
 public enum RemoteFrameType : byte
 {
     // Control & Input Channel (TCP #1)
@@ -76,6 +93,7 @@ public enum RemoteFrameType : byte
     ClipboardFileComplete = 0x15,
     PrivacyScreenControl = 0x16,
     PrivacyScreenState = 0x17,
+    LiveSubtitleUpdate = 0x18,
 
     // Media Channel (TCP #2)
     VideoH264Frame = 0x20,
@@ -128,6 +146,74 @@ public sealed class RemoteDisplayInfo
     public double DpiScale { get; set; } = 1.0;
 }
 
+public enum RemoteShareScopeMode
+{
+    FullScreen = 0,
+    FixedRegion = 1,
+    LockedWindow = 2
+}
+
+public sealed class RemoteShareScope
+{
+    public static RemoteShareScope FullScreen { get; } = new() { Mode = RemoteShareScopeMode.FullScreen };
+
+    public RemoteShareScopeMode Mode { get; set; } = RemoteShareScopeMode.FullScreen;
+    public int RegionLeft { get; set; }
+    public int RegionTop { get; set; }
+    public int RegionWidth { get; set; }
+    public int RegionHeight { get; set; }
+    public long WindowHwnd { get; set; }
+    public uint WindowProcessId { get; set; }
+    public string WindowProcessName { get; set; } = string.Empty;
+    public string WindowTitle { get; set; } = string.Empty;
+    public List<long> ExcludedSiblingHwnds { get; set; } = new();
+
+    public bool IsLocked => Mode != RemoteShareScopeMode.FullScreen;
+
+    public string DisplayLabel => Mode switch
+    {
+        RemoteShareScopeMode.LockedWindow => !string.IsNullOrWhiteSpace(WindowProcessName)
+            ? WindowProcessName
+            : (!string.IsNullOrWhiteSpace(WindowTitle) ? WindowTitle : "Window"),
+        RemoteShareScopeMode.FixedRegion => $"{Math.Max(0, RegionWidth)}×{Math.Max(0, RegionHeight)}",
+        _ => string.Empty
+    };
+
+    public static RemoteShareScope ForFixedRegion(int left, int top, int width, int height) => new()
+    {
+        Mode = RemoteShareScopeMode.FixedRegion,
+        RegionLeft = left,
+        RegionTop = top,
+        RegionWidth = Math.Max(64, width & ~1),
+        RegionHeight = Math.Max(64, height & ~1)
+    };
+
+    public static RemoteShareScope ForLockedWindow(
+        long hwnd,
+        uint processId,
+        string processName,
+        string title,
+        int fallbackLeft,
+        int fallbackTop,
+        int fallbackWidth,
+        int fallbackHeight,
+        IEnumerable<long>? excludedSiblingHwnds = null) => new()
+    {
+        Mode = RemoteShareScopeMode.LockedWindow,
+        WindowHwnd = hwnd,
+        WindowProcessId = processId,
+        WindowProcessName = (processName ?? string.Empty).Trim(),
+        WindowTitle = (title ?? string.Empty).Trim(),
+        RegionLeft = fallbackLeft,
+        RegionTop = fallbackTop,
+        RegionWidth = Math.Max(64, fallbackWidth & ~1),
+        RegionHeight = Math.Max(64, fallbackHeight & ~1),
+        ExcludedSiblingHwnds = excludedSiblingHwnds is not null
+            ? excludedSiblingHwnds.Where(h => h != 0 && h != hwnd).Distinct().ToList()
+            : new List<long>()
+    };
+}
+
 public sealed class RemoteDisplayTopologyPayload
 {
     public int SelectedIndex { get; set; }
@@ -135,6 +221,9 @@ public sealed class RemoteDisplayTopologyPayload
     public bool IsHostProcessElevated { get; set; }
     public bool IsSecureDesktop { get; set; }
     public bool IsSystemServiceActive { get; set; }
+    public bool IsShareScopeLocked { get; set; }
+    public RemoteShareScopeMode ShareScopeMode { get; set; } = RemoteShareScopeMode.FullScreen;
+    public string ShareScopeLabel { get; set; } = string.Empty;
     public List<RemoteDisplayInfo> Displays { get; set; } = new();
 }
 
@@ -299,6 +388,9 @@ public sealed class RemoteHostSessionInfo
     public bool IsHostProcessElevated { get; set; }
     public bool IsSecureDesktop { get; set; }
     public bool IsSystemServiceActive { get; set; }
+    public bool IsShareScopeLocked { get; set; }
+    public RemoteShareScopeMode ShareScopeMode { get; set; } = RemoteShareScopeMode.FullScreen;
+    public string ShareScopeLabel { get; set; } = string.Empty;
 }
 
 public sealed class RemoteViewerSessionInfo

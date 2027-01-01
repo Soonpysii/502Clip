@@ -37,25 +37,41 @@ public sealed class RemoteDesktopService : IDisposable
     private readonly ConcurrentDictionary<string, RemoteDesktopClientSession> _viewerSessions = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _connectingPeers = new(StringComparer.OrdinalIgnoreCase);
     private RemoteDesktopHostSession? _activeHostSession;
+    private volatile Action<int, int>? _beforeRemotePointerHook;
+    private RemoteShareScope _hostShareScope = RemoteShareScope.FullScreen;
+    private volatile bool _lastScopeChangeWasAutoCleared;
     private int _pendingAuthPrompts;
     private bool _disposed;
+
+    public RemoteShareScope CurrentHostShareScope
+    {
+        get { lock (_hostLock) return _hostShareScope; }
+    }
+
+    public bool LastScopeChangeWasAutoCleared => _lastScopeChangeWasAutoCleared;
 
     public bool HasActiveSession =>
         _activeHostSession is not null ||
         Volatile.Read(ref _pendingAuthPrompts) > 0 ||
         !_viewerSessions.IsEmpty;
 
+    public bool IsHostSubtitleMicActive { get; private set; }
     public RemoteHostSessionInfo? ActiveHostSessionInfo => _activeHostSession?.BuildInfo();
 
     public event EventHandler<RemoteIncomingAuthEventArgs>? IncomingAuthPromptRequired;
     public event EventHandler<RemoteHostSessionInfo>? HostSessionStarted;
     public event EventHandler<RemoteHostSessionInfo>? HostSessionUpdated;
     public event EventHandler<string>? HostSessionEnded;
+    public event EventHandler<RemoteShareScope>? HostShareScopeChanged;
     public event EventHandler<RemoteClipboardPayload>? HostClipboardReceived;
     public event EventHandler<RemoteClipboardFilesReadyEventArgs>? HostClipboardFilesReceived;
     public event EventHandler<RemoteClipboardReceivedEventArgs>? HostClipboardCommitReceived;
     public event EventHandler<RemoteClipboardFilesCommitEventArgs>? HostClipboardFilesCommitReceived;
     public event EventHandler<RemotePrivacyScreenRequestEventArgs>? HostPrivacyScreenRequested;
+    public event EventHandler<RemoteLiveSubtitlePayload>? HostSubtitleReceived;
+    public event EventHandler<bool>? HostSubtitleMicStateChanged;
+    public event EventHandler? HostSubtitleMicToggleRequested;
+    public event EventHandler? HostTypedSubtitleRequested;
     public event EventHandler? HostRemoteCopyShortcutInjected;
     public event EventHandler? AuthorizedDevicesChanged;
     public event EventHandler<bool>? ActivityChanged;
@@ -237,6 +253,28 @@ public sealed class RemoteDesktopService : IDisposable
         host?.Stop(reason);
     }
 
+    public void SetHostShareScope(RemoteShareScope? scope)
+    {
+        var effective = scope ?? RemoteShareScope.FullScreen;
+        if (effective.Mode == RemoteShareScopeMode.LockedWindow &&
+            effective.WindowProcessId == (uint)System.Diagnostics.Process.GetCurrentProcess().Id)
+        {
+            return;
+        }
+
+        RemoteDesktopHostSession? host;
+        lock (_hostLock)
+        {
+            _hostShareScope = effective;
+            _lastScopeChangeWasAutoCleared = false;
+            host = _activeHostSession;
+        }
+        host?.SetShareScope(effective);
+        HostShareScopeChanged?.Invoke(this, effective);
+    }
+
+    public void ClearHostShareScope() => SetHostShareScope(RemoteShareScope.FullScreen);
+
     public void SendClipboardToActiveHostViewer(RemoteClipboardPayload payload)
     {
         RemoteDesktopHostSession? host;
@@ -244,11 +282,37 @@ public sealed class RemoteDesktopService : IDisposable
         host?.SendClipboardUpdate(payload);
     }
 
+    public void SetBeforeRemotePointerHook(Action<int, int>? hook)
+    {
+        _beforeRemotePointerHook = hook;
+        RemoteDesktopHostSession? host;
+        lock (_hostLock) host = _activeHostSession;
+        host?.SetBeforeRemotePointerHook(hook);
+    }
+
     public void NotifyHostPrivacyScreenState(bool isActive, string reasonCode)
     {
         RemoteDesktopHostSession? host;
         lock (_hostLock) host = _activeHostSession;
         host?.SendPrivacyScreenState(isActive, reasonCode);
+    }
+
+    public void NotifyHostSubtitleMicState(bool active)
+    {
+        if (IsHostSubtitleMicActive == active) return;
+        IsHostSubtitleMicActive = active;
+        HostSubtitleMicStateChanged?.Invoke(this, active);
+    }
+
+    public void RequestToggleHostSubtitleMic() => HostSubtitleMicToggleRequested?.Invoke(this, EventArgs.Empty);
+
+    public void RequestHostTypedSubtitle() => HostTypedSubtitleRequested?.Invoke(this, EventArgs.Empty);
+
+    public void SendSubtitleToActiveHostViewer(RemoteLiveSubtitlePayload payload)
+    {
+        RemoteDesktopHostSession? host;
+        lock (_hostLock) host = _activeHostSession;
+        host?.SendLiveSubtitle(payload);
     }
 
     public void SendClipboardFilesToActiveHostViewer(IReadOnlyList<string> paths, Action<string>? onStatusHint = null)
@@ -550,6 +614,8 @@ public sealed class RemoteDesktopService : IDisposable
         var displays = _displayEnumerator();
         var injector = _injectorFactory();
         var ctrlCrypto = new RemoteCryptoChannel(stream, ctrlKeys, isHost: true);
+        RemoteShareScope initialScope;
+        lock (_hostLock) initialScope = _hostShareScope;
 
         var hostSession = new RemoteDesktopHostSession(
             req.SessionId,
@@ -566,7 +632,8 @@ public sealed class RemoteDesktopService : IDisposable
             injector,
             displays,
             _displayEnumerator,
-            _capturerFactory);
+            _capturerFactory,
+            initialShareScope: initialScope);
 
         bool busyAfterLock = false;
         lock (_hostLock)
@@ -574,7 +641,10 @@ public sealed class RemoteDesktopService : IDisposable
             if (_activeHostSession is not null)
                 busyAfterLock = true;
             else
+            {
+                hostSession.SetBeforeRemotePointerHook(_beforeRemotePointerHook);
                 _activeHostSession = hostSession;
+            }
         }
         if (busyAfterLock)
         {
@@ -607,14 +677,26 @@ public sealed class RemoteDesktopService : IDisposable
         hostSession.ClipboardCommitReceived += (_, e) => HostClipboardCommitReceived?.Invoke(this, e);
         hostSession.ClipboardFilesCommitReceived += (_, e) => HostClipboardFilesCommitReceived?.Invoke(this, e);
         hostSession.PrivacyScreenRequested += (_, e) => HostPrivacyScreenRequested?.Invoke(this, e);
+        hostSession.SubtitleReceived += (_, p) => HostSubtitleReceived?.Invoke(this, p);
         hostSession.RemoteCopyShortcutInjected += (_, _) => HostRemoteCopyShortcutInjected?.Invoke(this, EventArgs.Empty);
         hostSession.Ended += (_, reason) =>
         {
+            bool autoClearedScope = false;
             lock (_hostLock)
             {
                 if (ReferenceEquals(_activeHostSession, hostSession))
+                {
                     _activeHostSession = null;
+                    if (_hostShareScope.IsLocked)
+                    {
+                        _hostShareScope = RemoteShareScope.FullScreen;
+                        _lastScopeChangeWasAutoCleared = true;
+                        autoClearedScope = true;
+                    }
+                }
             }
+            if (autoClearedScope)
+                HostShareScopeChanged?.Invoke(this, RemoteShareScope.FullScreen);
             HostSessionEnded?.Invoke(this, reason);
             NotifyActivityChanged();
         };

@@ -126,6 +126,7 @@ public sealed class RemoteDesktopClientSession : IDisposable
     public event EventHandler<RemoteClipboardPayload>? ClipboardReceived;
     public event EventHandler<RemoteClipboardFilesReadyEventArgs>? ClipboardFilesReceived;
     public event EventHandler<RemotePrivacyScreenStatePayload>? PrivacyScreenStateChanged;
+    public event EventHandler<RemoteLiveSubtitlePayload>? SubtitleReceived;
     public event EventHandler<RemoteSessionTelemetry>? TelemetryUpdated;
     public event EventHandler? GpuRendererFallbackRequested;
     public event EventHandler<string>? Disconnected;
@@ -502,6 +503,12 @@ public sealed class RemoteDesktopClientSession : IDisposable
         EnqueueHighControl(RemoteFrameType.ClipboardSync, RemoteWireProtocol.SerializeJson(payload));
     }
 
+    public void SendLiveSubtitle(RemoteLiveSubtitlePayload payload)
+    {
+        if (_disposed || _cts.IsCancellationRequested || payload is null) return;
+        EnqueueHighControl(RemoteFrameType.LiveSubtitleUpdate, RemoteWireProtocol.SerializeJson(payload));
+    }
+
     public void SendClipboardFiles(IReadOnlyList<string> localPaths, Action<string>? onStatusHint = null, bool prioritizeForPaste = false)
     {
         if (_disposed || _cts.IsCancellationRequested || localPaths is null || localPaths.Count == 0)
@@ -729,6 +736,20 @@ public sealed class RemoteDesktopClientSession : IDisposable
                         {
                             IsPrivacyScreenActive = privacyState.IsActive;
                             PrivacyScreenStateChanged?.Invoke(this, privacyState);
+                        }
+                        break;
+
+                    case RemoteFrameType.LiveSubtitleUpdate:
+                        var subtitle = RemoteWireProtocol.DeserializeJson<RemoteLiveSubtitlePayload>(frame.Value.Payload, frame.Value.Length);
+                        if (subtitle is not null)
+                        {
+                            subtitle.SpeakerRole = RemoteSubtitleSpeakerRole.Host;
+                            string text = (subtitle.Text ?? string.Empty).Trim();
+                            if (text.Length > 0)
+                            {
+                                subtitle.Text = text.Length > 512 ? text.Substring(0, 512) : text;
+                                SubtitleReceived?.Invoke(this, subtitle);
+                            }
                         }
                         break;
 

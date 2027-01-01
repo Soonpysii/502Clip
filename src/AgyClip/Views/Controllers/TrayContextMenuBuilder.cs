@@ -34,6 +34,20 @@ public static class TrayContextMenuBuilder
                 AppLocalization.F("Str_TrayDisconnectRemoteFmt", state.ActiveRemoteViewerName!),
                 () => callbacks.OnDisconnectRemote?.Invoke());
             menu.Items.Add(item);
+            if (callbacks.OnToggleHostSubtitleMic is not null)
+            {
+                menu.Items.Add(BuildCheckableItem(
+                    AppLocalization.T("Str_TrayHostSubtitleMic"),
+                    state.IsHostSubtitleMicActive,
+                    () => callbacks.OnToggleHostSubtitleMic?.Invoke()));
+            }
+            if (callbacks.OnSendHostTypedSubtitle is not null)
+            {
+                menu.Items.Add(BuildActionItem(
+                    AppLocalization.T("Str_TrayHostSubtitleText"),
+                    string.Empty,
+                    () => callbacks.OnSendHostTypedSubtitle?.Invoke()));
+            }
             hasActiveSession = true;
         }
         if (!string.IsNullOrWhiteSpace(state.ActiveRemoteControlledPeerName))
@@ -49,6 +63,14 @@ public static class TrayContextMenuBuilder
             var item = BuildActiveSessionItem(
                 AppLocalization.F("Str_TrayDisconnectKvmFmt", state.ActiveKvmPeerName!),
                 () => callbacks.OnDisconnectKvm?.Invoke());
+            menu.Items.Add(item);
+            hasActiveSession = true;
+        }
+        if (!string.IsNullOrWhiteSpace(state.ActiveRemoteShareScopeLabel))
+        {
+            var item = BuildActiveSessionItem(
+                AppLocalization.F("Str_TrayClearRemoteScopeFmt", state.ActiveRemoteShareScopeLabel!),
+                () => callbacks.OnClearRemoteShareScope?.Invoke());
             menu.Items.Add(item);
             hasActiveSession = true;
         }
@@ -84,6 +106,12 @@ public static class TrayContextMenuBuilder
         menu.Items.Add(modeMenu);
 
         menu.Items.Add(BuildActionItem(AppLocalization.T("Str_TrayUnpinAll"), string.Empty, callbacks.OnUnpinAllWindows));
+        menu.Items.Add(BuildActionItem(
+            AppLocalization.T(!string.IsNullOrWhiteSpace(state.ActiveRemoteShareScopeLabel)
+                ? "Str_TrayChangeRemoteScope"
+                : "Str_TrayLockRemoteScope"),
+            string.Empty,
+            () => callbacks.OnConfigureRemoteShareScope?.Invoke()));
         menu.Items.Add(new Separator());
 
         // Group 3: Toggles (all checkable, aligned via shared MenuCheckGutter)

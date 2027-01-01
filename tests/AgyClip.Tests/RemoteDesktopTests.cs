@@ -1590,13 +1590,14 @@ public sealed class RemoteDesktopTests : IDisposable
     }
 
     [Fact]
-    public void RemoteDesktopHostBannerManager_ShowsTopCenterClickThrough_ExcludesFromCapture_AndRestoresAfterPrivacyBlackout()
+    public void RemoteDesktopHostBannerManager_ShowsBottomRightCapsule_ExcludesFromCapture_SupportsRemotePassThrough_AndRestoresAfterPrivacyBlackout()
     {
         if (!AgyClip.Native.Win32ScreenCapture.IsCaptureExclusionOsSupported())
             return;
 
         const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
-        const long ExpectedExStyle = 0x080800A8L; // TOPMOST | TOOLWINDOW | NOACTIVATE | LAYERED | TRANSPARENT
+        const long ExpectedExStyle = AgyClip.Views.RemoteDesktopHostBannerManager.BannerExStyle;
+        const long WS_EX_TRANSPARENT = 0x00000020L;
 
         static void AssertHandlesValid(
             IReadOnlyList<IntPtr> handles,
@@ -1607,18 +1608,20 @@ public sealed class RemoteDesktopTests : IDisposable
             {
                 Assert.True(
                     GetWindowDisplayAffinity(hwnd, out uint affinity) && affinity == WDA_EXCLUDEFROMCAPTURE,
-                    $"Expected WDA_EXCLUDEFROMCAPTURE (0x11) on host banner HWND 0x{hwnd.ToInt64():X}, got 0x{affinity:X}.");
+                    $"Expected WDA_EXCLUDEFROMCAPTURE (0x11) on host capsule HWND 0x{hwnd.ToInt64():X}, got 0x{affinity:X}.");
 
                 long exStyle = AgyClip.Native.Win32WindowStyles.GetWindowLongPtr(hwnd, AgyClip.Native.Win32WindowStyles.GWL_EXSTYLE).ToInt64();
                 Assert.Equal(ExpectedExStyle, exStyle & ExpectedExStyle);
 
                 Assert.True(AgyClip.Native.Win32WindowStyles.GetWindowRect(hwnd, out var rc));
                 int h = rc.Bottom - rc.Top;
-                Assert.InRange(h, 18, 96);
-                int centerX = (rc.Left + rc.Right) / 2;
+                Assert.InRange(h, 28, 120);
+                // Bottom-right anchored inside one of the active displays
                 Assert.Contains(displays, d =>
-                    Math.Abs(rc.Top - d.Top) <= 1 &&
-                    Math.Abs(centerX - (d.Left + d.Width / 2)) <= 2);
+                    rc.Right <= d.Left + d.Width &&
+                    rc.Right >= d.Left + d.Width / 2 &&
+                    rc.Bottom <= d.Top + d.Height &&
+                    rc.Bottom >= d.Top + d.Height / 2);
             }
         }
 
@@ -1641,6 +1644,13 @@ public sealed class RemoteDesktopTests : IDisposable
                 Assert.True(manager.IsVisible);
                 AssertHandlesValid(manager.ActiveBannerHandles.ToArray(), displays);
 
+                // Remote pointer entering capsule bounds must immediately enable WS_EX_TRANSPARENT pass-through
+                IntPtr firstHwnd = manager.ActiveBannerHandles[0];
+                Assert.True(AgyClip.Native.Win32WindowStyles.GetWindowRect(firstHwnd, out var capsuleRc));
+                manager.NotifyRemotePointerAt((capsuleRc.Left + capsuleRc.Right) / 2, (capsuleRc.Top + capsuleRc.Bottom) / 2);
+                long passThroughStyle = AgyClip.Native.Win32WindowStyles.GetWindowLongPtr(firstHwnd, AgyClip.Native.Win32WindowStyles.GWL_EXSTYLE).ToInt64();
+                Assert.NotEqual(0L, passThroughStyle & WS_EX_TRANSPARENT);
+
                 manager.SetSuppressedByPrivacyScreen(true);
                 Assert.False(manager.IsVisible);
                 Assert.Empty(manager.ActiveBannerHandles);
@@ -1649,13 +1659,16 @@ public sealed class RemoteDesktopTests : IDisposable
                 Assert.True(manager.IsVisible);
                 AssertHandlesValid(manager.ActiveBannerHandles.ToArray(), displays);
 
+                manager.SetVoiceActive(true);
                 manager.UpdateSessionInfo(new RemoteHostSessionInfo
                 {
                     SessionId = "banner-live-test",
                     ViewerName = "TestViewer",
                     Permission = RemoteAccessPermission.Control,
                     IsForegroundElevated = true,
-                    IsHostProcessElevated = false
+                    IsHostProcessElevated = false,
+                    IsShareScopeLocked = true,
+                    ShareScopeLabel = "Edge"
                 });
                 Assert.True(manager.IsVisible);
                 AssertHandlesValid(manager.ActiveBannerHandles.ToArray(), displays);
@@ -1673,6 +1686,50 @@ public sealed class RemoteDesktopTests : IDisposable
         sta.Start();
         Assert.True(sta.Join(10_000), "STA host banner live verification test timed out.");
         if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+    }
+
+    [Fact]
+    public void RemotePrivacyShellGuard_AndHostCapsuleHelpers_EnforceRootSafetyInvariants()
+    {
+        // High-band shell keys must be blocked during Privacy Blackout
+        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x5B, false, false, false, false)); // VK_LWIN
+        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x5C, false, false, false, false)); // VK_RWIN
+        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x53, false, false, false, true));  // Win+S
+        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x1B, true, false, false, false));  // Ctrl+Esc
+        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x09, false, false, true, false));  // Alt+Tab
+        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x1B, false, false, true, false));  // Alt+Esc
+
+        // Regular typing, clipboard shortcuts, and Ctrl+Shift+Esc remain allowed
+        Assert.False(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x41, false, false, false, false)); // 'A'
+        Assert.False(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x43, true, false, false, false));  // Ctrl+C
+        Assert.False(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x56, true, false, false, false));  // Ctrl+V
+        Assert.False(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x1B, true, true, false, false));   // Ctrl+Shift+Esc
+
+        Assert.True(RemotePrivacyShellGuard.IsBlockedSpecialShortcut(RemoteSpecialShortcut.WinD));
+        Assert.True(RemotePrivacyShellGuard.IsBlockedSpecialShortcut(RemoteSpecialShortcut.AltTab));
+        Assert.False(RemotePrivacyShellGuard.IsBlockedSpecialShortcut(RemoteSpecialShortcut.CtrlShiftEsc));
+
+        Assert.True(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("StartMenuExperienceHost"));
+        Assert.True(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("SearchHost"));
+        Assert.True(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("ShellExperienceHost"));
+        Assert.True(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("Widgets"));
+        Assert.True(RemotePrivacyShellGuard.IsHighBandShellFlyoutClass("MultitaskingViewFrame"));
+        Assert.False(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("msedge"));
+        Assert.False(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("notepad"));
+
+        // Host capsule remote-input tag & button hit-testing
+        Assert.True(AgyClip.Views.RemoteDesktopHostBannerManager.IsRemoteInjectedExtraInfo(Win32RemoteInputInjector.RemoteInjectedInputTag));
+        Assert.False(AgyClip.Views.RemoteDesktopHostBannerManager.IsRemoteInjectedExtraInfo(IntPtr.Zero));
+
+        var voiceRc = new System.Drawing.RectangleF(200, 5, 46, 24);
+        var textRc = new System.Drawing.RectangleF(252, 5, 42, 24);
+        var scopeRc = new System.Drawing.RectangleF(300, 5, 54, 24);
+        var discRc = new System.Drawing.RectangleF(360, 5, 46, 24);
+        Assert.Equal(AgyClip.Views.RemoteHostCapsuleButton.Voice, AgyClip.Views.RemoteDesktopHostBannerManager.HitTestCapsuleButton(220, 15, voiceRc, textRc, scopeRc, discRc));
+        Assert.Equal(AgyClip.Views.RemoteHostCapsuleButton.Text, AgyClip.Views.RemoteDesktopHostBannerManager.HitTestCapsuleButton(270, 15, voiceRc, textRc, scopeRc, discRc));
+        Assert.Equal(AgyClip.Views.RemoteHostCapsuleButton.Scope, AgyClip.Views.RemoteDesktopHostBannerManager.HitTestCapsuleButton(320, 15, voiceRc, textRc, scopeRc, discRc));
+        Assert.Equal(AgyClip.Views.RemoteHostCapsuleButton.Disconnect, AgyClip.Views.RemoteDesktopHostBannerManager.HitTestCapsuleButton(380, 15, voiceRc, textRc, scopeRc, discRc));
+        Assert.Equal(AgyClip.Views.RemoteHostCapsuleButton.None, AgyClip.Views.RemoteDesktopHostBannerManager.HitTestCapsuleButton(50, 15, voiceRc, textRc, scopeRc, discRc));
     }
 
     [Fact]

@@ -18,6 +18,8 @@ public sealed class AppSettings
     public RemoteQualityPreset RemoteDesktopQualityPreset { get; set; } = RemoteQualityPreset.SmartHybrid;
     public int RemoteDesktopBitrateMbps { get; set; } // 0 = Auto by resolution (Moonlight-style high LAN bitrate)
     public bool RemoteDesktopClipboardSync { get; set; } = true;
+    public bool RemoteDesktopLiveSubtitlesEnabled { get; set; } = true;
+    public bool RemoteDesktopSubtitleLowCpuMode { get; set; } = true;
     public bool AgentCliEnabled { get; set; } = true;
     public List<RemoteAuthorizedDevice> RemoteDesktopAuthorizedDevices { get; set; } = new();
     public bool KvmEnabled { get; set; }

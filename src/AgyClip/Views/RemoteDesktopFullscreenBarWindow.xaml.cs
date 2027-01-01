@@ -17,6 +17,9 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
 {
     private readonly Action<int> _onSelectDisplay;
     private readonly Action _onTogglePrivacyScreen;
+    private readonly Action _onToggleSubtitleMic;
+    private readonly Action _onOpenSubtitleText;
+    private readonly Action _onOpenSubtitleMenu;
     private readonly Action<ScreenRecordAudioMode> _onStartRecording;
     private readonly Action _onTogglePauseRecording;
     private readonly Action _onStopRecording;
@@ -39,12 +42,18 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
         Action onTogglePauseRecording,
         Action onStopRecording,
         Action onExitFullscreen,
-        Action onDisconnect)
+        Action onDisconnect,
+        Action? onToggleSubtitleMic = null,
+        Action? onOpenSubtitleText = null,
+        Action? onOpenSubtitleMenu = null)
     {
         InitializeComponent();
         HostNameText.Text = hostName;
         _onSelectDisplay = onSelectDisplay;
         _onTogglePrivacyScreen = onTogglePrivacyScreen;
+        _onToggleSubtitleMic = onToggleSubtitleMic ?? (() => { });
+        _onOpenSubtitleText = onOpenSubtitleText ?? (() => { });
+        _onOpenSubtitleMenu = onOpenSubtitleMenu ?? (() => { });
         _onStartRecording = onStartRecording;
         _onTogglePauseRecording = onTogglePauseRecording;
         _onStopRecording = onStopRecording;
@@ -76,6 +85,41 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
             PrivacyScreenBtn.ClearValue(BorderBrushProperty);
             PrivacyScreenBtn.ClearValue(ForegroundProperty);
             PrivacyBtnText.FontWeight = FontWeights.Normal;
+        }
+        RecenterIfPositioned();
+    }
+
+    public void UpdateSubtitleState(bool isMicOn, bool isDownloading, int downloadPercent)
+    {
+        if (isDownloading)
+        {
+            SubtitleBtn.IsEnabled = false;
+            SubtitleDot.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x00));
+            SubtitleBtnText.Text = AppLocalization.F("Str_Remote_SubBtnDownloadingFmt", downloadPercent);
+            SubtitleBtn.ClearValue(BackgroundProperty);
+            SubtitleBtn.ClearValue(BorderBrushProperty);
+            SubtitleBtn.ClearValue(ForegroundProperty);
+            SubtitleBtnText.FontWeight = FontWeights.Normal;
+        }
+        else if (isMicOn)
+        {
+            SubtitleBtn.IsEnabled = true;
+            SubtitleDot.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x00));
+            SubtitleBtnText.Text = AppLocalization.T("Str_Remote_SubBtnOn");
+            SubtitleBtn.SetResourceReference(BackgroundProperty, "BrandOrangeSoftBrush");
+            SubtitleBtn.SetResourceReference(BorderBrushProperty, "BrandOrangeBrush");
+            SubtitleBtn.SetResourceReference(ForegroundProperty, "BrandOrangeBrush");
+            SubtitleBtnText.FontWeight = FontWeights.SemiBold;
+        }
+        else
+        {
+            SubtitleBtn.IsEnabled = true;
+            SubtitleDot.Fill = TryFindResource("TextMutedBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Gray;
+            SubtitleBtnText.Text = AppLocalization.T("Str_Remote_SubBtn");
+            SubtitleBtn.ClearValue(BackgroundProperty);
+            SubtitleBtn.ClearValue(BorderBrushProperty);
+            SubtitleBtn.ClearValue(ForegroundProperty);
+            SubtitleBtnText.FontWeight = FontWeights.Normal;
         }
         RecenterIfPositioned();
     }
@@ -142,7 +186,12 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
             else if (DisplayComboBox.Items.Count > 0)
                 DisplayComboBox.SelectedIndex = 0;
 
-            DisplayComboBox.Visibility = topo.Displays.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            ScopeLockBadge.Visibility = topo.IsShareScopeLocked ? Visibility.Visible : Visibility.Collapsed;
+            if (topo.IsShareScopeLocked)
+                ScopeLockBadgeText.Text = AppLocalization.F("Str_Remote_ViewerScopeLockedFmt", topo.ShareScopeLabel);
+
+            DisplayComboBox.Visibility = (!topo.IsShareScopeLocked && topo.Displays.Count > 1) ? Visibility.Visible : Visibility.Collapsed;
+            RecenterIfPositioned();
         }
         finally
         {
@@ -175,6 +224,13 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
     }
 
     private void PrivacyScreen_Click(object sender, RoutedEventArgs e) => _onTogglePrivacyScreen();
+    private void Subtitle_Click(object sender, RoutedEventArgs e) => _onToggleSubtitleMic();
+    private void SubtitleText_Click(object sender, RoutedEventArgs e) => _onOpenSubtitleText();
+    private void Subtitle_RightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        _onOpenSubtitleMenu();
+        e.Handled = true;
+    }
     private void RecordPause_Click(object sender, RoutedEventArgs e) => _onTogglePauseRecording();
 
     private void Record_Click(object sender, RoutedEventArgs e)

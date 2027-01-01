@@ -33,6 +33,12 @@ public interface IRemoteInputInjector
 /// </summary>
 public sealed class Win32RemoteInputInjector : IRemoteInputInjector
 {
+    /// <summary>
+    /// Marker placed in MOUSEINPUT.dwExtraInfo for all remotely injected pointer events so local
+    /// capture-excluded Host controls (e.g. bottom-right control capsule) ignore invisible remote clicks.
+    /// </summary>
+    public static readonly IntPtr RemoteInjectedInputTag = new(0x502C4950);
+
     private const uint INPUT_MOUSE = 0;
     private const uint INPUT_KEYBOARD = 1;
 
@@ -399,12 +405,12 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
             new INPUT
             {
                 type = INPUT_MOUSE,
-                u = new InputUnion { mi = new MOUSEINPUT { dx = 1, dy = 0, dwFlags = MOUSEEVENTF_MOVE } }
+                u = new InputUnion { mi = new MOUSEINPUT { dx = 1, dy = 0, dwFlags = MOUSEEVENTF_MOVE, dwExtraInfo = RemoteInjectedInputTag } }
             },
             new INPUT
             {
                 type = INPUT_MOUSE,
-                u = new InputUnion { mi = new MOUSEINPUT { dx = -1, dy = 0, dwFlags = MOUSEEVENTF_MOVE } }
+                u = new InputUnion { mi = new MOUSEINPUT { dx = -1, dy = 0, dwFlags = MOUSEEVENTF_MOVE, dwExtraInfo = RemoteInjectedInputTag } }
             }
         };
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
@@ -600,7 +606,7 @@ public sealed class Win32RemoteInputInjector : IRemoteInputInjector
             type = INPUT_MOUSE,
             u = new InputUnion
             {
-                mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = mouseData, dwFlags = flags }
+                mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = mouseData, dwFlags = flags, dwExtraInfo = RemoteInjectedInputTag }
             }
         };
         SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());

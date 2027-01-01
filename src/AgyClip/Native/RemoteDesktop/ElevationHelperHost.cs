@@ -315,7 +315,7 @@ public static class ElevationHelperHost
                 var inp = new INPUT
                 {
                     type = INPUT_MOUSE,
-                    u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags } }
+                    u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags, dwExtraInfo = Win32RemoteInputInjector.RemoteInjectedInputTag } }
                 };
                 uint sent = SendInput(1, new[] { inp }, Marshal.SizeOf<INPUT>());
                 w.Write(sent == 1);
@@ -332,7 +332,7 @@ public static class ElevationHelperHost
                     var inp = new INPUT
                     {
                         type = INPUT_MOUSE,
-                        u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, dwFlags = MOUSEEVENTF_MOVE } }
+                        u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, dwFlags = MOUSEEVENTF_MOVE, dwExtraInfo = Win32RemoteInputInjector.RemoteInjectedInputTag } }
                     };
                     ok = SendInput(1, new[] { inp }, Marshal.SizeOf<INPUT>()) == 1;
                 }
@@ -376,7 +376,7 @@ public static class ElevationHelperHost
                         ? new INPUT
                         {
                             type = INPUT_MOUSE,
-                            u = new InputUnion { mi = new MOUSEINPUT { dx = e.Dx, dy = e.Dy, mouseData = e.MouseData, dwFlags = e.Flags } }
+                            u = new InputUnion { mi = new MOUSEINPUT { dx = e.Dx, dy = e.Dy, mouseData = e.MouseData, dwFlags = e.Flags, dwExtraInfo = Win32RemoteInputInjector.RemoteInjectedInputTag } }
                         }
                         : new INPUT
                         {

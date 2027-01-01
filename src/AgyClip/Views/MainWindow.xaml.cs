@@ -282,7 +282,7 @@ public partial class MainWindow : Window
     public void OpenSettingsDialog()
     {
         _isDialogOpen = true;
-        try { var dlg = new SettingsWindow(_library, _settingsStore, _screenshotCache, _gripPetCatalog, _gripPetGrowth, _appIconCoordinator); if (dlg.ShowDialog() == true || dlg.DataWasModified) ApplyUpdatedSettings(); }
+        try { var dlg = new SettingsWindow(_library, _settingsStore, _screenshotCache, _gripPetCatalog, _gripPetGrowth, _appIconCoordinator, _airDropController.RemoteDesktopService); if (dlg.ShowDialog() == true || dlg.DataWasModified) ApplyUpdatedSettings(); }
         finally { _isDialogOpen = false; }
     }
 

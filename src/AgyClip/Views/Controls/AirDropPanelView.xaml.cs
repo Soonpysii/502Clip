@@ -90,6 +90,7 @@ public partial class AirDropPanelView : UserControl
     private bool _isUpdatingKvmUi;
     private KvmStatusSnapshot _kvmStatus = new();
     private RemoteHostSessionInfo? _remoteHostSession;
+    private RemoteShareScope _hostShareScope = RemoteShareScope.FullScreen;
     private IReadOnlyList<RemoteViewerSessionInfo> _remoteViewerSessions = Array.Empty<RemoteViewerSessionInfo>();
     private double _ripplePhase;
     private double _linkPhase;
@@ -108,6 +109,10 @@ public partial class AirDropPanelView : UserControl
     public event EventHandler<(AirDropPeerNode Peer, RemoteAccessPermission Permission)>? RemoteControlRequested;
     public event EventHandler<AirDropPeerNode>? RemoteRevokeAuthRequested;
     public event EventHandler? RemoteHostDisconnectRequested;
+    public event EventHandler? RemoteHostSubtitleToggleRequested;
+    public event EventHandler? RemoteHostSubtitleQuickTextRequested;
+    public event EventHandler? RemoteShareScopePickRequested;
+    public event EventHandler? RemoteShareScopeClearRequested;
     public event EventHandler<string?>? RemoteViewerDisconnectRequested;
     public event EventHandler<string>? RemoteViewerWatchRequested;
     public event EventHandler<(AirDropPeerNode Peer, KvmScreenEdge Edge)>? KvmConnectRequested;
@@ -226,6 +231,7 @@ public partial class AirDropPanelView : UserControl
         }
         finally { _isLoadingName = false; }
         UpdateRemoteHostStatusUi();
+        UpdateRemoteShareScopeUi();
         UpdateRemoteViewerStatusUi();
     }
 
@@ -995,6 +1001,121 @@ public partial class AirDropPanelView : UserControl
 
     private void RemoteHostDisconnect_Click(object sender, RoutedEventArgs e) =>
         RemoteHostDisconnectRequested?.Invoke(this, EventArgs.Empty);
+
+    public void UpdateRemoteHostSubtitleMicState(bool active)
+    {
+        RemoteHostSubtitleBtn.Content = AppLocalization.T(active ? "Str_Remote_SubBtnOn" : "Str_Remote_SubBtnShort");
+        if (active)
+        {
+            RemoteHostSubtitleBtn.SetResourceReference(BackgroundProperty, "BrandOrangeSoftBrush");
+            RemoteHostSubtitleBtn.SetResourceReference(BorderBrushProperty, "BrandOrangeBrush");
+            RemoteHostSubtitleBtn.SetResourceReference(ForegroundProperty, "BrandOrangeBrush");
+            RemoteHostSubtitleBtn.FontWeight = FontWeights.SemiBold;
+        }
+        else
+        {
+            RemoteHostSubtitleBtn.ClearValue(BackgroundProperty);
+            RemoteHostSubtitleBtn.ClearValue(BorderBrushProperty);
+            RemoteHostSubtitleBtn.ClearValue(ForegroundProperty);
+            RemoteHostSubtitleBtn.FontWeight = FontWeights.Normal;
+        }
+    }
+
+    private void RemoteHostSubtitle_Click(object sender, RoutedEventArgs e) =>
+        RemoteHostSubtitleToggleRequested?.Invoke(this, EventArgs.Empty);
+
+    private void RemoteHostSubtitle_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        var menu = new ContextMenu();
+        ContextMenuDismissHelper.AttachOutsideClickDismiss(menu);
+        var textItem = new MenuItem { Header = AppLocalization.T("Str_Remote_SubMenuQuickText") };
+        textItem.Click += (_, _) => RemoteHostSubtitleQuickTextRequested?.Invoke(this, EventArgs.Empty);
+        menu.Items.Add(textItem);
+        menu.PlacementTarget = RemoteHostSubtitleBtn;
+        menu.IsOpen = true;
+        e.Handled = true;
+    }
+
+    public void UpdateRemoteShareScope(RemoteShareScope? scope)
+    {
+        _hostShareScope = scope ?? RemoteShareScope.FullScreen;
+        UpdateRemoteShareScopeUi();
+    }
+
+    private void UpdateRemoteShareScopeUi()
+    {
+        if (!_hostShareScope.IsLocked)
+        {
+            RemoteShareScopeStrip.Visibility = Visibility.Collapsed;
+            RemoteHostScopeBtn.Visibility = Visibility.Visible;
+            return;
+        }
+
+        RemoteShareScopeStripText.Text = _hostShareScope.Mode == RemoteShareScopeMode.LockedWindow
+            ? AppLocalization.F("Str_Remote_ScopeStripWindowFmt", _hostShareScope.DisplayLabel)
+            : AppLocalization.F("Str_Remote_ScopeStripRegionFmt", _hostShareScope.DisplayLabel);
+        RemoteShareScopeStrip.Visibility = Visibility.Visible;
+        RemoteHostScopeBtn.Visibility = Visibility.Collapsed;
+    }
+
+    private void PickRemoteShareScope_Click(object sender, RoutedEventArgs e) =>
+        RemoteShareScopePickRequested?.Invoke(this, EventArgs.Empty);
+
+    private void ClearRemoteShareScope_Click(object sender, RoutedEventArgs e) =>
+        RemoteShareScopeClearRequested?.Invoke(this, EventArgs.Empty);
+
+    private void SelfOrb_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_hostShareScope.IsLocked)
+            OpenSelfOrbMenu();
+        else
+            RemoteShareScopePickRequested?.Invoke(this, EventArgs.Empty);
+        e.Handled = true;
+    }
+
+    private void SelfOrb_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        OpenSelfOrbMenu();
+        e.Handled = true;
+    }
+
+    private void OpenSelfOrbMenu()
+    {
+        var menu = new ContextMenu();
+        ContextMenuDismissHelper.AttachOutsideClickDismiss(menu);
+        var pickItem = new MenuItem
+        {
+            Header = AppLocalization.T(_hostShareScope.IsLocked ? "Str_TrayChangeRemoteScope" : "Str_TrayLockRemoteScope")
+        };
+        pickItem.Click += (_, _) => RemoteShareScopePickRequested?.Invoke(this, EventArgs.Empty);
+        menu.Items.Add(pickItem);
+
+        if (_hostShareScope.IsLocked)
+        {
+            var clearItem = new MenuItem
+            {
+                Header = AppLocalization.F("Str_TrayClearRemoteScopeFmt", _hostShareScope.DisplayLabel)
+            };
+            clearItem.Click += (_, _) => RemoteShareScopeClearRequested?.Invoke(this, EventArgs.Empty);
+            menu.Items.Add(clearItem);
+        }
+
+        if (_hostShareScope.IsLocked)
+        {
+            menu.Opened += (_, _) =>
+            {
+                try
+                {
+                    if (PresentationSource.FromVisual(menu) is HwndSource src && src.Handle != IntPtr.Zero)
+                        Win32ScreenCapture.TrySetExcludeFromCapture(src.Handle, true);
+                }
+                catch { }
+            };
+        }
+
+        menu.PlacementTarget = SelfOrbGroup;
+        menu.IsOpen = true;
+    }
 
     public void UpdateRemoteViewerSessions(IReadOnlyList<RemoteViewerSessionInfo>? sessions)
     {

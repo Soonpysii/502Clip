@@ -1689,34 +1689,8 @@ public sealed class RemoteDesktopTests : IDisposable
     }
 
     [Fact]
-    public void RemotePrivacyShellGuard_AndHostCapsuleHelpers_EnforceRootSafetyInvariants()
+    public void RemoteHostCapsuleHelpers_EnforceRemoteTagAndButtonHitTesting()
     {
-        // High-band shell keys must be blocked during Privacy Blackout
-        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x5B, false, false, false, false)); // VK_LWIN
-        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x5C, false, false, false, false)); // VK_RWIN
-        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x53, false, false, false, true));  // Win+S
-        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x1B, true, false, false, false));  // Ctrl+Esc
-        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x09, false, false, true, false));  // Alt+Tab
-        Assert.True(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x1B, false, false, true, false));  // Alt+Esc
-
-        // Regular typing, clipboard shortcuts, and Ctrl+Shift+Esc remain allowed
-        Assert.False(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x41, false, false, false, false)); // 'A'
-        Assert.False(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x43, true, false, false, false));  // Ctrl+C
-        Assert.False(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x56, true, false, false, false));  // Ctrl+V
-        Assert.False(RemotePrivacyShellGuard.IsBlockedHighBandShellKey(0x1B, true, true, false, false));   // Ctrl+Shift+Esc
-
-        Assert.True(RemotePrivacyShellGuard.IsBlockedSpecialShortcut(RemoteSpecialShortcut.WinD));
-        Assert.True(RemotePrivacyShellGuard.IsBlockedSpecialShortcut(RemoteSpecialShortcut.AltTab));
-        Assert.False(RemotePrivacyShellGuard.IsBlockedSpecialShortcut(RemoteSpecialShortcut.CtrlShiftEsc));
-
-        Assert.True(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("StartMenuExperienceHost"));
-        Assert.True(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("SearchHost"));
-        Assert.True(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("ShellExperienceHost"));
-        Assert.True(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("Widgets"));
-        Assert.True(RemotePrivacyShellGuard.IsHighBandShellFlyoutClass("MultitaskingViewFrame"));
-        Assert.False(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("msedge"));
-        Assert.False(RemotePrivacyShellGuard.IsHighBandShellFlyoutProcess("notepad"));
-
         // Host capsule remote-input tag & button hit-testing
         Assert.True(AgyClip.Views.RemoteDesktopHostBannerManager.IsRemoteInjectedExtraInfo(Win32RemoteInputInjector.RemoteInjectedInputTag));
         Assert.False(AgyClip.Views.RemoteDesktopHostBannerManager.IsRemoteInjectedExtraInfo(IntPtr.Zero));

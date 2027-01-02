@@ -168,13 +168,7 @@ public static class ScreenshotAnnotationRenderer
                 float fontPx = Math.Max(10f, d * fontFactor);
                 using var font = new Font("Segoe UI", fontPx, FontStyle.Bold, GraphicsUnit.Pixel);
                 using var textBrush = new SolidBrush(Color.White);
-                using var sf = new StringFormat
-                {
-                    Alignment = StringAlignment.Center,
-                    LineAlignment = StringAlignment.Center,
-                    FormatFlags = StringFormatFlags.NoWrap
-                };
-                g.DrawString(label, font, textBrush, new RectangleF(x1 - r, y1 - r + (float)(0.5 * avgScale), d, d), sf);
+                GdiOpticalText.DrawSingleLineCentered(g, label, font, textBrush, circleRect, StringAlignment.Center);
                 break;
             }
         }

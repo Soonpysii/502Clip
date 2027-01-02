@@ -89,7 +89,9 @@ public static class RemoteShareScopeHelper
         "dllhost",
         "PrintDialog",
         "OpenWith",
-        "CredentialUIBroker"
+        "CredentialUIBroker",
+        "splwow64",
+        "PrintIsolationHost"
     };
 
     private static readonly HashSet<string> TransientPopupClasses = new(StringComparer.OrdinalIgnoreCase)
@@ -102,28 +104,73 @@ public static class RemoteShareScopeHelper
         "ListviewPopup"
     };
 
-    private static readonly HashSet<string> ImeCandidateClasses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "CiceroUIWndFrame",
-        "MSCTFIME UI",
-        "IME",
-        "CandidateWindow",
-        "Microsoft.IME.UIManager.CandidateWindow.Host",
-        "Sogou_Candidate_Window",
-        "SoPY_Comp",
-        "SoPY_Status",
-        "QQPinyin_Comp",
-        "BaiduPinyin_Comp"
-    };
-
-    private static readonly HashSet<string> ImeProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> ImeProcessExactNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "TextInputHost",
         "WindowsInputExperience",
         "ChsIME",
         "ChtIME",
+        "ChsWubi",
         "ImeBroker",
-        "ctfmon"
+        "ctfmon",
+        "TabTip",
+        "MSIME",
+        "IMJP",
+        "IMKR"
+    };
+
+    private static readonly string[] ImeProcessPrefixes =
+    {
+        "wetype",
+        "sogou",
+        "sgpinyin",
+        "sgtool",
+        "sopy",
+        "baiduime",
+        "baidupinyin",
+        "baidushurufa",
+        "qqpy",
+        "qqpinyin",
+        "qqwubi",
+        "iflyime",
+        "iflyinput",
+        "iflyvoice",
+        "weasel",
+        "palminput",
+        "unispim",
+        "huayupy",
+        "bingime",
+        "googlepinyin",
+        "2345pinyin",
+        "WindowsInternal.ComposableShell.Experiences.TextInput"
+    };
+
+    private static readonly HashSet<string> ImeClassExactNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CiceroUIWndFrame",
+        "MSCTFIME UI",
+        "IME"
+    };
+
+    private static readonly string[] ImeClassPrefixes =
+    {
+        "CandidateWindow",
+        "Microsoft.IME",
+        "Sogou_",
+        "SoPY_",
+        "QQPinyin",
+        "BaiduPinyin",
+        "WeType",
+        "wetype",
+        "Weasel",
+        "iFlyIME",
+        "PalmInput"
+    };
+
+    private static readonly string[] ImeClassContains =
+    {
+        "CandidateWindow",
+        "ImeCandidate"
     };
 
     [ThreadStatic]
@@ -666,25 +713,35 @@ public static class RemoteShareScopeHelper
                 float dotR = 4f;
                 g.FillEllipse(dotBrush, w / 2f - dotR, showSubtitle ? centerY - titleSize - 13f : centerY - titleSize - 4f, dotR * 2f, dotR * 2f);
 
-                using var fmt = new StringFormat
-                {
-                    Alignment = StringAlignment.Center,
-                    LineAlignment = StringAlignment.Center,
-                    Trimming = StringTrimming.EllipsisCharacter
-                };
                 using var titleFont = new Font("Microsoft YaHei UI", titleSize, FontStyle.Bold, GraphicsUnit.Pixel);
                 using var titleBrush = new SolidBrush(Color.FromArgb(255, 0xF5, 0xF6, 0xF8));
                 var titleRect = showSubtitle
                     ? new RectangleF(cardX + 12f, centerY - titleSize * 0.9f, cardW - 24f, titleSize * 1.6f)
                     : new RectangleF(cardX + 12f, centerY - titleSize * 0.4f, cardW - 24f, titleSize * 1.8f);
-                g.DrawString(title ?? string.Empty, titleFont, titleBrush, titleRect, fmt);
+                GdiOpticalText.DrawSingleLineCentered(
+                    g,
+                    title ?? string.Empty,
+                    titleFont,
+                    titleBrush,
+                    titleRect,
+                    StringAlignment.Center,
+                    StringTrimming.EllipsisCharacter,
+                    opticalSample: GdiOpticalText.CanonicalOpticalSample);
 
                 if (showSubtitle)
                 {
                     using var subFont = new Font("Microsoft YaHei UI", subSize, FontStyle.Regular, GraphicsUnit.Pixel);
                     using var subBrush = new SolidBrush(Color.FromArgb(255, 0x9B, 0xA2, 0xAE));
                     var subRect = new RectangleF(cardX + 14f, centerY + titleSize * 0.65f, cardW - 28f, subSize * 1.9f);
-                    g.DrawString(subtitle, subFont, subBrush, subRect, fmt);
+                    GdiOpticalText.DrawSingleLineCentered(
+                        g,
+                        subtitle,
+                        subFont,
+                        subBrush,
+                        subRect,
+                        StringAlignment.Center,
+                        StringTrimming.EllipsisCharacter,
+                        opticalSample: GdiOpticalText.CanonicalOpticalSample);
                 }
             }
 
@@ -892,7 +949,8 @@ public static class RemoteShareScopeHelper
         bool allowImeOverlay,
         bool isImeCandidate,
         int rectWidth,
-        int rectHeight)
+        int rectHeight,
+        bool isTransientPopup = false)
     {
         if (isMain)
             return (true, true, false);
@@ -904,6 +962,10 @@ public static class RemoteShareScopeHelper
         {
             return (false, false, false);
         }
+
+        // IME candidate windows must never expand the locked-window union rect (prevents viewport squeeze/wobble while typing)
+        if (isImeCandidate)
+            return allowImeOverlay ? (true, false, false) : (false, false, false);
 
         bool usableSize = rectWidth >= 16 && rectHeight >= 14;
         if (ownerLink == LockedWindowOwnerLink.OwnedByTarget && usableSize)
@@ -921,8 +983,14 @@ public static class RemoteShareScopeHelper
             return (true, true, lockedPid != 0 && pid != lockedPid);
         }
 
-        if (allowImeOverlay && isImeCandidate)
-            return (true, false, false);
+        if (ownerLink == LockedWindowOwnerLink.UnownedOrSelfOwned &&
+            isDescendantOfLocked &&
+            isTransientPopup &&
+            usableSize &&
+            isAboveMainInZOrder)
+        {
+            return (true, true, lockedPid != 0 && pid != lockedPid);
+        }
 
         return (false, false, false);
     }
@@ -973,6 +1041,23 @@ public static class RemoteShareScopeHelper
         bool mainModalBlocked = false;
         try { mainModalBlocked = !IsWindowEnabled(lockedHwnd); } catch { }
 
+        uint uwpInnerPid = 0;
+        string mainCls = GetWindowClassNameSafe(lockedHwnd);
+        if (string.Equals(mainCls, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                IntPtr coreChild = FindWindowEx(lockedHwnd, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+                if (coreChild != IntPtr.Zero)
+                {
+                    uint childPid = GetWindowProcessId(coreChild);
+                    if (childPid != 0 && childPid != lockedPid && (selfPid == 0 || childPid != selfPid))
+                        uwpInnerPid = childPid;
+                }
+            }
+            catch { }
+        }
+
         var excludedSet = excludedSiblingHwnds is { Count: > 0 }
             ? new HashSet<long>(excludedSiblingHwnds)
             : null;
@@ -1007,6 +1092,7 @@ public static class RemoteShareScopeHelper
 
                 string clsName = GetWindowClassNameSafe(hwnd);
                 if (string.Equals(clsName, "tooltips_class32", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(clsName, "SysDragImage", StringComparison.OrdinalIgnoreCase) ||
                     ((exStyle & WS_EX_TOOLWINDOW) != 0 && (exStyle & WS_EX_TRANSPARENT) != 0))
                 {
                     return true;
@@ -1053,9 +1139,11 @@ public static class RemoteShareScopeHelper
         var expandsUnionArr = new bool[candidates.Count];
         var allowedCrossPids = new HashSet<uint>();
         var allowedCrossHwnds = new HashSet<IntPtr>();
+        if (uwpInnerPid != 0)
+            allowedCrossPids.Add(uwpInnerPid);
         Rectangle crossMonitorModalRect = Rectangle.Empty;
 
-        // Pass 1: primary locked window, same-PID windows, cross-PID owned dialogs, and modal/descendant system dialogs
+        // Pass 1: primary locked window, same-PID windows, UWP inner process windows, cross-PID owned dialogs, and modal/descendant system dialogs/popups
         for (int i = 0; i < candidates.Count; i++)
         {
             var c = candidates[i];
@@ -1074,29 +1162,44 @@ public static class RemoteShareScopeHelper
                 allowImeOverlay: false,
                 c.IsImeCandidate,
                 c.Rect.Width,
-                c.Rect.Height);
+                c.Rect.Height,
+                isTransientPopup: c.IsTransientPopup);
 
-            if (!res.IsAllowed)
+            bool isUwpInnerWindow = !res.IsAllowed &&
+                                    uwpInnerPid != 0 &&
+                                    c.Pid == uwpInnerPid &&
+                                    (selfPid == 0 || c.Pid != selfPid) &&
+                                    !c.IsProtectedShell &&
+                                    !c.IsExcludedSibling &&
+                                    c.OwnerLink != LockedWindowOwnerLink.OwnedByExcludedSibling &&
+                                    c.OwnerLink != LockedWindowOwnerLink.OwnedByForeign &&
+                                    c.Rect.Width >= 16 &&
+                                    c.Rect.Height >= 14;
+
+            if (!res.IsAllowed && !isUwpInnerWindow)
                 continue;
+
+            bool expands = res.IsAllowed ? res.ExpandsUnion : true;
+            bool isCrossDialog = res.IsAllowed ? res.IsCrossProcessDialog : true;
 
             bool onMainMon = mainMonitorRect.IsEmpty || Rectangle.Intersect(c.Rect, mainMonitorRect).Width > 0;
             if (onMainMon)
             {
                 isAllowedArr[i] = true;
-                expandsUnionArr[i] = res.ExpandsUnion;
-                if (res.IsCrossProcessDialog && c.Pid != 0)
+                expandsUnionArr[i] = expands;
+                if (isCrossDialog && c.Pid != 0)
                 {
                     allowedCrossPids.Add(c.Pid);
                     allowedCrossHwnds.Add(c.Hwnd);
                 }
             }
-            else if (!onMainMon && mainModalBlocked && (c.OwnerLink == LockedWindowOwnerLink.OwnedByTarget || res.IsCrossProcessDialog))
+            else if (!onMainMon && mainModalBlocked && (c.OwnerLink == LockedWindowOwnerLink.OwnedByTarget || isCrossDialog))
             {
                 crossMonitorModalRect = crossMonitorModalRect.IsEmpty
                     ? c.Rect
                     : Rectangle.Union(crossMonitorModalRect, c.Rect);
                 isAllowedArr[i] = true;
-                if (res.IsCrossProcessDialog && c.Pid != 0)
+                if (isCrossDialog && c.Pid != 0)
                 {
                     allowedCrossPids.Add(c.Pid);
                     allowedCrossHwnds.Add(c.Hwnd);
@@ -1104,8 +1207,11 @@ public static class RemoteShareScopeHelper
             }
         }
 
-        // Compute IME allowance after Pass 1 so Chinese IME candidate bar works inside cross-PID system dialogs too
-        bool allowImeOverlay = IsForegroundAllowedWindow(lockedHwnd, lockedPid, selfPid, excludedSiblingHwnds, allowedCrossPids);
+        // Compute IME allowance after Pass 1 so CJK IME candidate bars work inside cross-PID system dialogs
+        // and stay visible during brief 3rd-party IME candidate-bar focus switches
+        bool allowImeOverlay =
+            IsForegroundAllowedWindow(lockedHwnd, lockedPid, selfPid, excludedSiblingHwnds, allowedCrossPids) ||
+            IsForegroundImeForAvailableWindow(lockedHwnd);
 
         // Pass 2: dropdowns/context menus/sub-dialogs belonging to allowed cross-PID dialogs + IME overlay
         for (int i = 0; i < candidates.Count; i++)
@@ -1417,13 +1523,78 @@ public static class RemoteShareScopeHelper
         return false;
     }
 
+    public static bool IsImeCandidateWindowInfo(string? processName, string? className)
+    {
+        if (className is { Length: > 0 } cls)
+        {
+            if (ImeClassExactNames.Contains(cls))
+                return true;
+            for (int i = 0; i < ImeClassPrefixes.Length; i++)
+            {
+                if (cls.StartsWith(ImeClassPrefixes[i], StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            for (int i = 0; i < ImeClassContains.Length; i++)
+            {
+                if (cls.IndexOf(ImeClassContains[i], StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+        }
+
+        if (processName is { Length: > 0 } proc)
+        {
+            if (ImeProcessExactNames.Contains(proc))
+                return true;
+            for (int i = 0; i < ImeProcessPrefixes.Length; i++)
+            {
+                if (proc.StartsWith(ImeProcessPrefixes[i], StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
     internal static bool IsImeCandidateWindow(uint pid, string className)
     {
-        if (!string.IsNullOrEmpty(className) && ImeCandidateClasses.Contains(className))
+        if (!string.IsNullOrEmpty(className) && IsImeCandidateWindowInfo(null, className))
             return true;
         return TryGetProcessMeta(pid, out string name, out _) &&
                !string.IsNullOrEmpty(name) &&
-               ImeProcessNames.Contains(name);
+               IsImeCandidateWindowInfo(name, className);
+    }
+
+    private static bool IsForegroundImeForAvailableWindow(IntPtr lockedHwnd)
+    {
+        if (lockedHwnd == IntPtr.Zero)
+            return false;
+        try
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero)
+                return false;
+            uint fgPid = GetWindowProcessId(fg);
+            string fgCls = GetWindowClassNameSafe(fg);
+            if (!IsImeCandidateWindow(fgPid, fgCls))
+                return false;
+            if (IsOwnedByWindow(fg, lockedHwnd))
+                return true;
+            return TryGetVisibleWindowRect(lockedHwnd, out var lockedRect) &&
+                   TryGetVisibleWindowRect(fg, out var fgRect) &&
+                   RectsIntersectOrNear(fgRect, lockedRect, 48);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool RectsIntersectOrNear(Rectangle a, Rectangle b, int marginPx)
+    {
+        if (a.IsEmpty || b.IsEmpty)
+            return false;
+        var expanded = Rectangle.Inflate(b, marginPx, marginPx);
+        return expanded.IntersectsWith(a);
     }
 
     private static bool IsCloaked(IntPtr hwnd)
@@ -1637,7 +1808,8 @@ public static class RemoteShareScopeHelper
 
         if (allowImeHit &&
             IsImeCandidateWindow(pid, cls) &&
-            IsForegroundAllowedWindow(lockedHwnd, lockedPid, selfPid, excludedSiblingHwnds, allowedAuxiliaryPids))
+            (IsForegroundAllowedWindow(lockedHwnd, lockedPid, selfPid, excludedSiblingHwnds, allowedAuxiliaryPids) ||
+             IsForegroundImeForAvailableWindow(lockedHwnd)))
         {
             return true;
         }

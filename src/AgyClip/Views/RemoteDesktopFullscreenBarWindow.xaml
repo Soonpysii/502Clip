@@ -77,18 +77,89 @@
                           ToolTip="{DynamicResource Str_Remote_PinToolbarTip}"
                           Content="📌" />
 
+            <!-- Group 1: Unified Subtitle Segmented Pill (Voice | Text) -->
+            <Border Background="{DynamicResource BgSegmentedTrackBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="2"
+                    VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="SubtitleBtn"
+                            Style="{StaticResource RemoteSegmentButtonStyle}"
+                            MinHeight="20" Height="20" Padding="7,0" FontSize="11"
+                            Focusable="False"
+                            ToolTip="{DynamicResource Str_Remote_SubTip}"
+                            Click="Subtitle_Click"
+                            MouseRightButtonUp="Subtitle_RightClick">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{StaticResource IconMicGeo}"
+                                  Width="11.5" Height="11.5" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.45"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Margin="0,0,4,0" VerticalAlignment="Center" />
+                            <Ellipse x:Name="SubtitleDot"
+                                     Width="5" Height="5"
+                                     Fill="{DynamicResource BrandOrangeBrush}"
+                                     Margin="0,0,4,0"
+                                     Visibility="Collapsed"
+                                     VerticalAlignment="Center" />
+                            <TextBlock x:Name="SubtitleBtnText"
+                                       Text="{DynamicResource Str_Remote_SubBtn}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Rectangle Width="1" Height="11"
+                               Fill="{DynamicResource BorderDividerBrush}"
+                               Margin="2,0"
+                               VerticalAlignment="Center" />
+
+                    <Button x:Name="SubtitleTextBtn"
+                            Style="{StaticResource RemoteSegmentButtonStyle}"
+                            MinHeight="20" Height="20" Padding="7,0" FontSize="11"
+                            Focusable="False"
+                            ToolTip="{DynamicResource Str_Remote_SubTextTip}"
+                            Click="SubtitleText_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{StaticResource IconChatTextGeo}"
+                                  Width="11.5" Height="11.5" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.45"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Margin="0,0,4,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{DynamicResource Str_Remote_SubTextBtn}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+
+            <Rectangle Width="1" Height="14"
+                       Fill="{DynamicResource BorderDividerBrush}"
+                       Margin="10,0,4,0"
+                       VerticalAlignment="Center" />
+
+            <!-- Group 2: Utility Ghost Actions (uniform inter-item rhythm) -->
             <Button x:Name="PrivacyScreenBtn"
-                    Style="{StaticResource SecondaryButtonStyle}"
-                    MinHeight="24" Height="24" Padding="9,0" FontSize="11"
-                    Margin="0,0,6,0"
+                    Style="{StaticResource RemoteToolbarGhostButtonStyle}"
+                    MinHeight="24" Height="24" Padding="6.5,0" FontSize="11"
+                    Margin="0,0,2,0"
                     Focusable="False"
                     ToolTip="{DynamicResource Str_Remote_PrivacyScreenTip}"
                     Click="PrivacyScreen_Click">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Path Data="{StaticResource IconEyeOffGeo}"
+                          Width="11.5" Height="11.5" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.45"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Margin="0,0,4.5,0" VerticalAlignment="Center" />
                     <Ellipse x:Name="PrivacyDot"
-                             Width="6" Height="6"
+                             Width="5" Height="5"
                              Fill="{DynamicResource BrandOrangeBrush}"
-                             Margin="0,0,5,0"
+                             Margin="0,0,4,0"
                              Visibility="Collapsed"
                              VerticalAlignment="Center" />
                     <TextBlock x:Name="PrivacyBtnText"
@@ -97,73 +168,72 @@
                 </StackPanel>
             </Button>
 
-            <Button x:Name="SubtitleBtn"
-                    Style="{StaticResource SecondaryButtonStyle}"
-                    MinHeight="24" Height="24" Padding="8,0" FontSize="11"
-                    Margin="0,0,5,0"
-                    Focusable="False"
-                    ToolTip="{DynamicResource Str_Remote_SubTip}"
-                    Click="Subtitle_Click"
-                    MouseRightButtonUp="Subtitle_RightClick">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse x:Name="SubtitleDot"
-                             Width="6" Height="6"
-                             Fill="{DynamicResource TextMutedBrush}"
-                             Margin="0,0,5,0"
-                             VerticalAlignment="Center" />
-                    <TextBlock x:Name="SubtitleBtnText"
-                               Text="{DynamicResource Str_Remote_SubBtn}"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-
-            <Button x:Name="SubtitleTextBtn"
-                    Style="{StaticResource SecondaryButtonStyle}"
-                    Content="{DynamicResource Str_Remote_SubTextBtn}"
-                    MinHeight="24" Height="24" Padding="8,0" FontSize="11"
-                    Margin="0,0,6,0"
-                    Focusable="False"
-                    ToolTip="{DynamicResource Str_Remote_SubTextTip}"
-                    Click="SubtitleText_Click" />
-
             <Button x:Name="RecordPauseBtn"
                     Visibility="Collapsed"
                     Content="{DynamicResource Str_RecPauseBtn}"
-                    Style="{StaticResource SecondaryButtonStyle}"
-                    MinHeight="24" Height="24" Padding="8,0" FontSize="11"
-                    Margin="0,0,6,0"
+                    Style="{StaticResource RemoteToolbarGhostButtonStyle}"
+                    MinHeight="24" Height="24" Padding="6.5,0" FontSize="11"
+                    Margin="0,0,2,0"
                     Focusable="False"
                     Click="RecordPause_Click" />
 
             <Button x:Name="RecordBtn"
-                    Style="{StaticResource SecondaryButtonStyle}"
-                    MinHeight="24" Height="24" Padding="9,0" FontSize="11"
-                    Margin="0,0,6,0"
+                    Style="{StaticResource RemoteToolbarGhostButtonStyle}"
+                    MinHeight="24" Height="24" Padding="6.5,0" FontSize="11"
+                    Margin="0,0,2,0"
                     Focusable="False"
                     ToolTip="{DynamicResource Str_Remote_RecordTip}"
                     Click="Record_Click">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse x:Name="RecordDot"
-                             Width="6" Height="6"
-                             Fill="#FF3B30"
-                             Margin="0,0,5,0"
-                             VerticalAlignment="Center" />
+                    <Viewbox Width="11.5" Height="11.5"
+                             Margin="0,0,4.5,0"
+                             VerticalAlignment="Center"
+                             SnapsToDevicePixels="False"
+                             UseLayoutRounding="False">
+                        <Canvas Width="16" Height="16">
+                            <Ellipse Width="14" Height="14"
+                                     Canvas.Left="1" Canvas.Top="1"
+                                     Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                     StrokeThickness="1.65"
+                                     Opacity="0.72" />
+                            <Ellipse x:Name="RecordDot"
+                                     Width="6" Height="6"
+                                     Canvas.Left="5" Canvas.Top="5"
+                                     Fill="{DynamicResource TextMutedBrush}"
+                                     Opacity="0.75" />
+                        </Canvas>
+                    </Viewbox>
                     <TextBlock x:Name="RecordBtnText"
                                Text="{DynamicResource Str_Remote_BtnRecord}"
                                VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
 
-            <Button Content="{DynamicResource Str_Remote_BtnExitFullscreen}"
-                    Style="{StaticResource SecondaryButtonStyle}"
-                    MinHeight="24" Height="24" Padding="10,0" FontSize="11"
-                    Margin="0,0,6,0"
+            <Button Style="{StaticResource RemoteToolbarGhostButtonStyle}"
+                    MinHeight="24" Height="24" Padding="6.5,0" FontSize="11"
                     Focusable="False"
-                    Click="ExitFullscreen_Click" />
+                    Click="ExitFullscreen_Click">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Path Data="{StaticResource IconExitFullscreenGeo}"
+                          Width="11.5" Height="11.5" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.45"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Margin="0,0,4.5,0" VerticalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource Str_Remote_BtnExitFullscreen}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
 
+            <Rectangle Width="1" Height="14"
+                       Fill="{DynamicResource BorderDividerBrush}"
+                       Margin="4,0,10,0"
+                       VerticalAlignment="Center" />
+
+            <!-- Group 3: Restrained Danger Disconnect -->
             <Button Content="{DynamicResource Str_Remote_BtnDisconnect}"
-                    Style="{StaticResource PrimaryButtonStyle}"
-                    MinHeight="24" Height="24" Padding="11,0" FontSize="11"
+                    Style="{StaticResource RemoteDisconnectButtonStyle}"
+                    MinHeight="24" Height="24" Padding="10,0" FontSize="11"
                     Focusable="False"
                     Click="Disconnect_Click" />
         </StackPanel>

@@ -486,7 +486,7 @@ public sealed class RemoteSubtitleOverlayManager : IDisposable
 
         using var measureBmp = new Bitmap(1, 1, PixelFormat.Format32bppPArgb);
         using var mg = Graphics.FromImage(measureBmp);
-        mg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        mg.TextRenderingHint = TextRenderingHint.AntiAlias;
 
         using var badgeFont = new Font("Microsoft YaHei UI", badgeFontPx, FontStyle.Bold, GraphicsUnit.Pixel);
         using var textFont = new Font("Microsoft YaHei UI", textFontPx, FontStyle.Regular, GraphicsUnit.Pixel);
@@ -496,7 +496,7 @@ public sealed class RemoteSubtitleOverlayManager : IDisposable
             LineAlignment = StringAlignment.Center,
             FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces
         };
-        using var wrapFmt = new StringFormat
+        using var wrapFmt = new StringFormat(StringFormat.GenericTypographic)
         {
             Alignment = StringAlignment.Near,
             LineAlignment = StringAlignment.Center,
@@ -504,7 +504,7 @@ public sealed class RemoteSubtitleOverlayManager : IDisposable
             FormatFlags = StringFormatFlags.LineLimit
         };
 
-        // Measure actual single-line metrics using wrapFmt (the exact StringFormat used to draw text) so 1-line and 2-line rows never clip vertically.
+        // Measure actual single-line metrics using wrapFmt (the exact StringFormat used to draw wrapped text) so 1-line and 2-line rows never clip vertically.
         float singleLineH = Math.Max(textFontPx * 1.45f, (float)Math.Ceiling(mg.MeasureString("中Ag", textFont, new SizeF(400f, 200f), wrapFmt).Height));
         float minLineH = Math.Max(24f * s, singleLineH + 4f * s);
         float maxTwoLineH = (float)Math.Ceiling(singleLineH * 2.25f) + 8f * s;
@@ -512,7 +512,7 @@ public sealed class RemoteSubtitleOverlayManager : IDisposable
         // Dynamically scale caption window width units to available pill width so text fits cleanly within 2 lines.
         int maxUnitsForTwoLines = Math.Max(24, Math.Min(48, (int)Math.Floor(((maxPillW - padX * 2f - 70f * s) / Math.Max(10f, textFontPx)) * 1.72f)));
 
-        var rows = new List<(string Badge, Color BadgeBg, string Text, bool IsFinal, double Opacity, float BadgeW, float TextW, float RowH)>(2);
+        var rows = new List<(string Badge, Color BadgeBg, string Text, bool IsFinal, double Opacity, float BadgeW, float TextW, float RowH, bool IsSingleLine)>(2);
         if (snap.HasViewerLine)
         {
             string label = FormatLineText(snap.ViewerText, maxUnitsForTwoLines);
@@ -521,7 +521,8 @@ public sealed class RemoteSubtitleOverlayManager : IDisposable
             var measured = mg.MeasureString(label, textFont, new SizeF(maxTextW, maxTwoLineH), wrapFmt);
             float tw = Math.Min(maxTextW, (float)Math.Ceiling(measured.Width) + 6f * s);
             float rh = Math.Max(minLineH, Math.Min(maxTwoLineH, (float)Math.Ceiling(measured.Height) + 6f * s));
-            rows.Add((viewerBadge, Color.FromArgb(0xFF, 0x6B, 0x00), label, snap.ViewerIsFinal, snap.ViewerOpacity, bw, tw, rh));
+            bool isSingleLine = measured.Height <= singleLineH * 1.35f;
+            rows.Add((viewerBadge, Color.FromArgb(0xFF, 0x6B, 0x00), label, snap.ViewerIsFinal, snap.ViewerOpacity, bw, tw, rh, isSingleLine));
         }
         if (snap.HasHostLine)
         {
@@ -531,7 +532,8 @@ public sealed class RemoteSubtitleOverlayManager : IDisposable
             var measured = mg.MeasureString(label, textFont, new SizeF(maxTextW, maxTwoLineH), wrapFmt);
             float tw = Math.Min(maxTextW, (float)Math.Ceiling(measured.Width) + 6f * s);
             float rh = Math.Max(minLineH, Math.Min(maxTwoLineH, (float)Math.Ceiling(measured.Height) + 6f * s));
-            rows.Add((hostBadge, Color.FromArgb(0x2E, 0xB8, 0x5C), label, snap.HostIsFinal, snap.HostOpacity, bw, tw, rh));
+            bool isSingleLine = measured.Height <= singleLineH * 1.35f;
+            rows.Add((hostBadge, Color.FromArgb(0x2E, 0xB8, 0x5C), label, snap.HostIsFinal, snap.HostOpacity, bw, tw, rh, isSingleLine));
         }
 
         if (rows.Count == 0)
@@ -555,7 +557,8 @@ public sealed class RemoteSubtitleOverlayManager : IDisposable
         using (var g = Graphics.FromImage(bmp))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.TextRenderingHint = TextRenderingHint.AntiAlias;
             g.Clear(Color.Transparent);
 
             float radius = Math.Min(13f * s, (bmpH - 2f) / 2f);
@@ -570,26 +573,27 @@ public sealed class RemoteSubtitleOverlayManager : IDisposable
                 g.DrawPath(borderPen, pillPath);
             }
 
-            float curY = 1f + padY;
+            float curY = (bmpH - contentH) / 2f;
             for (int i = 0; i < rows.Count; i++)
             {
                 var r = rows[i];
                 int rowA = (int)Math.Round(255 * r.Opacity);
-                float badgeH = Math.Max(19f * s, Math.Min(22f * s, singleLineH));
+                float badgeH = Math.Max(20f * s, Math.Min(23f * s, singleLineH + 1f * s));
                 float badgeY = curY + (r.RowH - badgeH) / 2f;
                 float badgeX = 1f + padX;
 
                 using (var badgePath = CreateRoundedRect(badgeX, badgeY, r.BadgeW, badgeH, badgeH / 2f))
                 using (var badgeBg = new SolidBrush(Color.FromArgb((int)Math.Round(235 * r.Opacity), r.BadgeBg.R, r.BadgeBg.G, r.BadgeBg.B)))
                 using (var badgeFg = new SolidBrush(Color.FromArgb(rowA, 0xFF, 0xFF, 0xFF)))
-                using (var centerFmt = new StringFormat(StringFormatFlags.NoWrap)
-                {
-                    Alignment = StringAlignment.Center,
-                    LineAlignment = StringAlignment.Center
-                })
                 {
                     g.FillPath(badgeBg, badgePath);
-                    g.DrawString(r.Badge, badgeFont, badgeFg, new RectangleF(badgeX, badgeY, r.BadgeW, badgeH), centerFmt);
+                    GdiOpticalText.DrawSingleLineCentered(
+                        g,
+                        r.Badge,
+                        badgeFont,
+                        badgeFg,
+                        new RectangleF(badgeX, badgeY, r.BadgeW, badgeH),
+                        StringAlignment.Center);
                 }
 
                 float textX = badgeX + r.BadgeW + badgeGap;
@@ -599,7 +603,23 @@ public sealed class RemoteSubtitleOverlayManager : IDisposable
                     : Color.FromArgb((int)Math.Round(225 * r.Opacity), 0xCB, 0xD2, 0xDC);
                 using (var textBrush = new SolidBrush(textColor))
                 {
-                    g.DrawString(r.Text, textFont, textBrush, new RectangleF(textX, curY, textW, r.RowH), wrapFmt);
+                    var textRect = new RectangleF(textX, curY, textW, r.RowH);
+                    if (r.IsSingleLine)
+                    {
+                        GdiOpticalText.DrawSingleLineCentered(
+                            g,
+                            r.Text,
+                            textFont,
+                            textBrush,
+                            textRect,
+                            StringAlignment.Near,
+                            StringTrimming.EllipsisCharacter,
+                            opticalSample: GdiOpticalText.CanonicalOpticalSample);
+                    }
+                    else
+                    {
+                        g.DrawString(r.Text, textFont, textBrush, new RectangleF(textRect.X, textRect.Y + 0.5f, textRect.Width, textRect.Height), wrapFmt);
+                    }
                 }
 
                 curY += r.RowH + rowGap;

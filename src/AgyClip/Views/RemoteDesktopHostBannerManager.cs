@@ -959,7 +959,7 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
 
         g.SmoothingMode = DrawingSmoothingMode.AntiAlias;
         g.PixelOffsetMode = DrawingPixelOffsetMode.HighQuality;
-        g.TextRenderingHint = DrawingTextRenderingHint.AntiAliasGridFit;
+        g.TextRenderingHint = DrawingTextRenderingHint.AntiAlias;
         g.Clear(DrawingColor.Transparent);
 
         // Pure-2D semi-transparent frosted orange-wireframe capsule (zero DropShadowEffect shader).
@@ -993,30 +993,55 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
         {
             FormatFlags = DrawingStringFormatFlags.NoWrap | DrawingStringFormatFlags.MeasureTrailingSpaces
         };
-        using var textFmt = new DrawingStringFormat(DrawingStringFormat.GenericTypographic)
-        {
-            Alignment = DrawingStringAlignment.Near,
-            LineAlignment = DrawingStringAlignment.Center,
-            Trimming = DrawingStringTrimming.EllipsisCharacter,
-            FormatFlags = DrawingStringFormatFlags.NoWrap
-        };
 
         if (string.IsNullOrEmpty(state.SecondaryText))
         {
-            g.DrawString(state.PrimaryText, primaryFont, primaryBrush, new RectangleF(layout.StatusTextX, 0f, layout.StatusTextMaxW + 2f, h), textFmt);
+            GdiOpticalText.DrawSingleLineCentered(
+                g,
+                state.PrimaryText,
+                primaryFont,
+                primaryBrush,
+                new RectangleF(layout.StatusTextX, 0f, layout.StatusTextMaxW + 2f, h),
+                DrawingStringAlignment.Near,
+                DrawingStringTrimming.EllipsisCharacter,
+                opticalSample: GdiOpticalText.CanonicalOpticalSample);
         }
         else
         {
             float pW = g.MeasureString(state.PrimaryText, primaryFont, int.MaxValue, measureFmt).Width;
             if (pW + 28f * s <= layout.StatusTextMaxW)
             {
-                g.DrawString(state.PrimaryText, primaryFont, primaryBrush, new RectangleF(layout.StatusTextX, 0f, pW + 2f, h), textFmt);
+                GdiOpticalText.DrawSingleLineCentered(
+                    g,
+                    state.PrimaryText,
+                    primaryFont,
+                    primaryBrush,
+                    new RectangleF(layout.StatusTextX, 0f, pW + 2f, h),
+                    DrawingStringAlignment.Near,
+                    DrawingStringTrimming.EllipsisCharacter,
+                    opticalSample: GdiOpticalText.CanonicalOpticalSample);
                 float secX = layout.StatusTextX + pW;
-                g.DrawString(" · " + state.SecondaryText, secondaryFont, secondaryBrush, new RectangleF(secX, 0f, Math.Max(12f, layout.StatusTextX + layout.StatusTextMaxW - secX + 2f), h), textFmt);
+                GdiOpticalText.DrawSingleLineCentered(
+                    g,
+                    " · " + state.SecondaryText,
+                    secondaryFont,
+                    secondaryBrush,
+                    new RectangleF(secX, 0f, Math.Max(12f, layout.StatusTextX + layout.StatusTextMaxW - secX + 2f), h),
+                    DrawingStringAlignment.Near,
+                    DrawingStringTrimming.EllipsisCharacter,
+                    opticalSample: GdiOpticalText.CanonicalOpticalSample);
             }
             else
             {
-                g.DrawString($"{state.PrimaryText} · {state.SecondaryText}", primaryFont, primaryBrush, new RectangleF(layout.StatusTextX, 0f, layout.StatusTextMaxW + 2f, h), textFmt);
+                GdiOpticalText.DrawSingleLineCentered(
+                    g,
+                    $"{state.PrimaryText} · {state.SecondaryText}",
+                    primaryFont,
+                    primaryBrush,
+                    new RectangleF(layout.StatusTextX, 0f, layout.StatusTextMaxW + 2f, h),
+                    DrawingStringAlignment.Near,
+                    DrawingStringTrimming.EllipsisCharacter,
+                    opticalSample: GdiOpticalText.CanonicalOpticalSample);
             }
         }
 
@@ -1143,13 +1168,6 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
         }
 
         using var fgBrush = new DrawingSolidBrush(fg);
-        using var centerFmt = new DrawingStringFormat(DrawingStringFormat.GenericTypographic)
-        {
-            Alignment = DrawingStringAlignment.Center,
-            LineAlignment = DrawingStringAlignment.Center,
-            FormatFlags = DrawingStringFormatFlags.NoWrap
-        };
-
         if (showLeadingDot)
         {
             float d = 5f * scale;
@@ -1157,11 +1175,11 @@ public sealed class RemoteDesktopHostBannerManager : IDisposable
             float dotY = rect.Y + (rect.Height - d) / 2f;
             g.FillEllipse(fgBrush, dotX, dotY, d, d);
             var textRect = new RectangleF(dotX + d + 3f * scale, rect.Y, Math.Max(8f, rect.Right - (dotX + d + 3f * scale) - 5f * scale), rect.Height);
-            g.DrawString(label, font, fgBrush, textRect, centerFmt);
+            GdiOpticalText.DrawSingleLineCentered(g, label, font, fgBrush, textRect, DrawingStringAlignment.Center, opticalSample: GdiOpticalText.CanonicalOpticalSample);
         }
         else
         {
-            g.DrawString(label, font, fgBrush, rect, centerFmt);
+            GdiOpticalText.DrawSingleLineCentered(g, label, font, fgBrush, rect, DrawingStringAlignment.Center, opticalSample: GdiOpticalText.CanonicalOpticalSample);
         }
     }
 

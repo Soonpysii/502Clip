@@ -96,6 +96,7 @@ public partial class RemoteDesktopViewerWindow : Window
     private RemoteDesktopSessionRecorder? _sessionRecorder;
     private System.Windows.Controls.ContextMenu? _recordAudioMenu;
     private System.Windows.Controls.ContextMenu? _subtitleMenu;
+    private RemoteSubtitleQuickInputWindow? _subtitleQuickInput;
     private RemoteSubtitleOverlayManager? _subtitleOverlay;
     private RemoteLiveSubtitleSession? _subtitleSession;
     private CancellationTokenSource? _subtitleDownloadCts;
@@ -203,11 +204,7 @@ public partial class RemoteDesktopViewerWindow : Window
         };
         _videoHost.KeyEventReceived += (vk, scan, flags) =>
         {
-            if (_session.GrantedPermission != RemoteAccessPermission.Control)
-                return;
-            if (_isPrivacyScreenActive && (flags & RemoteKeyFlags.Unicode) == 0 && (vk == 0x5B || vk == 0x5C))
-                return;
-            if (!_keyboardHook.IsInstalled || _isPrivacyScreenActive)
+            if (_session.GrantedPermission == RemoteAccessPermission.Control && !_keyboardHook.IsInstalled)
                 _session.SendKeyEvent(vk, scan, flags);
         };
         _videoHost.BeforePasteShortcut += () => BeforePasteShortcut?.Invoke(this, EventArgs.Empty);
@@ -242,8 +239,7 @@ public partial class RemoteDesktopViewerWindow : Window
                 _session.SendReleaseAllInputs();
                 if (_isFullscreen) SetFullscreen(false);
             }),
-            onBeforePasteShortcut: () => BeforePasteShortcut?.Invoke(this, EventArgs.Empty),
-            isLocalImePassthrough: () => _isPrivacyScreenActive);
+            onBeforePasteShortcut: () => BeforePasteShortcut?.Invoke(this, EventArgs.Empty));
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2600) };
         _toastTimer.Tick += (_, _) => HideFloatingToast();
@@ -312,7 +308,17 @@ public partial class RemoteDesktopViewerWindow : Window
                 UpdateSubtitleOverlayAnchor();
             }
         };
-        Activated += (_, _) => ViewerActivatedForClipboardSync?.Invoke(this, EventArgs.Empty);
+        Activated += (_, _) =>
+        {
+            ViewerActivatedForClipboardSync?.Invoke(this, EventArgs.Empty);
+            if (_sessionTornDown == 0 && _isFullscreen &&
+                _session.GrantedPermission == RemoteAccessPermission.Control &&
+                !_keyboardHook.IsInstalled)
+            {
+                _videoHost.SetSuppressKeyboardForwarding(true);
+                _keyboardHook.SetEnabled(true);
+            }
+        };
         Deactivated += OnWindowDeactivated;
         PreviewDragOver += OnPreviewDragOver;
         Drop += OnFileDrop;
@@ -418,7 +424,7 @@ public partial class RemoteDesktopViewerWindow : Window
                 return IntPtr.Zero;
             }
 
-            if (_keyboardHook.IsInstalled || _isPrivacyScreenActive)
+            if (_keyboardHook.IsInstalled)
                 return IntPtr.Zero;
 
             if (_session.GrantedPermission == RemoteAccessPermission.Control && IsActive)
@@ -964,6 +970,12 @@ public partial class RemoteDesktopViewerWindow : Window
         _videoHost.SetSuppressKeyboardForwarding(false);
         _session.SendReleaseAllInputs();
 
+        if (_subtitleQuickInput is { IsVisible: true } existing)
+        {
+            existing.FocusInput();
+            return;
+        }
+
         var input = new RemoteSubtitleQuickInputWindow(
             text =>
             {
@@ -973,12 +985,15 @@ public partial class RemoteDesktopViewerWindow : Window
             },
             excludeFromCapture: false,
             owner: this);
+        _subtitleQuickInput = input;
         input.Closed += (_, _) =>
         {
+            if (ReferenceEquals(_subtitleQuickInput, input))
+                _subtitleQuickInput = null;
             if (_sessionTornDown == 0 && _isFullscreen && IsActive &&
                 _session.GrantedPermission == RemoteAccessPermission.Control)
             {
-                _videoHost.SetSuppressKeyboardForwarding(!_isPrivacyScreenActive);
+                _videoHost.SetSuppressKeyboardForwarding(true);
                 _keyboardHook.SetEnabled(true);
             }
             if (_sessionTornDown == 0 && _usingGpuHost)
@@ -993,6 +1008,7 @@ public partial class RemoteDesktopViewerWindow : Window
         if (_isSubtitleDownloading)
         {
             SubtitleBtn.IsEnabled = false;
+            SubtitleDot.Visibility = Visibility.Visible;
             SubtitleDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x6B, 0x00));
             SubtitleBtnText.Text = AppLocalization.F("Str_Remote_SubBtnDownloadingFmt", _subtitleDownloadPct);
             SubtitleBtn.ClearValue(BackgroundProperty);
@@ -1003,6 +1019,7 @@ public partial class RemoteDesktopViewerWindow : Window
         else if (micOn)
         {
             SubtitleBtn.IsEnabled = true;
+            SubtitleDot.Visibility = Visibility.Visible;
             SubtitleDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x6B, 0x00));
             SubtitleBtnText.Text = AppLocalization.T("Str_Remote_SubBtnOn");
             SubtitleBtn.SetResourceReference(BackgroundProperty, "BrandOrangeSoftBrush");
@@ -1013,7 +1030,8 @@ public partial class RemoteDesktopViewerWindow : Window
         else
         {
             SubtitleBtn.IsEnabled = true;
-            SubtitleDot.Fill = TryFindResource("TextMutedBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Gray;
+            SubtitleDot.Visibility = Visibility.Collapsed;
+            SubtitleDot.Fill = TryFindResource("BrandOrangeBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Orange;
             SubtitleBtnText.Text = AppLocalization.T("Str_Remote_SubBtn");
             SubtitleBtn.ClearValue(BackgroundProperty);
             SubtitleBtn.ClearValue(BorderBrushProperty);
@@ -1072,11 +1090,6 @@ public partial class RemoteDesktopViewerWindow : Window
             _isPrivacyScreenPending = false;
             _isPrivacyScreenActive = state.IsActive;
             _videoHost.ForceVisibleCursor = _isPrivacyScreenActive;
-            _videoHost.UseLocalImeForUnicodeInput = _isPrivacyScreenActive;
-            if (_keyboardHook.IsInstalled)
-                _videoHost.SetSuppressKeyboardForwarding(!_isPrivacyScreenActive);
-            if (_isPrivacyScreenActive && IsActive)
-                _videoHost.FocusHost();
             _videoHost.SyncCursorOverlayToRenderer();
             ApplyPrivacyScreenVisuals();
 
@@ -1311,7 +1324,8 @@ public partial class RemoteDesktopViewerWindow : Window
 
         if (_isRecordingFinalizing)
         {
-            RecordDot.Opacity = 0.4;
+            RecordDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x3B, 0x30));
+            RecordDot.Opacity = 0.45;
             RecordBtnText.Text = AppLocalization.T("Str_Remote_BtnRecordSaving");
             RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordStopTip");
             RecordBtn.ClearValue(BackgroundProperty);
@@ -1321,19 +1335,21 @@ public partial class RemoteDesktopViewerWindow : Window
         }
         else if (isRec)
         {
+            RecordDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x3B, 0x30));
             RecordDot.Opacity = isPaused ? 0.35 : (_recordDotVisible ? 1.0 : 0.35);
             RecordBtnText.Text = isPaused
                 ? $"⏸ {(int)elapsed.TotalMinutes:D2}:{elapsed.Seconds:D2}"
                 : $"{(int)elapsed.TotalMinutes:D2}:{elapsed.Seconds:D2}";
             RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordStopTip");
-            RecordBtn.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x33, 0xFF, 0x3B, 0x30));
-            RecordBtn.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x3B, 0x30));
-            RecordBtn.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x5E, 0x57));
+            RecordBtn.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x28, 0xFF, 0x3B, 0x30));
+            RecordBtn.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x88, 0xFF, 0x3B, 0x30));
+            RecordBtn.SetResourceReference(ForegroundProperty, "DangerBrush");
             RecordBtnText.FontWeight = FontWeights.SemiBold;
         }
         else
         {
-            RecordDot.Opacity = 1.0;
+            RecordDot.Fill = TryFindResource("TextMutedBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Gray;
+            RecordDot.Opacity = 0.75;
             RecordBtnText.Text = AppLocalization.T("Str_Remote_BtnRecord");
             RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordTip");
             RecordBtn.ClearValue(BackgroundProperty);
@@ -1349,7 +1365,9 @@ public partial class RemoteDesktopViewerWindow : Window
     {
         if (_isFullscreen == fullscreen) return;
         _isFullscreen = fullscreen;
-        FullscreenBtn.Content = AppLocalization.T(fullscreen ? "Str_Remote_BtnExitFullscreen" : "Str_Remote_BtnFullscreen");
+        FullscreenBtnText.Text = AppLocalization.T(fullscreen ? "Str_Remote_BtnExitFullscreen" : "Str_Remote_BtnFullscreen");
+        if (TryFindResource(fullscreen ? "IconExitFullscreenGeo" : "IconFullscreenGeo") is Geometry fsGeo)
+            FullscreenBtnIcon.Data = fsGeo;
 
         if (fullscreen)
         {
@@ -1394,7 +1412,7 @@ public partial class RemoteDesktopViewerWindow : Window
 
             if (_session.GrantedPermission == RemoteAccessPermission.Control)
             {
-                _videoHost.SetSuppressKeyboardForwarding(!_isPrivacyScreenActive);
+                _videoHost.SetSuppressKeyboardForwarding(true);
                 _keyboardHook.SetEnabled(true);
             }
         }
@@ -1773,6 +1791,9 @@ public partial class RemoteDesktopViewerWindow : Window
         }
 
         _settingsStore.SettingsChanged -= OnViewerSettingsChanged;
+        var quickInput = _subtitleQuickInput;
+        _subtitleQuickInput = null;
+        try { quickInput?.Close(); } catch { }
         _keyboardHook.Dispose();
         _subtitleDownloadCts?.Cancel();
         _subtitleDownloadCts?.Dispose();

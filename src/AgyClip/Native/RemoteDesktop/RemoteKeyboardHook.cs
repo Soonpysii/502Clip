@@ -22,7 +22,6 @@ public sealed class RemoteKeyboardHook : IDisposable
     private const ushort VK_SHIFT = 0x10;
     private const ushort VK_CONTROL = 0x11;
     private const ushort VK_MENU = 0x12;
-    private const ushort VK_TAB = 0x09;
     private const ushort VK_CANCEL = 0x03;
     private const ushort VK_RETURN = 0x0D;
     private const ushort VK_PAUSE = 0x13;
@@ -30,8 +29,6 @@ public sealed class RemoteKeyboardHook : IDisposable
     private const ushort VK_HOME = 0x24;
     private const ushort VK_INSERT = 0x2D;
     private const ushort VK_V = 0x56;
-    private const ushort VK_LWIN = 0x5B;
-    private const ushort VK_RWIN = 0x5C;
     private const ushort VK_F11 = 0x7A;
 
     private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
@@ -67,7 +64,6 @@ public sealed class RemoteKeyboardHook : IDisposable
     private readonly Action<ushort, ushort, RemoteKeyFlags> _onKeyForward;
     private readonly Action _onEscapeGrab;
     private readonly Action? _onBeforePasteShortcut;
-    private readonly Func<bool>? _isLocalImePassthrough;
     private IntPtr _hookHandle;
     private bool _disposed;
 
@@ -77,14 +73,12 @@ public sealed class RemoteKeyboardHook : IDisposable
         Func<bool> shouldIntercept,
         Action<ushort, ushort, RemoteKeyFlags> onKeyForward,
         Action onEscapeGrab,
-        Action? onBeforePasteShortcut = null,
-        Func<bool>? isLocalImePassthrough = null)
+        Action? onBeforePasteShortcut = null)
     {
         _shouldIntercept = shouldIntercept;
         _onKeyForward = onKeyForward;
         _onEscapeGrab = onEscapeGrab;
         _onBeforePasteShortcut = onBeforePasteShortcut;
-        _isLocalImePassthrough = isLocalImePassthrough;
         _proc = HookCallback;
     }
 
@@ -138,20 +132,6 @@ public sealed class RemoteKeyboardHook : IDisposable
                     if (!isUp && ((ctrlDown && !altDown && info.vkCode == VK_V) || (shiftDown && !ctrlDown && !altDown && info.vkCode == VK_INSERT)))
                     {
                         try { _onBeforePasteShortcut?.Invoke(); } catch { }
-                    }
-
-                    // During Privacy Blackout local-IME mode, swallow high-band shell keys (Win / Alt+Tab / Ctrl+Esc)
-                    // so neither local nor remote Start Menu pops out, while passing all normal typing keys through to
-                    // RemoteVideoHwndHost so the Controller's local IME can compose Chinese into Unicode!
-                    if (_isLocalImePassthrough?.Invoke() == true)
-                    {
-                        bool isShellKey =
-                            info.vkCode is VK_LWIN or VK_RWIN ||
-                            (altDown && !ctrlDown && (info.vkCode == VK_TAB || info.vkCode == VK_ESCAPE)) ||
-                            (ctrlDown && !shiftDown && !altDown && info.vkCode == VK_ESCAPE);
-                        if (isShellKey)
-                            return new IntPtr(1);
-                        return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
                     }
 
                     var flags = RemoteKeyFlags.None;

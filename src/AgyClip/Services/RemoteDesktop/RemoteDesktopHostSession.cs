@@ -125,7 +125,6 @@ public sealed class RemoteDesktopHostSession : IDisposable
     private bool _ctrlHeld;
     private bool _shiftHeld;
     private bool _altHeld;
-    private bool _winHeld;
     private volatile Action<int, int>? _beforeRemotePointerHook;
 
     // OpenUU-style pending clipboard commit barrier (prevents Ctrl+V racing ahead of async UI clipboard write)
@@ -769,8 +768,6 @@ public sealed class RemoteDesktopHostSession : IDisposable
                     if (item.IsDown)
                     {
                         if (placeholderActive) break;
-                        if (_isPrivacyScreenActive && RemotePrivacyShellGuard.IsPointOnHighBandShellTrigger(px, py))
-                            break;
                         if (scopeLocked)
                         {
                             if (_isProtectedHostUiAtPoint(px, py, _selfProcessId))
@@ -838,19 +835,7 @@ public sealed class RemoteDesktopHostSession : IDisposable
                         case 0xA5:
                             _altHeld = !isUp;
                             break;
-                        case 0x5B:
-                        case 0x5C:
-                            _winHeld = !isUp;
-                            break;
                     }
-                }
-
-                if (_isPrivacyScreenActive && !isUnicode)
-                {
-                    if (RemotePrivacyShellGuard.IsBlockedHighBandShellKey(item.Vk, _ctrlHeld, _shiftHeld, _altHeld, _winHeld))
-                        break;
-                    if (!isUp)
-                        RemotePrivacyShellGuard.TryCloseForegroundIme();
                 }
 
                 if (!isUp && scopeLocked)
@@ -889,13 +874,11 @@ public sealed class RemoteDesktopHostSession : IDisposable
                 _ctrlHeld = false;
                 _shiftHeld = false;
                 _altHeld = false;
-                _winHeld = false;
                 _injector.ReleaseAllInputs();
                 break;
 
             case HostInputKind.SpecialShortcut:
                 if (scopeLocked) break;
-                if (_isPrivacyScreenActive && RemotePrivacyShellGuard.IsBlockedSpecialShortcut(item.Shortcut)) break;
                 _injector.InjectSpecialShortcut(item.Shortcut);
                 try { _captureWakeEvent.Set(); } catch { }
                 break;

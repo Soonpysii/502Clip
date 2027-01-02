@@ -94,6 +94,7 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
         if (isDownloading)
         {
             SubtitleBtn.IsEnabled = false;
+            SubtitleDot.Visibility = Visibility.Visible;
             SubtitleDot.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x00));
             SubtitleBtnText.Text = AppLocalization.F("Str_Remote_SubBtnDownloadingFmt", downloadPercent);
             SubtitleBtn.ClearValue(BackgroundProperty);
@@ -104,6 +105,7 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
         else if (isMicOn)
         {
             SubtitleBtn.IsEnabled = true;
+            SubtitleDot.Visibility = Visibility.Visible;
             SubtitleDot.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x00));
             SubtitleBtnText.Text = AppLocalization.T("Str_Remote_SubBtnOn");
             SubtitleBtn.SetResourceReference(BackgroundProperty, "BrandOrangeSoftBrush");
@@ -114,7 +116,8 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
         else
         {
             SubtitleBtn.IsEnabled = true;
-            SubtitleDot.Fill = TryFindResource("TextMutedBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Gray;
+            SubtitleDot.Visibility = Visibility.Collapsed;
+            SubtitleDot.Fill = TryFindResource("BrandOrangeBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Orange;
             SubtitleBtnText.Text = AppLocalization.T("Str_Remote_SubBtn");
             SubtitleBtn.ClearValue(BackgroundProperty);
             SubtitleBtn.ClearValue(BorderBrushProperty);
@@ -135,7 +138,8 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
 
         if (isFinalizing)
         {
-            RecordDot.Opacity = 0.4;
+            RecordDot.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x3B, 0x30));
+            RecordDot.Opacity = 0.45;
             RecordBtnText.Text = AppLocalization.T("Str_Remote_BtnRecordSaving");
             RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordStopTip");
             RecordBtn.ClearValue(BackgroundProperty);
@@ -145,19 +149,21 @@ public partial class RemoteDesktopFullscreenBarWindow : Window
         }
         else if (isRecording)
         {
+            RecordDot.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x3B, 0x30));
             RecordDot.Opacity = isPaused ? 0.35 : (dotVisible ? 1.0 : 0.35);
             RecordBtnText.Text = isPaused
                 ? $"⏸ {(int)elapsed.TotalMinutes:D2}:{elapsed.Seconds:D2}"
                 : $"{(int)elapsed.TotalMinutes:D2}:{elapsed.Seconds:D2}";
             RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordStopTip");
-            RecordBtn.Background = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0x3B, 0x30));
-            RecordBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x3B, 0x30));
-            RecordBtn.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x5E, 0x57));
+            RecordBtn.Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0x3B, 0x30));
+            RecordBtn.BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0x3B, 0x30));
+            RecordBtn.SetResourceReference(ForegroundProperty, "DangerBrush");
             RecordBtnText.FontWeight = FontWeights.SemiBold;
         }
         else
         {
-            RecordDot.Opacity = 1.0;
+            RecordDot.Fill = TryFindResource("TextMutedBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Gray;
+            RecordDot.Opacity = 0.75;
             RecordBtnText.Text = AppLocalization.T("Str_Remote_BtnRecord");
             RecordBtn.ToolTip = AppLocalization.T("Str_Remote_RecordTip");
             RecordBtn.ClearValue(BackgroundProperty);

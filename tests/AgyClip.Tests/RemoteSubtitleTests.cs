@@ -529,6 +529,105 @@ public sealed class RemoteSubtitleTests
         }
     }
 
+    [Fact]
+    public void RemoteSubtitleQuickInputWindow_StaysOpenAndClearsInputAfterSendingMultipleMessages()
+    {
+        Exception? failure = null;
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var app = System.Windows.Application.Current ?? new System.Windows.Application
+                {
+                    ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown
+                };
+                if (!app.Resources.Contains("AppleTextBoxStyle"))
+                    app.Resources["AppleTextBoxStyle"] = new System.Windows.Style(typeof(System.Windows.Controls.TextBox));
+                if (!app.Resources.Contains("PrimaryButtonStyle"))
+                    app.Resources["PrimaryButtonStyle"] = new System.Windows.Style(typeof(System.Windows.Controls.Button));
+                if (!app.Resources.Contains("SecondaryButtonStyle"))
+                    app.Resources["SecondaryButtonStyle"] = new System.Windows.Style(typeof(System.Windows.Controls.Button));
+
+                var sent = new List<string>();
+                var win = new AgyClip.Views.RemoteSubtitleQuickInputWindow(s => sent.Add(s), excludeFromCapture: false);
+                bool closed = false;
+                win.Closed += (_, _) => closed = true;
+
+                win.InputText = "第一句";
+                win.CommitCurrentText();
+                Assert.False(closed);
+                Assert.Equal(string.Empty, win.InputText);
+
+                win.InputText = "  第二句  ";
+                win.CommitCurrentText();
+                Assert.False(closed);
+                Assert.Equal(string.Empty, win.InputText);
+                Assert.Equal(new[] { "第一句", "第二句" }, sent);
+
+                win.Close();
+                Assert.True(closed);
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        Assert.True(sta.Join(8000));
+        if (failure is not null) throw failure;
+    }
+
+    [Fact]
+    public void GdiOpticalText_CentersBadgeLabelsVerticallyWithinOnePixelAcrossDpiScales()
+    {
+        float[] scales = { 1.0f, 1.1f, 1.25f, 1.5f };
+        string[] labels = { "主控", "被控", "语音", "断开", "Host" };
+
+        foreach (float s in scales)
+        {
+            int boxH = (int)Math.Round(22f * s);
+            int w = (int)Math.Ceiling(90f * s);
+            float fontPx = 11.5f * s;
+
+            foreach (string label in labels)
+            {
+                using var bmp = new Bitmap(w, boxH + 16, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                using var g = Graphics.FromImage(bmp);
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                g.Clear(Color.Transparent);
+
+                const float y0 = 8f;
+                using var font = new Font("Microsoft YaHei UI", fontPx, FontStyle.Bold, GraphicsUnit.Pixel);
+                AgyClip.Native.GdiOpticalText.DrawSingleLineCentered(
+                    g,
+                    label,
+                    font,
+                    Brushes.White,
+                    new RectangleF(4f, y0, w - 8f, boxH),
+                    StringAlignment.Center);
+
+                int txtMin = int.MaxValue, txtMax = -1;
+                for (int y = 0; y < bmp.Height; y++)
+                {
+                    for (int x = 4; x < w - 4; x++)
+                    {
+                        if (bmp.GetPixel(x, y).A >= 96)
+                        {
+                            if (y < txtMin) txtMin = y;
+                            if (y > txtMax) txtMax = y;
+                        }
+                    }
+                }
+
+                Assert.True(txtMax >= txtMin, $"Expected visible ink for '{label}' at scale={s}");
+                double textMid = (txtMin + txtMax) / 2.0;
+                double boxMid = y0 + (boxH - 1) / 2.0;
+                Assert.True(
+                    Math.Abs(textMid - boxMid) <= 1.0,
+                    $"Optical midpoint off for '{label}' at scale={s}: textMid={textMid:F1}, boxMid={boxMid:F1} (txt=[{txtMin}..{txtMax}], box=[{y0}..{y0 + boxH - 1}])");
+            }
+        }
+    }
+
     private static void WriteGzipFile(string path, byte[] data)
     {
         using var fs = File.Create(path);

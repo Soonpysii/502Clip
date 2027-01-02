@@ -131,6 +131,7 @@ public sealed class RemoteDesktopWindowController : IDisposable
     private RemoteShareBorderOverlayManager? _shareBorderOverlay;
     private RemoteSubtitleOverlayManager? _hostSubtitleOverlay;
     private RemoteLiveSubtitleSession? _hostSubtitleSession;
+    private RemoteSubtitleQuickInputWindow? _hostSubtitleQuickInput;
     private CancellationTokenSource? _hostSubtitleDownloadCts;
     private bool _isHostSubtitleDownloading;
     private string? _lastReceivedStagingDir;
@@ -413,11 +414,20 @@ public sealed class RemoteDesktopWindowController : IDisposable
                 {
                     _remoteService.NotifyHostPrivacyScreenState(false, "LocalEscape");
                     if (_remoteService.ActiveHostSessionInfo is not null)
+                    {
                         _hostBanner?.SetSuppressedByPrivacyScreen(false);
+                        _hostSubtitleOverlay?.SetSuppressedByPrivacyScreen(false);
+                    }
                 };
             }
 
             var (active, reason) = _privacyOverlay.SetEnabled(e.Enable);
+            if (active)
+            {
+                var quickInput = _hostSubtitleQuickInput;
+                _hostSubtitleQuickInput = null;
+                try { quickInput?.Close(); } catch { }
+            }
             _hostBanner?.SetSuppressedByPrivacyScreen(active);
             _hostSubtitleOverlay?.SetSuppressedByPrivacyScreen(active);
             e.Complete(active, reason);
@@ -427,6 +437,12 @@ public sealed class RemoteDesktopWindowController : IDisposable
         _dispatcher.BeginInvoke(() =>
         {
             if (_disposed) return;
+            if (isOpen)
+            {
+                var quickInput = _hostSubtitleQuickInput;
+                _hostSubtitleQuickInput = null;
+                try { quickInput?.Close(); } catch { }
+            }
             _shareBorderOverlay?.SetTemporarilyHidden(isOpen);
             _hostBanner?.SetTemporarilyHidden(isOpen);
         });
@@ -834,6 +850,13 @@ public sealed class RemoteDesktopWindowController : IDisposable
     {
         if (_disposed || _hostSubtitleSession is null || _remoteService.ActiveHostSessionInfo is null)
             return;
+
+        if (_hostSubtitleQuickInput is { IsVisible: true } existing)
+        {
+            existing.FocusInput();
+            return;
+        }
+
         var input = new RemoteSubtitleQuickInputWindow(
             text =>
             {
@@ -842,6 +865,12 @@ public sealed class RemoteDesktopWindowController : IDisposable
                 _hostSubtitleSession?.SendTypedSubtitle(text);
             },
             excludeFromCapture: true);
+        _hostSubtitleQuickInput = input;
+        input.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_hostSubtitleQuickInput, input))
+                _hostSubtitleQuickInput = null;
+        };
         input.Show();
     }
 
@@ -912,6 +941,9 @@ public sealed class RemoteDesktopWindowController : IDisposable
 
     private void CloseHostSubtitles()
     {
+        var quickInput = _hostSubtitleQuickInput;
+        _hostSubtitleQuickInput = null;
+        try { quickInput?.Close(); } catch { }
         _hostSubtitleDownloadCts?.Cancel();
         _hostSubtitleDownloadCts?.Dispose();
         _hostSubtitleDownloadCts = null;

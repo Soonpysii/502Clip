@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows.Input;
 using System.Windows.Interop;
 using AgyClip.Infrastructure;
@@ -27,7 +26,6 @@ public sealed class RemoteVideoHwndHost : HwndHost
     private const int WS_CLIPSIBLINGS = 0x04000000;
 
     private const int WM_SIZE = 0x0005;
-    private const int WM_KILLFOCUS = 0x0008;
     private const int WM_PAINT = 0x000F;
     private const int WM_ERASEBKGND = 0x0014;
     private const int WM_SETCURSOR = 0x0020;
@@ -36,14 +34,8 @@ public sealed class RemoteVideoHwndHost : HwndHost
     private const int WM_GETDLGCODE = 0x0087;
     private const int WM_KEYDOWN = 0x0100;
     private const int WM_KEYUP = 0x0101;
-    private const int WM_CHAR = 0x0102;
     private const int WM_SYSKEYDOWN = 0x0104;
     private const int WM_SYSKEYUP = 0x0105;
-    private const int WM_IME_STARTCOMPOSITION = 0x010D;
-    private const int WM_IME_ENDCOMPOSITION = 0x010E;
-    private const int WM_IME_COMPOSITION = 0x010F;
-    private const int GCS_RESULTSTR = 0x0800;
-    private const ushort VK_PROCESSKEY = 0xE5;
     private const int WM_MOUSEMOVE = 0x0200;
     private const int WM_LBUTTONDOWN = 0x0201;
     private const int WM_LBUTTONUP = 0x0202;
@@ -183,16 +175,6 @@ public sealed class RemoteVideoHwndHost : HwndHost
     [DllImport("imm32.dll")]
     private static extern IntPtr ImmAssociateContext(IntPtr hWnd, IntPtr hIMC);
 
-    [DllImport("imm32.dll")]
-    private static extern IntPtr ImmGetContext(IntPtr hWnd);
-
-    [DllImport("imm32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ImmReleaseContext(IntPtr hWnd, IntPtr hIMC);
-
-    [DllImport("imm32.dll", CharSet = CharSet.Unicode)]
-    private static extern int ImmGetCompositionStringW(IntPtr hIMC, int dwIndex, byte[]? lpBuf, int dwBufLen);
-
     [StructLayout(LayoutKind.Sequential)]
     private struct PAINTSTRUCT
     {
@@ -209,18 +191,12 @@ public sealed class RemoteVideoHwndHost : HwndHost
     private readonly Dictionary<ulong, (byte[] Bgra, int Width, int Height, int HotX, int HotY)> _cursorBitmaps = new();
     private readonly RemoteCursorOverlayTracker _cursorTracker = new();
     private readonly IntPtr _defaultArrowCursor = LoadCursor(IntPtr.Zero, new IntPtr(IDC_ARROW));
-    private readonly HashSet<ushort> _forwardedDownVks = new();
     private IntPtr _hwnd;
-    private IntPtr _savedImc;
     private IntPtr _activeCursor;
     private bool _cursorVisible = true;
     private ulong _activeCursorHash;
     private int _heldButtonsMask;
     private bool _ignoreKeyboardInHost;
-    private bool _useLocalImeForUnicodeInput;
-    private bool _isLocalImeComposing;
-    private bool _lastKeyDownWasProcessKey;
-    private int _suppressNextCharCount;
     private bool _isTrackingMouseLeave;
     private bool _isLocalMouseHovered;
     private int _lastMouseClientX = int.MinValue;
@@ -243,30 +219,6 @@ public sealed class RemoteVideoHwndHost : HwndHost
     }
 
     public bool ForceVisibleCursor { get; set; }
-
-    /// <summary>
-    /// When true (during Host Privacy Blackout), re-enables the Controller's local IME on this viewport so
-    /// Chinese composition happens exclusively on the Controller's screen and finalized characters are injected
-    /// into the Host via KEYEVENTF_UNICODE — preventing Windows TextInputHost.exe / IME candidate bars from ever
-    /// surfacing above the controlled PC's blackout curtain.
-    /// </summary>
-    public bool UseLocalImeForUnicodeInput
-    {
-        get => _useLocalImeForUnicodeInput;
-        set
-        {
-            if (_useLocalImeForUnicodeInput == value) return;
-            _useLocalImeForUnicodeInput = value;
-            _isLocalImeComposing = false;
-            _lastKeyDownWasProcessKey = false;
-            _suppressNextCharCount = 0;
-            _forwardedDownVks.Clear();
-            if (_hwnd != IntPtr.Zero)
-            {
-                try { ImmAssociateContext(_hwnd, value ? _savedImc : IntPtr.Zero); } catch { }
-            }
-        }
-    }
 
     public event Action<ushort, ushort>? MouseMoved;
     public event Action<ushort, ushort, RemoteMouseButtonKind, bool>? MouseButtonChanged;
@@ -451,15 +403,8 @@ public sealed class RemoteVideoHwndHost : HwndHost
 
             if (_hwnd != IntPtr.Zero)
             {
-                // Disable local IME by default so Chinese IME never swallows Ctrl+C/V as VK_PROCESSKEY;
-                // retain the original HIMC so Privacy Blackout can switch to local IME -> Unicode mode.
-                try
-                {
-                    _savedImc = ImmAssociateContext(_hwnd, IntPtr.Zero);
-                    if (_useLocalImeForUnicodeInput && _savedImc != IntPtr.Zero)
-                        ImmAssociateContext(_hwnd, _savedImc);
-                }
-                catch { }
+                // Disable local IME on the remote viewport so Chinese IME never swallows Ctrl+C/V as VK_PROCESSKEY
+                try { ImmAssociateContext(_hwnd, IntPtr.Zero); } catch { }
                 GetClientRect(_hwnd, out var rc);
                 int w = Math.Max(64, rc.Right - rc.Left);
                 int h = Math.Max(64, rc.Bottom - rc.Top);
@@ -503,59 +448,8 @@ public sealed class RemoteVideoHwndHost : HwndHost
     protected override bool TranslateAcceleratorCore(ref MSG msg, ModifierKeys modifiers)
     {
         if (msg.message is WM_KEYDOWN or WM_KEYUP or WM_SYSKEYDOWN or WM_SYSKEYUP)
-        {
-            if (_useLocalImeForUnicodeInput && ShouldLetTranslateMessageRunForLocalIme(msg.message, msg.wParam))
-                return false;
             return HandleKeyMessage(msg.message, msg.wParam, msg.lParam);
-        }
         return base.TranslateAcceleratorCore(ref msg, modifiers);
-    }
-
-    private bool ShouldLetTranslateMessageRunForLocalIme(int msg, IntPtr wParam)
-    {
-        ushort vk = (ushort)(wParam.ToInt64() & 0xFFFF);
-        bool isUp = msg is WM_KEYUP or WM_SYSKEYUP;
-        bool ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-        bool altDown = (GetKeyState(VK_MENU) & 0x8000) != 0;
-
-        // Always keep local fullscreen escape and Ctrl/Alt shortcuts immediate.
-        if (!isUp && (vk == VK_F11 || (ctrlDown && altDown &&
-            (vk == VK_ESCAPE || vk == VK_HOME || vk == VK_CANCEL || vk == VK_PAUSE || vk == VK_RETURN))))
-            return false;
-        if (ctrlDown || altDown)
-            return false;
-
-        if (_isLocalImeComposing || vk == VK_PROCESSKEY || vk is 0x10 or 0xA0 or 0xA1)
-            return true;
-
-        // Let printable character keys pass through TranslateMessage so local Chinese IME can start composing;
-        // keep navigation/function/modifier keys immediate so WPF focus navigation never steals Tab or Arrows.
-        return IsPrintableCharacterVk(vk);
-    }
-
-    private static bool IsPrintableCharacterVk(ushort vk) =>
-        (vk >= 0x30 && vk <= 0x39) ||   // 0-9
-        (vk >= 0x41 && vk <= 0x5A) ||   // A-Z
-        vk == 0x20 ||                   // Space
-        (vk >= 0xBA && vk <= 0xC0) ||   // ; = , - . / `
-        (vk >= 0xDB && vk <= 0xDF) ||   // [ \ ] '
-        vk == 0xE2;                     // OEM_102
-
-    private int EmitUnicodeString(string text)
-    {
-        if (string.IsNullOrEmpty(text) || _ignoreKeyboardInHost)
-            return 0;
-
-        int emitted = 0;
-        for (int i = 0; i < text.Length; i++)
-        {
-            char ch = text[i];
-            if (ch < 0x20) continue;
-            KeyEventReceived?.Invoke(0, ch, RemoteKeyFlags.Unicode);
-            KeyEventReceived?.Invoke(0, ch, RemoteKeyFlags.Unicode | RemoteKeyFlags.KeyUp);
-            emitted++;
-        }
-        return emitted;
     }
 
     private bool HandleKeyMessage(int msg, IntPtr wParam, IntPtr lParam)
@@ -577,26 +471,6 @@ public sealed class RemoteVideoHwndHost : HwndHost
 
             if (_ignoreKeyboardInHost)
                 return false;
-
-            if (_useLocalImeForUnicodeInput)
-            {
-                if (!isUp)
-                {
-                    _suppressNextCharCount = 0;
-                    if (vk == VK_PROCESSKEY)
-                    {
-                        _lastKeyDownWasProcessKey = true;
-                        return false;
-                    }
-                    _lastKeyDownWasProcessKey = false;
-                    _forwardedDownVks.Add(vk);
-                }
-                else
-                {
-                    if (vk == VK_PROCESSKEY || !_forwardedDownVks.Remove(vk))
-                        return false;
-                }
-            }
 
             if (!isUp && ((ctrlDown && !altDown && vk == 0x56) || (shiftDown && !ctrlDown && !altDown && vk == VK_INSERT)))
                 BeforePasteShortcut?.Invoke();
@@ -804,82 +678,6 @@ public sealed class RemoteVideoHwndHost : HwndHost
                     }
                     handled = true;
                     return IntPtr.Zero;
-                }
-
-                case WM_KILLFOCUS:
-                    _isLocalImeComposing = false;
-                    _lastKeyDownWasProcessKey = false;
-                    _suppressNextCharCount = 0;
-                    _forwardedDownVks.Clear();
-                    break;
-
-                case WM_IME_STARTCOMPOSITION:
-                    if (_useLocalImeForUnicodeInput)
-                        _isLocalImeComposing = true;
-                    break;
-
-                case WM_IME_ENDCOMPOSITION:
-                    _isLocalImeComposing = false;
-                    break;
-
-                case WM_IME_COMPOSITION:
-                {
-                    long flags = lParam.ToInt64();
-                    if (_useLocalImeForUnicodeInput && (flags & GCS_RESULTSTR) != 0)
-                    {
-                        IntPtr hImc = ImmGetContext(hwnd);
-                        if (hImc != IntPtr.Zero)
-                        {
-                            try
-                            {
-                                int byteLen = ImmGetCompositionStringW(hImc, GCS_RESULTSTR, null, 0);
-                                if (byteLen > 0 && byteLen <= 4096)
-                                {
-                                    byte[] buf = new byte[byteLen];
-                                    int read = ImmGetCompositionStringW(hImc, GCS_RESULTSTR, buf, byteLen);
-                                    if (read > 0)
-                                    {
-                                        string committed = Encoding.Unicode.GetString(buf, 0, read);
-                                        int emitted = EmitUnicodeString(committed);
-                                        if ((flags & ~GCS_RESULTSTR) == 0)
-                                        {
-                                            handled = true;
-                                            return IntPtr.Zero;
-                                        }
-                                        _suppressNextCharCount += emitted;
-                                    }
-                                }
-                            }
-                            finally
-                            {
-                                ImmReleaseContext(hwnd, hImc);
-                            }
-                        }
-                    }
-                    break;
-                }
-
-                case WM_CHAR:
-                {
-                    if (_useLocalImeForUnicodeInput)
-                    {
-                        if (_suppressNextCharCount > 0)
-                        {
-                            _suppressNextCharCount--;
-                            handled = true;
-                            return IntPtr.Zero;
-                        }
-
-                        char ch = (char)(wParam.ToInt64() & 0xFFFF);
-                        if (_lastKeyDownWasProcessKey && ch >= 0x20 && !_ignoreKeyboardInHost)
-                        {
-                            KeyEventReceived?.Invoke(0, ch, RemoteKeyFlags.Unicode);
-                            KeyEventReceived?.Invoke(0, ch, RemoteKeyFlags.Unicode | RemoteKeyFlags.KeyUp);
-                            handled = true;
-                            return IntPtr.Zero;
-                        }
-                    }
-                    break;
                 }
 
                 case WM_KEYDOWN:

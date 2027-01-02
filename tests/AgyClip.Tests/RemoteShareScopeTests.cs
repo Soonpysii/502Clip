@@ -583,6 +583,65 @@ public sealed class RemoteShareScopeTests
     }
 
     [Fact]
+    public void IsImeCandidateWindowInfo_AndDescendantTransientPopup_HandleThirdPartyImesAndPopups()
+    {
+        Assert.True(RemoteShareScopeHelper.IsImeCandidateWindowInfo("wetype_renderer", null));
+        Assert.True(RemoteShareScopeHelper.IsImeCandidateWindowInfo("wetype_server", ""));
+        Assert.True(RemoteShareScopeHelper.IsImeCandidateWindowInfo("SogouCloud", null));
+        Assert.True(RemoteShareScopeHelper.IsImeCandidateWindowInfo("TextInputHost", null));
+        Assert.True(RemoteShareScopeHelper.IsImeCandidateWindowInfo("WeaselServer", null));
+        Assert.True(RemoteShareScopeHelper.IsImeCandidateWindowInfo("iFlyIME", null));
+        Assert.True(RemoteShareScopeHelper.IsImeCandidateWindowInfo("BaiduPinyin", null));
+        Assert.True(RemoteShareScopeHelper.IsImeCandidateWindowInfo(null, "Sogou_Candidate_Window"));
+        Assert.True(RemoteShareScopeHelper.IsImeCandidateWindowInfo(null, "Microsoft.IME.UIManager.CandidateWindow.Host"));
+
+        Assert.False(RemoteShareScopeHelper.IsImeCandidateWindowInfo("msedge", "Chrome_WidgetWin_1"));
+        Assert.False(RemoteShareScopeHelper.IsImeCandidateWindowInfo("explorer", "CabinetWClass"));
+        Assert.False(RemoteShareScopeHelper.IsImeCandidateWindowInfo("notepad", "Notepad"));
+
+        const uint lockedPid = 11111;
+        const uint selfPid = 99999;
+
+        // Descendant transient popup (e.g. embedded webview2 context menu / dropdown) above main -> allowed
+        var descendantPopup = RemoteShareScopeHelper.ClassifyLockedWindowCandidate(
+            false, 30010, lockedPid, selfPid, false, false,
+            LockedWindowOwnerLink.UnownedOrSelfOwned, isSystemDialog: false, isDescendantOfLocked: true,
+            mainModalBlocked: false, isAboveMainInZOrder: true, allowImeOverlay: false, isImeCandidate: false,
+            rectWidth: 220, rectHeight: 160, isTransientPopup: true);
+        Assert.Equal((true, true, true), descendantPopup);
+
+        // Descendant transient popup owned by foreign / excluded sibling, or below main -> rejected
+        var foreignOwnedPopup = RemoteShareScopeHelper.ClassifyLockedWindowCandidate(
+            false, 30011, lockedPid, selfPid, false, false,
+            LockedWindowOwnerLink.OwnedByForeign, isSystemDialog: false, isDescendantOfLocked: true,
+            mainModalBlocked: false, isAboveMainInZOrder: true, allowImeOverlay: false, isImeCandidate: false,
+            rectWidth: 220, rectHeight: 160, isTransientPopup: true);
+        Assert.Equal((false, false, false), foreignOwnedPopup);
+
+        var excludedOwnedPopup = RemoteShareScopeHelper.ClassifyLockedWindowCandidate(
+            false, 30012, lockedPid, selfPid, false, false,
+            LockedWindowOwnerLink.OwnedByExcludedSibling, isSystemDialog: false, isDescendantOfLocked: true,
+            mainModalBlocked: false, isAboveMainInZOrder: true, allowImeOverlay: false, isImeCandidate: false,
+            rectWidth: 220, rectHeight: 160, isTransientPopup: true);
+        Assert.Equal((false, false, false), excludedOwnedPopup);
+
+        var behindMainPopup = RemoteShareScopeHelper.ClassifyLockedWindowCandidate(
+            false, 30013, lockedPid, selfPid, false, false,
+            LockedWindowOwnerLink.UnownedOrSelfOwned, isSystemDialog: false, isDescendantOfLocked: true,
+            mainModalBlocked: false, isAboveMainInZOrder: false, allowImeOverlay: false, isImeCandidate: false,
+            rectWidth: 220, rectHeight: 160, isTransientPopup: true);
+        Assert.Equal((false, false, false), behindMainPopup);
+
+        // Even if an IME candidate window is owned by the locked window, it must NEVER expand unionRect (prevents viewport wobble)
+        var ownedIme = RemoteShareScopeHelper.ClassifyLockedWindowCandidate(
+            false, 30014, lockedPid, selfPid, false, false,
+            LockedWindowOwnerLink.OwnedByTarget, isSystemDialog: false, isDescendantOfLocked: false,
+            mainModalBlocked: false, isAboveMainInZOrder: true, allowImeOverlay: true, isImeCandidate: true,
+            rectWidth: 320, rectHeight: 48, isTransientPopup: true);
+        Assert.Equal((true, false, false), ownedIme);
+    }
+
+    [Fact]
     public async Task RemoteDesktopService_HostSessionEnded_AutoClearsLockedShareScope_AndRejectsSelfLock()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "AgyClipScopeSvcTests_" + Guid.NewGuid().ToString("N"));

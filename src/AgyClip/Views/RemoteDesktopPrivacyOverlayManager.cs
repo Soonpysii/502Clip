@@ -33,20 +33,7 @@ public sealed class RemoteDesktopPrivacyOverlayManager : IDisposable
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_SHOWWINDOW = 0x0040;
-    private const uint SWP_ASYNCWINDOWPOS = 0x4000;
     private static readonly IntPtr HWND_TOPMOST = new(-1);
-
-    private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
-    private const uint EVENT_SYSTEM_MENUSTART = 0x0004;
-    private const uint EVENT_SYSTEM_MENUPOPUPSTART = 0x0006;
-    private const uint EVENT_OBJECT_SHOW = 0x8002;
-    private const uint EVENT_OBJECT_REORDER = 0x8004;
-    private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
-    private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
-    private const int OBJID_WINDOW = 0;
-
-    private delegate void WinEventDelegate(
-        IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
 
     private const int WM_PAINT = 0x000F;
     private const int WM_ERASEBKGND = 0x0014;
@@ -123,15 +110,6 @@ public sealed class RemoteDesktopPrivacyOverlayManager : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetWinEventHook(
-        uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc,
-        uint idProcess, uint idThread, uint dwFlags);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
-
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
@@ -187,9 +165,6 @@ public sealed class RemoteDesktopPrivacyOverlayManager : IDisposable
     private readonly DispatcherTimer _topmostTimer;
     private readonly IRemotePrivacyCursorHider _cursorHider;
     private readonly bool _ownsCursorHider;
-    private readonly WinEventDelegate _winEventCallback;
-    private IntPtr _systemEventHook;
-    private IntPtr _objectEventHook;
     private RemotePrivacyInputGuard? _inputGuard;
     private Func<bool>? _activeOsCheck;
     private Func<IntPtr, bool>? _activeExclusionApplier;
@@ -206,10 +181,9 @@ public sealed class RemoteDesktopPrivacyOverlayManager : IDisposable
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         _ownsCursorHider = cursorHider is null;
         _cursorHider = cursorHider ?? new RemotePrivacyCursorHider();
-        _winEventCallback = OnDesktopWinEvent;
         _topmostTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher)
         {
-            Interval = TimeSpan.FromMilliseconds(150)
+            Interval = TimeSpan.FromMilliseconds(500)
         };
         _topmostTimer.Tick += (_, _) => RaiseOverlaysTopmost();
     }
@@ -254,9 +228,6 @@ public sealed class RemoteDesktopPrivacyOverlayManager : IDisposable
         _inputGuard = new RemotePrivacyInputGuard(OnLocalEscapeFromHook);
         _inputGuard.Install();
         try { _cursorHider.Hide(); } catch { }
-        RemotePrivacyShellGuard.TryDismissHighBandShellFlyout(IntPtr.Zero);
-        RemotePrivacyShellGuard.TryCloseForegroundIme();
-        InstallZOrderEventHooks();
         _topmostTimer.Start();
         HookDisplayChanges();
         IsActive = true;
@@ -266,7 +237,6 @@ public sealed class RemoteDesktopPrivacyOverlayManager : IDisposable
     public void Disable()
     {
         _topmostTimer.Stop();
-        UninstallZOrderEventHooks();
         UnhookDisplayChanges();
 
         var guard = _inputGuard;
@@ -445,86 +415,13 @@ public sealed class RemoteDesktopPrivacyOverlayManager : IDisposable
     private void RaiseOverlaysTopmost()
     {
         if (!IsActive) return;
-        RemotePrivacyShellGuard.TryDismissHighBandShellFlyout(IntPtr.Zero);
-        RemotePrivacyShellGuard.TryCloseForegroundIme();
         for (int i = 0; i < _overlayHwnds.Count; i++)
         {
             IntPtr hwnd = _overlayHwnds[i];
             if (hwnd != IntPtr.Zero)
-                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
         try { _cursorHider.EnsureHidden(); } catch { }
-    }
-
-    private void InstallZOrderEventHooks()
-    {
-        if (_systemEventHook == IntPtr.Zero)
-        {
-            _systemEventHook = SetWinEventHook(
-                EVENT_SYSTEM_FOREGROUND,
-                EVENT_SYSTEM_MENUPOPUPSTART,
-                IntPtr.Zero,
-                _winEventCallback,
-                0,
-                0,
-                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-        }
-        if (_objectEventHook == IntPtr.Zero)
-        {
-            _objectEventHook = SetWinEventHook(
-                EVENT_OBJECT_SHOW,
-                EVENT_OBJECT_REORDER,
-                IntPtr.Zero,
-                _winEventCallback,
-                0,
-                0,
-                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-        }
-    }
-
-    private void UninstallZOrderEventHooks()
-    {
-        if (_systemEventHook != IntPtr.Zero)
-        {
-            try { UnhookWinEvent(_systemEventHook); } catch { }
-            _systemEventHook = IntPtr.Zero;
-        }
-        if (_objectEventHook != IntPtr.Zero)
-        {
-            try { UnhookWinEvent(_objectEventHook); } catch { }
-            _objectEventHook = IntPtr.Zero;
-        }
-    }
-
-    private void OnDesktopWinEvent(
-        IntPtr hWinEventHook,
-        uint eventType,
-        IntPtr hwnd,
-        int idObject,
-        int idChild,
-        uint dwEventThread,
-        uint dwmsEventTime)
-    {
-        if (_disposed || !IsActive || hwnd == IntPtr.Zero)
-            return;
-
-        if ((eventType == EVENT_OBJECT_SHOW || eventType == EVENT_OBJECT_REORDER) && idObject != OBJID_WINDOW)
-            return;
-
-        if (eventType == EVENT_SYSTEM_FOREGROUND || eventType == EVENT_OBJECT_SHOW)
-        {
-            RemotePrivacyShellGuard.TryDismissHighBandShellFlyout(hwnd);
-            if (eventType == EVENT_SYSTEM_FOREGROUND)
-                RemotePrivacyShellGuard.TryCloseForegroundIme(hwnd);
-        }
-
-        // Immediately re-assert HWND_TOPMOST on all curtains when any foreign popup, classic IME, or menu surfaces.
-        for (int i = 0; i < _overlayHwnds.Count; i++)
-        {
-            IntPtr overlay = _overlayHwnds[i];
-            if (overlay != IntPtr.Zero)
-                SetWindowPos(overlay, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
-        }
     }
 
     private void HookDisplayChanges()
